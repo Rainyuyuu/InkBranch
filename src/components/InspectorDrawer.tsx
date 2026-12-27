@@ -128,12 +128,13 @@ export const InspectorDrawer: React.FC = () => {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={async (e) => {
+                onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
-                  const ref = await uploadAsset(file);
-                  if (ref) updateCharacter(ch.id, { avatar: ref });
+                  void uploadAsset(file).then((ref) => {
+                    if (ref) updateCharacter(ch.id, { avatar: ref });
+                  });
                 }}
               />
               <button
@@ -444,12 +445,13 @@ export const InspectorDrawer: React.FC = () => {
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={async (e) => {
+              onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;
-                const ref = await uploadAsset(file);
-                if (ref) updateWorldEntry(entry.id, { mapImage: ref });
+                void uploadAsset(file).then((ref) => {
+                  if (ref) updateWorldEntry(entry.id, { mapImage: ref });
+                });
               }}
             />
             <button
@@ -488,14 +490,15 @@ export const InspectorDrawer: React.FC = () => {
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={async (e) => {
+              onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;
-                const ref = await uploadAsset(file);
-                if (ref) {
-                  updateWorldEntry(entry.id, { images: [...(entry.images ?? []), ref] });
-                }
+                void uploadAsset(file).then((ref) => {
+                  if (ref) {
+                    updateWorldEntry(entry.id, { images: [...(entry.images ?? []), ref] });
+                  }
+                });
               }}
             />
             <button

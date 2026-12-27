@@ -18,6 +18,7 @@ import { computeSemanticDiff } from '../lib/diffEngine';
 import { isRunningInObsidian } from '../lib/hostBridge';
 import { useNovel } from '../store/NovelContext';
 import type { BranchEvaluation, GitCommit, NovelData } from '../types/novel';
+import { useConfirm } from './ConfirmDialog';
 import { SelectiveMergeModal } from './SelectiveMergeModal';
 
 const LANE_COLORS = ['#2B4C7E', '#B84333', '#436E5A', '#A87124', '#735D78', '#2E6F7E'];
@@ -93,6 +94,7 @@ function layoutDag(commits: GitCommit[]): {
 }
 
 export const BranchesView: React.FC = () => {
+  const confirm = useConfirm();
   const {
     repo,
     switchingBranch,
@@ -188,9 +190,12 @@ export const BranchesView: React.FC = () => {
   const handleCheckout = async (name: string) => {
     if (name === repo.currentBranch) return;
     if (repo.isDirty) {
-      const ok = window.confirm(
-        `当前分支「${repo.currentBranch}」还有未提交的大纲改动。\n点击“确定”将先放弃未提交改动并切换至「${name}」；建议先点击“取消”并提交快照。`
-      );
+      const ok = await confirm({
+        title: '放弃未提交改动并切换分支',
+        message: `当前分支「${repo.currentBranch}」还有未提交的大纲改动。\n点击“放弃并切换”将丢弃未提交改动并切换至「${name}」；建议先点击“取消”并提交快照。`,
+        confirmText: '放弃并切换',
+        danger: true,
+      });
       if (!ok) return;
       await checkoutBranch(name, true);
     } else {
@@ -343,7 +348,7 @@ export const BranchesView: React.FC = () => {
               onChange={(e) => setCommitMsg(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && repo.isDirty) {
-                  commitSnapshot(commitMsg || '更新大纲快照');
+                  void commitSnapshot(commitMsg || '更新大纲快照');
                   setCommitMsg('');
                 }
               }}
@@ -356,9 +361,11 @@ export const BranchesView: React.FC = () => {
               }}
             />
             <button
-              onClick={async () => {
-                await commitSnapshot(commitMsg || '更新大纲快照');
-                setCommitMsg('');
+              onClick={() => {
+                void (async () => {
+                  await commitSnapshot(commitMsg || '更新大纲快照');
+                  setCommitMsg('');
+                })();
               }}
               disabled={!repo.isDirty}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-45 shrink-0"
@@ -369,9 +376,14 @@ export const BranchesView: React.FC = () => {
             {repo.isDirty && (
               <button
                 onClick={() => {
-                  if (window.confirm('确定放弃当前未提交的所有编辑并回到上次快照？')) {
-                    discardChanges();
-                  }
+                  void confirm({
+                    title: '还原未提交改动',
+                    message: '确定放弃当前未提交的所有编辑并回到上次快照？',
+                    confirmText: '放弃改动',
+                    danger: true,
+                  }).then((ok) => {
+                    if (ok) void discardChanges();
+                  });
                 }}
                 className="p-1.5 rounded-lg cursor-pointer hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)]"
                 title="还原未提交改动"
@@ -408,7 +420,7 @@ export const BranchesView: React.FC = () => {
                 }}
               >
                 <button
-                  onClick={() => handleCheckout(b.name)}
+                  onClick={() => { void handleCheckout(b.name); }}
                   disabled={Boolean(switchingBranch)}
                   className="flex items-center gap-2 min-w-0 text-left cursor-pointer flex-1 disabled:opacity-65"
                   title={b.isCurrent ? '当前所在分支' : `点击切换至 ${b.name}`}
@@ -438,16 +450,18 @@ export const BranchesView: React.FC = () => {
                 {!b.isCurrent && (
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={async () => {
-                        try {
-                          const srcData = await readRefData(b.name);
-                          setSelectiveMergeTarget({ sourceBranch: b.name, sourceData: srcData });
-                        } catch (err) {
-                          notify(
-                            `读取分支数据失败：${err instanceof Error ? err.message : String(err)}`,
-                            'error'
-                          );
-                        }
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            const srcData = await readRefData(b.name);
+                            setSelectiveMergeTarget({ sourceBranch: b.name, sourceData: srcData });
+                          } catch (err) {
+                            notify(
+                              `读取分支数据失败：${err instanceof Error ? err.message : String(err)}`,
+                              'error'
+                            );
+                          }
+                        })();
                       }}
                       className="px-1.5 py-0.5 rounded text-[10.5px] font-medium hover:opacity-90 cursor-pointer flex items-center gap-0.5"
                       style={{
@@ -459,18 +473,20 @@ export const BranchesView: React.FC = () => {
                       <GitMerge className="w-3 h-3" /> 挑拣合并
                     </button>
                     <button
-                      onClick={async () => {
-                        if (
-                          window.confirm(
-                            `确定将剧情线「${b.name}」一键合并到当前分支「${repo.currentBranch}」吗？`
-                          )
-                        ) {
+                      onClick={() => {
+                        void (async () => {
+                          const ok = await confirm({
+                            title: '一键合并剧情分支',
+                            message: `确定将剧情线「${b.name}」一键合并到当前分支「${repo.currentBranch}」吗？`,
+                            confirmText: '确认合并',
+                          });
+                          if (!ok) return;
                           const res = await mergeBranch(b.name);
                           if (res?.needsSelectiveMerge) {
                             const srcData = await readRefData(b.name);
                             setSelectiveMergeTarget({ sourceBranch: b.name, sourceData: srcData });
                           }
-                        }
+                        })();
                       }}
                       className="p-1 rounded hover:bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] cursor-pointer"
                       title={`一键快速合并「${b.name}」至当前分支`}
@@ -480,9 +496,14 @@ export const BranchesView: React.FC = () => {
                     {b.name !== 'main' && (
                       <button
                         onClick={() => {
-                          if (window.confirm(`确定删除剧情线「${b.name}」？`)) {
-                            deleteBranch(b.name);
-                          }
+                          void confirm({
+                            title: '删除剧情分支',
+                            message: `确定删除剧情线「${b.name}」？`,
+                            confirmText: '删除',
+                            danger: true,
+                          }).then((ok) => {
+                            if (ok) void deleteBranch(b.name);
+                          });
                         }}
                         className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
                         title="删除该分支"
@@ -497,7 +518,7 @@ export const BranchesView: React.FC = () => {
           </div>
 
           {/* Create new branch inline form */}
-          <form onSubmit={handleCreateBranch} className="pt-1 flex gap-1.5">
+          <form onSubmit={(e) => { void handleCreateBranch(e); }} className="pt-1 flex gap-1.5">
             <input
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
@@ -1075,9 +1096,9 @@ export const BranchesView: React.FC = () => {
                     </label>
                     <input
                       value={ev.tagline}
-                      onChange={(e) =>
-                        updateBranchEvaluation(refName, { ...ev, tagline: e.target.value })
-                      }
+                      onChange={(e) => {
+                        void updateBranchEvaluation(refName, { ...ev, tagline: e.target.value });
+                      }}
                       placeholder="比如：如果主角在第三卷选择不救所有人…"
                       className="w-full px-3 py-2 rounded-lg text-xs outline-none"
                       style={{
@@ -1095,9 +1116,9 @@ export const BranchesView: React.FC = () => {
                     <textarea
                       rows={12}
                       value={ev.authorNote}
-                      onChange={(e) =>
-                        updateBranchEvaluation(refName, { ...ev, authorNote: e.target.value })
-                      }
+                      onChange={(e) => {
+                        void updateBranchEvaluation(refName, { ...ev, authorNote: e.target.value });
+                      }}
                       placeholder="写下你对这条剧情线的真实想法：哪里写顺了、哪里觉得别扭、哪些桥段舍不得删、和另一版比起来更喜欢什么感觉……"
                       className="w-full flex-1 px-3.5 py-3 rounded-lg text-sm leading-7 outline-none resize-y font-serif-editorial"
                       style={{
@@ -1115,19 +1136,21 @@ export const BranchesView: React.FC = () => {
                     {refName !== repo.currentBranch ? (
                       <>
                         <button
-                          onClick={() => handleCheckout(refName)}
+                          onClick={() => { void handleCheckout(refName); }}
                           className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
                           style={{ background: 'var(--bg-subtle)' }}
                         >
                           切换到此分支编辑
                         </button>
                         <button
-                          onClick={async () => {
-                            if (
-                              window.confirm(
-                                `确定采纳「${refName}」并将其合并到当前分支「${repo.currentBranch}」？`
-                              )
-                            ) {
+                          onClick={() => {
+                            void (async () => {
+                              const ok = await confirm({
+                                title: '采纳并合并剧情分支',
+                                message: `确定采纳「${refName}」并将其合并到当前分支「${repo.currentBranch}」？`,
+                                confirmText: '采纳并合并',
+                              });
+                              if (!ok) return;
                               const res = await mergeBranch(refName);
                               if (res?.needsSelectiveMerge) {
                                 const srcData = await readRefData(refName);
@@ -1136,7 +1159,7 @@ export const BranchesView: React.FC = () => {
                                   sourceData: srcData,
                                 });
                               }
-                            }
+                            })();
                           }}
                           className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer"
                           style={{ background: accent }}

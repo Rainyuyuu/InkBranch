@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { inspirationClient } from '../lib/inspirationClient';
+import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import type {
   InspirationAdoption,
   InspirationItem,
@@ -119,21 +120,12 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         if (!active) return;
         setStorageDir(payload.storageDir);
         if (payload.items.length === 0) {
-          let alreadySeeded = false;
-          try {
-            alreadySeeded = localStorage.getItem(STARTER_SEED_FLAG) === '1';
-          } catch {
-            // ignore
-          }
+          const alreadySeeded = loadVaultStorage(STARTER_SEED_FLAG) === '1';
           if (!alreadySeeded) {
             const starters = createStarterInspirations();
             setItems(starters);
             persistItems(starters);
-            try {
-              localStorage.setItem(STARTER_SEED_FLAG, '1');
-            } catch {
-              // ignore
-            }
+            saveVaultStorage(STARTER_SEED_FLAG, '1');
           } else {
             setItems([]);
           }

@@ -31,6 +31,7 @@ import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import { detectLinkPlatform, normalizeUrl } from '../types/inspiration';
 import type { ForeshadowingKind, PlotStatus } from '../types/novel';
+import { useConfirm } from './ConfirmDialog';
 import { MentionTextarea } from './MentionField';
 
 const STATUS_OPTIONS: { id: PlotStatus; label: string }[] = [
@@ -47,6 +48,7 @@ const FORE_KIND_LABEL: Record<ForeshadowingKind, { text: string; color: string }
 };
 
 export const SceneWorkbenchModal: React.FC = () => {
+  const confirm = useConfirm();
   const {
     repo,
     inspector,
@@ -338,29 +340,31 @@ export const SceneWorkbenchModal: React.FC = () => {
             {getObsidianHost() && (
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const obsHost = getObsidianHost();
-                    if (!obsHost) return;
-                    const brief = formatSceneOutlineForWriting(card, data);
-                    const path = await obsHost.openOrCreateDraftNote({
-                      bookTitle: data.meta.title || repo.projectName,
-                      title: card.title || '未命名场景',
-                      existingPath: card.linkedNotePath,
-                      initialContent: `---\ninkbranch_scene: "${card.id}"\nbook: "${data.meta.title}"\n---\n\n# ${card.title}\n\n> [!abstract] 场景细纲速览（由墨枝生成）\n${brief
-                        .split('\n')
-                        .map((line) => `> ${line}`)
-                        .join('\n')}\n\n`,
-                    });
-                    if (path && path !== card.linkedNotePath) {
-                      updatePlotCard(card.id, { linkedNotePath: path });
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      const obsHost = getObsidianHost();
+                      if (!obsHost) return;
+                      const brief = formatSceneOutlineForWriting(card, data);
+                      const path = await obsHost.openOrCreateDraftNote({
+                        bookTitle: data.meta.title || repo.projectName,
+                        title: card.title || '未命名场景',
+                        existingPath: card.linkedNotePath,
+                        initialContent: `---\ninkbranch_scene: "${card.id}"\nbook: "${data.meta.title}"\n---\n\n# ${card.title}\n\n> [!abstract] 场景细纲速览（由墨枝生成）\n${brief
+                          .split('\n')
+                          .map((line) => `> ${line}`)
+                          .join('\n')}\n\n`,
+                      });
+                      if (path && path !== card.linkedNotePath) {
+                        updatePlotCard(card.id, { linkedNotePath: path });
+                      }
+                    } catch (err) {
+                      notify(
+                        `打开正文笔记失败：${err instanceof Error ? err.message : String(err)}`,
+                        'error'
+                      );
                     }
-                  } catch (err) {
-                    notify(
-                      `打开正文笔记失败：${err instanceof Error ? err.message : String(err)}`,
-                      'error'
-                    );
-                  }
+                  })();
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition"
                 style={{
@@ -423,9 +427,14 @@ export const SceneWorkbenchModal: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(`确定删除场景「${card.title}」吗？`)) {
-                  deletePlotCard(card.id);
-                }
+                void confirm({
+                  title: '删除场景',
+                  message: `确定删除场景「${card.title}」吗？`,
+                  confirmText: '删除',
+                  danger: true,
+                }).then((ok) => {
+                  if (ok) deletePlotCard(card.id);
+                });
               }}
               className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
               style={{ color: 'var(--text-faint)' }}

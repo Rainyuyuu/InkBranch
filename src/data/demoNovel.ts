@@ -1,7 +1,7 @@
 import type { EvaluationMap, NovelData } from '../types/novel';
 
 function clone<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v));
+  return JSON.parse(JSON.stringify(v)) as T;
 }
 
 export const DEMO_BASE_NOVEL: NovelData = {

@@ -25,7 +25,7 @@ interface SelectiveMergeModalProps {
 }
 
 function clone<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v));
+  return JSON.parse(JSON.stringify(v)) as T;
 }
 
 export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
@@ -516,15 +516,17 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
             </button>
             <button
               disabled={diff.totalChanges === 0 || submitting}
-              onClick={async () => {
-                setSubmitting(true);
-                try {
-                  const merged = buildMergedNovel();
-                  await onConfirm(merged, commitMsg);
-                  onClose();
-                } finally {
-                  setSubmitting(false);
-                }
+              onClick={() => {
+                void (async () => {
+                  setSubmitting(true);
+                  try {
+                    const merged = buildMergedNovel();
+                    await onConfirm(merged, commitMsg);
+                    onClose();
+                  } finally {
+                    setSubmitting(false);
+                  }
+                })();
               }}
               className="px-4 py-1.5 rounded-xl text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
               style={{ background: 'var(--accent-sage)' }}

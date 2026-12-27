@@ -216,7 +216,7 @@
 
 :root[data-theme="obsidian-native"],
 :root[data-theme="obsidian-native"] body {
-  font-family: var(--font-interface, "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif);
+  font-family: var(--font-interface, "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
 :root[data-theme="obsidian-native"] .font-serif-editorial {
@@ -224,7 +224,7 @@
 }
 
 :root[data-theme="obsidian-native"] .font-mono-code {
-  font-family: var(--font-monospace, ui-monospace, monospace);
+  font-family: var(--font-monospace, monospace);
 }
 
 :root[data-theme="obsidian-native"] .paper-elevated {
@@ -277,7 +277,8 @@ body,
 :root.ink-theme-switching *,
 :root.ink-theme-switching *::before,
 :root.ink-theme-switching *::after {
-  transition: none !important;
+  transition-duration: 0s;
+  transition-property: none;
 }
 
 :root[data-font="mono"] body {

@@ -393,7 +393,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
     onChange(nextVal);
     onMentionEntity?.(cand.kind, cand.id);
     setTrigger(null);
-    requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       el.focus();
       const pos = trigger.start + inserted.length;
       el.setSelectionRange(pos, pos);

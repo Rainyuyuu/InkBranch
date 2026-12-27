@@ -242,12 +242,14 @@ export const WorldView: React.FC = () => {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={async (e) => {
+                onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file || !activeMapEntry) return;
-                  const ref = await uploadAsset(file);
-                  if (ref) updateWorldEntry(activeMapEntry.id, { mapImage: ref });
+                  const targetId = activeMapEntry.id;
+                  void uploadAsset(file).then((ref) => {
+                    if (ref) updateWorldEntry(targetId, { mapImage: ref });
+                  });
                 }}
               />
               <button

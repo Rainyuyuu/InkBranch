@@ -4,8 +4,6 @@ import {
   BookMarked,
   BookOpen,
   ChevronsUpDown,
-  Cloud,
-  CloudAlert,
   Command,
   Download,
   Feather,
@@ -33,6 +31,7 @@ import {
 import { BranchesView } from './components/BranchesView';
 import { ChaptersView } from './components/ChaptersView';
 import { CharactersView } from './components/CharactersView';
+import { ConfirmDialogProvider, useConfirm } from './components/ConfirmDialog';
 import { ContextMenuProvider } from './components/ContextMenu';
 import { ForeshadowingView } from './components/ForeshadowingView';
 import { InspectorDrawer } from './components/InspectorDrawer';
@@ -75,13 +74,13 @@ const NAV_SECTIONS: { id: NavItemDef['section']; label: string }[] = [
 ];
 
 const WorkbenchShell: React.FC = () => {
+  const confirm = useConfirm();
   const {
     settings,
     isDark,
     cycleLightDark,
     toggleSidebar,
     setSettingsOpen,
-    openSettingsAtTab,
   } = useSettings();
   const {
     items: inspirations,
@@ -99,9 +98,6 @@ const WorkbenchShell: React.FC = () => {
     saveStatus,
     saveError,
     retrySave,
-    cloudBackupStatus,
-    cloudBackupConfig,
-    triggerCloudBackup,
     addPlotCard,
     addChapter,
     addCharacter,
@@ -390,30 +386,6 @@ const WorkbenchShell: React.FC = () => {
       icon: collapsed ? PanelLeftOpen : PanelLeftClose,
       run: () => toggleSidebar(),
     },
-    ...(!isObsidian
-      ? [
-          {
-            id: 'cmd-cloud-backup',
-            label: '立即云端备份（坚果云 / WebDAV）',
-            hint: '云备份',
-            icon: Cloud,
-            run: () => {
-              if (cloudBackupConfig?.enabled && cloudBackupConfig.hasPassword) {
-                void triggerCloudBackup(false);
-              } else {
-                openSettingsAtTab('backup');
-              }
-            },
-          },
-          {
-            id: 'cmd-cloud-settings',
-            label: '配置坚果云 WebDAV 云备份与还原',
-            hint: '云端设置',
-            icon: Cloud,
-            run: () => openSettingsAtTab('backup'),
-          },
-        ]
-      : []),
     {
       id: 'cmd-settings',
       label: '打开设置中心',
@@ -563,20 +535,25 @@ const WorkbenchShell: React.FC = () => {
                     {repo.branches.map((b) => (
                       <button
                         key={b.name}
-                        onClick={async () => {
-                          setBranchMenuOpen(false);
-                          if (b.isCurrent) return;
-                          if (repo.isDirty) {
-                            if (settings.confirmBeforeDiscard) {
-                              const ok = window.confirm(
-                                `当前分支有未提交改动，是否放弃改动并切换至「${b.name}」？`
-                              );
-                              if (!ok) return;
+                        onClick={() => {
+                          void (async () => {
+                            setBranchMenuOpen(false);
+                            if (b.isCurrent) return;
+                            if (repo.isDirty) {
+                              if (settings.confirmBeforeDiscard) {
+                                const ok = await confirm({
+                                  title: '放弃未提交改动并切换分支',
+                                  message: `当前分支有未提交改动，是否放弃改动并切换至「${b.name}」？`,
+                                  confirmText: '放弃并切换',
+                                  danger: true,
+                                });
+                                if (!ok) return;
+                              }
+                              await checkoutBranch(b.name, true);
+                            } else {
+                              await checkoutBranch(b.name, false);
                             }
-                            await checkoutBranch(b.name, true);
-                          } else {
-                            await checkoutBranch(b.name, false);
-                          }
+                          })();
                         }}
                         className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono-code cursor-pointer hover:bg-[var(--bg-hover)]"
                         style={{
@@ -925,20 +902,25 @@ const WorkbenchShell: React.FC = () => {
                     {repo.branches.map((b) => (
                       <button
                         key={b.name}
-                        onClick={async () => {
-                          setBranchMenuOpen(false);
-                          if (b.isCurrent) return;
-                          if (repo.isDirty) {
-                            if (settings.confirmBeforeDiscard) {
-                              const ok = window.confirm(
-                                `当前分支有未提交改动，是否放弃改动并切换至「${b.name}」？`
-                              );
-                              if (!ok) return;
+                        onClick={() => {
+                          void (async () => {
+                            setBranchMenuOpen(false);
+                            if (b.isCurrent) return;
+                            if (repo.isDirty) {
+                              if (settings.confirmBeforeDiscard) {
+                                const ok = await confirm({
+                                  title: '放弃未提交改动并切换分支',
+                                  message: `当前分支有未提交改动，是否放弃改动并切换至「${b.name}」？`,
+                                  confirmText: '放弃并切换',
+                                  danger: true,
+                                });
+                                if (!ok) return;
+                              }
+                              await checkoutBranch(b.name, true);
+                            } else {
+                              await checkoutBranch(b.name, false);
                             }
-                            await checkoutBranch(b.name, true);
-                          } else {
-                            await checkoutBranch(b.name, false);
-                          }
+                          })();
                         }}
                         className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono-code cursor-pointer hover:bg-[var(--bg-hover)]"
                         style={{
@@ -1181,35 +1163,6 @@ const WorkbenchShell: React.FC = () => {
                 >
                   <FolderKanban className="w-4 h-4" />
                 </button>
-                {!isObsidian && (
-                  <button
-                    onClick={() => openSettingsAtTab('backup')}
-                    className="w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
-                    style={{
-                      color:
-                        cloudBackupStatus === 'error'
-                          ? 'var(--accent-vermilion)'
-                          : cloudBackupConfig?.enabled && cloudBackupStatus === 'ok'
-                            ? 'var(--accent-sage)'
-                            : 'var(--text-muted)',
-                    }}
-                    title={
-                      cloudBackupStatus === 'syncing'
-                        ? '正在上传云端备份…'
-                        : cloudBackupConfig?.enabled
-                          ? `云端备份（坚果云/WebDAV）· ${cloudBackupConfig.lastBackupMessage || '已启用'}`
-                          : '配置坚果云 WebDAV 云端备份'
-                    }
-                  >
-                    {cloudBackupStatus === 'syncing' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent-indigo)' }} />
-                    ) : cloudBackupStatus === 'error' ? (
-                      <CloudAlert className="w-4 h-4" />
-                    ) : (
-                      <Cloud className="w-4 h-4" />
-                    )}
-                  </button>
-                )}
                 <button
                   onClick={cycleLightDark}
                   className="w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
@@ -1239,37 +1192,8 @@ const WorkbenchShell: React.FC = () => {
                   <span>作品库</span>
                 </button>
                 <div className="flex items-center gap-0.5">
-                  {!isObsidian && (
-                    <button
-                      onClick={() => openSettingsAtTab('backup')}
-                      className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
-                      style={{
-                        color:
-                          cloudBackupStatus === 'error'
-                            ? 'var(--accent-vermilion)'
-                            : cloudBackupConfig?.enabled && cloudBackupConfig.lastBackupStatus === 'ok'
-                              ? 'var(--accent-sage)'
-                              : 'var(--text-muted)',
-                      }}
-                      title={
-                        cloudBackupStatus === 'syncing'
-                          ? '正在上传云端备份…'
-                          : cloudBackupConfig?.enabled
-                            ? `云端备份（坚果云/WebDAV）· ${cloudBackupConfig.lastBackupMessage || '已启用'}`
-                            : '配置坚果云 WebDAV 云端备份'
-                      }
-                    >
-                      {cloudBackupStatus === 'syncing' ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-indigo)' }} />
-                      ) : cloudBackupStatus === 'error' ? (
-                        <CloudAlert className="w-3.5 h-3.5" />
-                      ) : (
-                        <Cloud className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
                   <button
-                    onClick={exportCurrentMarkdown}
+                    onClick={() => { void exportCurrentMarkdown(); }}
                     className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
                     style={{ color: 'var(--text-muted)' }}
                     title="导出当前分支大纲为 Markdown"
@@ -1341,11 +1265,13 @@ const WorkbenchShell: React.FC = () => {
             onClick={() => setCommitModalOpen(false)}
           >
             <form
-              onSubmit={async (e) => {
+              onSubmit={(e) => {
                 e.preventDefault();
-                await commitSnapshot(commitMessage || '更新大纲快照');
-                setCommitMessage('');
-                setCommitModalOpen(false);
+                void (async () => {
+                  await commitSnapshot(commitMessage || '更新大纲快照');
+                  setCommitMessage('');
+                  setCommitModalOpen(false);
+                })();
               }}
               onClick={(e) => e.stopPropagation()}
               className="paper-elevated rounded-2xl w-full max-w-md p-5 space-y-4"
@@ -1402,15 +1328,17 @@ const WorkbenchShell: React.FC = () => {
             onClick={closeWhatIfModal}
           >
             <form
-              onSubmit={async (e) => {
+              onSubmit={(e) => {
                 e.preventDefault();
                 if (!whatIfBranchName.trim()) return;
-                await createBranch(
-                  whatIfBranchName.trim(),
-                  undefined,
-                  repo.isDirty ? `节点「${whatIfSeed.title}」分叉前自动保存` : undefined
-                );
-                closeWhatIfModal();
+                void (async () => {
+                  await createBranch(
+                    whatIfBranchName.trim(),
+                    undefined,
+                    repo.isDirty ? `节点「${whatIfSeed.title}」分叉前自动保存` : undefined
+                  );
+                  closeWhatIfModal();
+                })();
               }}
               onClick={(e) => e.stopPropagation()}
               className="paper-elevated rounded-2xl w-full max-w-md p-5 space-y-4"
@@ -1768,11 +1696,13 @@ export function App() {
   return (
     <AppErrorBoundary>
       <SettingsProvider>
-        <NovelProvider>
-          <InspirationProvider>
-            <WorkbenchShell />
-          </InspirationProvider>
-        </NovelProvider>
+        <ConfirmDialogProvider>
+          <NovelProvider>
+            <InspirationProvider>
+              <WorkbenchShell />
+            </InspirationProvider>
+          </NovelProvider>
+        </ConfirmDialogProvider>
       </SettingsProvider>
     </AppErrorBoundary>
   );

@@ -12,10 +12,11 @@ export interface SemanticMergeOutput {
   conflicts: MergeConflictItem[];
 }
 
-function getItemLabel(item: Record<string, unknown>, fallback: string): string {
-  if (typeof item.title === 'string' && item.title.trim()) return item.title.trim();
-  if (typeof item.name === 'string' && item.name.trim()) return item.name.trim();
-  if (typeof item.label === 'string' && item.label.trim()) return item.label.trim();
+function getItemLabel(item: object, fallback: string): string {
+  const rec = item as { title?: unknown; name?: unknown; label?: unknown };
+  if (typeof rec.title === 'string' && rec.title.trim()) return rec.title.trim();
+  if (typeof rec.name === 'string' && rec.name.trim()) return rec.name.trim();
+  if (typeof rec.label === 'string' && rec.label.trim()) return rec.label.trim();
   return fallback;
 }
 
@@ -53,7 +54,7 @@ function mergeArrayById<T extends { id: string }>(
         conflicts.push({
           section,
           id: item.id,
-          label: getItemLabel(item as unknown as Record<string, unknown>, item.id),
+          label: getItemLabel(item, item.id),
         });
         result.push(item);
       }
@@ -73,7 +74,7 @@ function mergeArrayById<T extends { id: string }>(
         conflicts.push({
           section,
           id: item.id,
-          label: getItemLabel(item as unknown as Record<string, unknown>, item.id),
+          label: getItemLabel(item, item.id),
         });
         result.push(preferTheirsOnConflict ? tItem : item);
       }
@@ -92,7 +93,7 @@ function mergeArrayById<T extends { id: string }>(
         conflicts.push({
           section,
           id: tItem.id,
-          label: getItemLabel(tItem as unknown as Record<string, unknown>, tItem.id),
+          label: getItemLabel(tItem, tItem.id),
         });
         result.push(tItem);
       }

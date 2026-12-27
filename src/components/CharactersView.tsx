@@ -12,9 +12,11 @@ import {
 } from 'lucide-react';
 import { getCharacterStateTimeline, getEntityPresenceByAct } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 
 export const CharactersView: React.FC = () => {
+  const confirm = useConfirm();
   const {
     repo,
     inspector,
@@ -379,9 +381,14 @@ export const CharactersView: React.FC = () => {
                             danger: true,
                             icon: <Trash2 className="w-3.5 h-3.5" />,
                             onClick: () => {
-                              if (window.confirm(`确定删除角色「${ch.name}」吗？`)) {
-                                deleteCharacter(ch.id);
-                              }
+                              void confirm({
+                                title: '删除角色',
+                                message: `确定删除角色「${ch.name}」吗？`,
+                                confirmText: '删除',
+                                danger: true,
+                              }).then((ok) => {
+                                if (ok) deleteCharacter(ch.id);
+                              });
                             },
                           },
                         ],

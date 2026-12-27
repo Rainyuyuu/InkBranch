@@ -165,7 +165,7 @@ export const VaultSwitcherModal: React.FC = () => {
                 return (
                   <div
                     key={v.path}
-                    onClick={() => handleSelectVault(v.path)}
+                    onClick={() => { void handleSelectVault(v.path); }}
                     className="group rounded-xl px-3 py-2.5 cursor-pointer transition relative"
                     style={{
                       background: isCurrent ? 'var(--accent-indigo-soft)' : 'transparent',
@@ -269,7 +269,7 @@ export const VaultSwitcherModal: React.FC = () => {
             {creating ? (
               /* Create New Vault inline step (Obsidian style) */
               <form
-                onSubmit={handleCreateSubmit}
+                onSubmit={(e) => { void handleCreateSubmit(e); }}
                 className="rounded-xl p-4 space-y-4"
                 style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
               >
@@ -317,9 +317,11 @@ export const VaultSwitcherModal: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        onClick={async () => {
-                          const picked = await selectFolder('create');
-                          if (picked) setParentDir(picked);
+                        onClick={() => {
+                          void (async () => {
+                            const picked = await selectFolder('create');
+                            if (picked) setParentDir(picked);
+                          })();
                         }}
                         className="px-3 py-2 rounded-lg text-xs font-medium cursor-pointer shrink-0"
                         style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
@@ -391,7 +393,7 @@ export const VaultSwitcherModal: React.FC = () => {
                     </div>
                   </div>
                   <button
-                    onClick={handleOpenFolder}
+                    onClick={() => { void handleOpenFolder(); }}
                     disabled={busy || !repo.isElectron}
                     className="px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer shrink-0 disabled:opacity-45"
                     style={{
@@ -419,11 +421,13 @@ export const VaultSwitcherModal: React.FC = () => {
                     </div>
                   </div>
                   <button
-                    onClick={async () => {
-                      setBusy(true);
-                      const ok = await openDemoVault();
-                      setBusy(false);
-                      if (ok) setVaultModalOpen(false);
+                    onClick={() => {
+                      void (async () => {
+                        setBusy(true);
+                        const ok = await openDemoVault();
+                        setBusy(false);
+                        if (ok) setVaultModalOpen(false);
+                      })();
                     }}
                     disabled={busy}
                     className="px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer shrink-0"

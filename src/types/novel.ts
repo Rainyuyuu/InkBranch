@@ -314,6 +314,9 @@ export interface ObsidianHostBridge {
   getDraftsFolder: () => string;
   shouldFollowObsidianTheme: () => boolean;
   isObsidianDark: () => boolean;
+  loadLocalStorage: (key: string) => string | null;
+  saveLocalStorage: (key: string, value: string | null) => void;
+  exportTextFile: (dirPath: string | null, fileName: string, content: string) => Promise<string>;
   openOrCreateDraftNote: (params: {
     bookTitle: string;
     title: string;

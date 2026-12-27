@@ -37,6 +37,7 @@ import {
   Users,
 } from 'lucide-react';
 import { formatSceneOutlineForWriting, isSceneUnassigned } from '../lib/storyAnalytics';
+import { useConfirm } from './ConfirmDialog';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import { useSettings } from '../store/SettingsContext';
@@ -201,7 +202,21 @@ export const ContextMenuProvider: React.FC<{
               editable.focus();
               if (selectedText) {
                 void navigator.clipboard.writeText(selectedText).catch(() => {});
-                document.execCommand('cut');
+                if (inputEl) {
+                  const start = inputEl.selectionStart ?? 0;
+                  const end = inputEl.selectionEnd ?? start;
+                  const nextVal = inputEl.value.slice(0, start) + inputEl.value.slice(end);
+                  const proto =
+                    inputEl.tagName === 'TEXTAREA'
+                      ? window.HTMLTextAreaElement.prototype
+                      : window.HTMLInputElement.prototype;
+                  const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                  if (desc?.set) {
+                    Reflect.apply(desc.set, inputEl, [nextVal]);
+                    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    inputEl.setSelectionRange(start, start);
+                  }
+                }
               }
             },
           },
@@ -213,9 +228,7 @@ export const ContextMenuProvider: React.FC<{
             onClick: () => {
               editable.focus();
               if (selectedText) {
-                void navigator.clipboard.writeText(selectedText).catch(() => {
-                  document.execCommand('copy');
-                });
+                void navigator.clipboard.writeText(selectedText).catch(() => {});
               }
             },
           },
@@ -223,29 +236,31 @@ export const ContextMenuProvider: React.FC<{
             label: '粘贴',
             shortcut: 'Ctrl+V',
             icon: <ClipboardPaste className="w-3.5 h-3.5" />,
-            onClick: async () => {
+            onClick: () => {
               editable.focus();
-              try {
-                const text = await navigator.clipboard.readText();
-                if (text && inputEl) {
-                  const start = inputEl.selectionStart ?? inputEl.value.length;
-                  const end = inputEl.selectionEnd ?? start;
-                  const nextVal =
-                    inputEl.value.slice(0, start) + text + inputEl.value.slice(end);
-                  const proto =
-                    inputEl.tagName === 'TEXTAREA'
-                      ? window.HTMLTextAreaElement.prototype
-                      : window.HTMLInputElement.prototype;
-                  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                  setter?.call(inputEl, nextVal);
-                  inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                  inputEl.setSelectionRange(start + text.length, start + text.length);
-                } else {
-                  document.execCommand('paste');
+              void (async () => {
+                try {
+                  const text = await navigator.clipboard.readText();
+                  if (text && inputEl) {
+                    const start = inputEl.selectionStart ?? inputEl.value.length;
+                    const end = inputEl.selectionEnd ?? start;
+                    const nextVal =
+                      inputEl.value.slice(0, start) + text + inputEl.value.slice(end);
+                    const proto =
+                      inputEl.tagName === 'TEXTAREA'
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype;
+                    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    if (desc?.set) {
+                      Reflect.apply(desc.set, inputEl, [nextVal]);
+                      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                      inputEl.setSelectionRange(start + text.length, start + text.length);
+                    }
+                  }
+                } catch {
+                  // Clipboard read denied
                 }
-              } catch {
-                document.execCommand('paste');
-              }
+              })();
             },
           },
           {
@@ -254,8 +269,17 @@ export const ContextMenuProvider: React.FC<{
             icon: <TextSelect className="w-3.5 h-3.5" />,
             onClick: () => {
               editable.focus();
-              if (inputEl) inputEl.select();
-              else document.execCommand('selectAll');
+              if (inputEl) {
+                inputEl.select();
+              } else {
+                const selection = window.getSelection();
+                if (selection) {
+                  const range = document.createRange();
+                  range.selectNodeContents(editable);
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                }
+              }
             },
           },
         ];
@@ -576,6 +600,7 @@ export function useContextMenu(): ContextMenuContextValue {
  * 统一的「场景卡」右键菜单，供场景库、场景线、场景画布、待安排池等所有场景卡片复用
  */
 export function useSceneContextMenu() {
+  const confirm = useConfirm();
   const { openContextMenu } = useContextMenu();
   const {
     repo,
@@ -666,9 +691,14 @@ export function useSceneContextMenu() {
           danger: true,
           icon: <Trash2 className="w-3.5 h-3.5" />,
           onClick: () => {
-            if (window.confirm(`确定删除场景「${card.title}」吗？`)) {
-              deletePlotCard(card.id);
-            }
+            void confirm({
+              title: '删除场景',
+              message: `确定删除场景「${card.title}」吗？`,
+              confirmText: '删除',
+              danger: true,
+            }).then((ok) => {
+              if (ok) deletePlotCard(card.id);
+            });
           },
         },
       ];
@@ -676,6 +706,7 @@ export function useSceneContextMenu() {
       openContextMenu(e, items, `场景：${card.title}`);
     },
     [
+      confirm,
       deletePlotCard,
       notify,
       openContextMenu,

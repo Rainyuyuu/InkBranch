@@ -23,12 +23,14 @@ import {
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import { detectLinkPlatform, type InspirationItem } from '../types/inspiration';
+import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 import { QuickInspirationModal } from './QuickInspirationModal';
 
 type ScopeFilter = 'active' | 'general' | 'current-book' | 'archived' | 'all';
 
 export const InspirationsView: React.FC = () => {
+  const confirm = useConfirm();
   const {
     items,
     storageDir,
@@ -479,9 +481,14 @@ export const InspirationsView: React.FC = () => {
                           danger: true,
                           icon: <Trash2 className="w-3.5 h-3.5" />,
                           onClick: () => {
-                            if (window.confirm('确定删除这条灵感吗？')) {
-                              deleteInspiration(item.id);
-                            }
+                            void confirm({
+                              title: '删除灵感',
+                              message: '确定删除这条灵感吗？',
+                              confirmText: '删除',
+                              danger: true,
+                            }).then((ok) => {
+                              if (ok) deleteInspiration(item.id);
+                            });
                           },
                         },
                       ],
@@ -754,9 +761,14 @@ export const InspirationsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm('确定删除这条灵感吗？')) {
-                            deleteInspiration(item.id);
-                          }
+                          void confirm({
+                            title: '删除灵感',
+                            message: '确定删除这条灵感吗？',
+                            confirmText: '删除',
+                            danger: true,
+                          }).then((ok) => {
+                            if (ok) deleteInspiration(item.id);
+                          });
                         }}
                         className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
                         style={{ color: 'var(--text-faint)' }}

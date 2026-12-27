@@ -13,109 +13,13 @@ import type {
   RepoSnapshot,
 } from '../types/novel';
 import { virtualGit } from './fallbackGit';
-import { getHostAPI, isRunningInObsidian } from './hostBridge';
+import { getHostAPI, getObsidianHost, isRunningInObsidian } from './hostBridge';
+import { loadVaultStorage, removeVaultStorage, saveVaultStorage } from './storage';
 
 const LAST_PROJECT_KEY = 'inkbranch_last_project_path';
 
-function getApiToken(): string {
-  return (window as unknown as { __INKBRANCH_TOKEN__?: string }).__INKBRANCH_TOKEN__ || '';
-}
-
-function buildAuthHeaders(includeJson = true): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers['Content-Type'] = 'application/json';
-  const token = getApiToken();
-  if (token) headers['X-InkBranch-Token'] = token;
-  return headers;
-}
-
-async function apiPost<T>(endpoint: string, body: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: buildAuthHeaders(true),
-    body: JSON.stringify(body),
-  });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(json?.error || `HTTP ${res.status}`);
-  }
-  return json as T;
-}
-
-function createHttpLocalAPI(defaultDemoPath: string): InkBranchElectronAPI {
-  return {
-    isElectron: true,
-    getDefaultDemoPath: async () => defaultDemoPath,
-    selectFolder: async (mode) => {
-      const r = await apiPost<{ path: string | null }>('/api/selectFolder', { mode });
-      return r.path;
-    },
-    revealFolder: async (dirPath) => {
-      await apiPost('/api/revealFolder', { dirPath });
-    },
-    openProject: (dirPath, seedData) => apiPost('/api/openProject', { dirPath, seedData }),
-    createProject: (dirPath, initialData, initialEvaluations) =>
-      apiPost('/api/createProject', { dirPath, initialData, initialEvaluations }),
-    createProjectInParent: (parentDir, folderName, initialData) =>
-      apiPost('/api/createProjectInParent', { parentDir, folderName, initialData }),
-    getRepoState: (dirPath) => apiPost('/api/getRepoState', { dirPath }),
-    saveWorkingData: (dirPath, data) => apiPost('/api/saveWorkingData', { dirPath, data }),
-    saveEvaluations: async (dirPath, evaluations) => {
-      await apiPost('/api/saveEvaluations', { dirPath, evaluations });
-    },
-    commit: (dirPath, message, data) => apiPost('/api/commit', { dirPath, message, data }),
-    createBranch: (dirPath, branchName, fromRef, dataToCommit) =>
-      apiPost('/api/createBranch', { dirPath, branchName, fromRef, dataToCommit }),
-    checkoutBranch: (dirPath, branchName, discardChanges) =>
-      apiPost('/api/checkoutBranch', { dirPath, branchName, discardChanges }),
-    deleteBranch: (dirPath, branchName) => apiPost('/api/deleteBranch', { dirPath, branchName }),
-    mergeBranch: (dirPath, sourceBranch) => apiPost('/api/mergeBranch', { dirPath, sourceBranch }),
-    readRefData: (dirPath, ref) => apiPost('/api/readRefData', { dirPath, ref }),
-    discardChanges: (dirPath) => apiPost('/api/discardChanges', { dirPath }),
-    exportMarkdown: async (dirPath, markdown, suggestedName) => {
-      const r = await apiPost<{ path: string | null }>('/api/exportMarkdown', {
-        dirPath,
-        markdown,
-        suggestedName,
-      });
-      return r.path;
-    },
-    saveAsset: async (dirPath, fileName, dataBase64) => {
-      const r = await apiPost<{ relativePath: string }>('/api/saveAsset', {
-        dirPath,
-        fileName,
-        dataBase64,
-      });
-      return r.relativePath;
-    },
-  };
-}
-
-let activeBackend: InkBranchElectronAPI | null = null;
-
-async function detectBackend(): Promise<InkBranchElectronAPI | null> {
-  const hostApi = getHostAPI();
-  if (hostApi) {
-    activeBackend = hostApi;
-    return activeBackend;
-  }
-  if (activeBackend) return activeBackend;
-  try {
-    const res = await fetch('/api/health', {
-      cache: 'no-store',
-      headers: buildAuthHeaders(false),
-    });
-    if (res.ok) {
-      const info = (await res.json()) as { ok?: boolean; defaultDemoPath?: string };
-      if (info.ok && info.defaultDemoPath) {
-        activeBackend = createHttpLocalAPI(info.defaultDemoPath);
-        return activeBackend;
-      }
-    }
-  } catch {
-    // Pure static preview without local backend
-  }
-  return null;
+function detectBackend(): InkBranchElectronAPI | null {
+  return getHostAPI() ?? null;
 }
 
 async function seedLocalDemoRepo(api: InkBranchElectronAPI, dirPath: string): Promise<RepoSnapshot> {
@@ -134,7 +38,7 @@ async function seedLocalDemoRepo(api: InkBranchElectronAPI, dirPath: string): Pr
 
 export const repoClient = {
   isElectron(): boolean {
-    return Boolean(activeBackend || getHostAPI()?.isElectron);
+    return Boolean(getHostAPI()?.isElectron);
   },
 
   isObsidian(): boolean {
@@ -142,7 +46,7 @@ export const repoClient = {
   },
 
   async listObsidianBooks(): Promise<{ path: string; name: string }[]> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api?.listVaultBooks) {
       return api.listVaultBooks();
     }
@@ -150,102 +54,104 @@ export const repoClient = {
   },
 
   async initialize(): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api) {
       try {
-        const lastPath = localStorage.getItem(LAST_PROJECT_KEY);
+        const lastPath = loadVaultStorage(LAST_PROJECT_KEY);
         if (lastPath) {
           try {
             return await api.openProject(lastPath);
           } catch {
-            localStorage.removeItem(LAST_PROJECT_KEY);
+            removeVaultStorage(LAST_PROJECT_KEY);
           }
         }
         const demoPath = await api.getDefaultDemoPath();
         const snap = await seedLocalDemoRepo(api, demoPath);
-        localStorage.setItem(LAST_PROJECT_KEY, demoPath);
+        if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
         return snap;
       } catch (err) {
-        console.error('Local repo initialize failed, falling back to virtual store:', err);
-        return { ...virtualGit.getState(), isElectron: true };
+        console.error('Vault backend init failed, falling back to virtual git:', err);
       }
     }
     return virtualGit.getState();
   },
 
   async selectFolder(mode: 'open' | 'create' = 'open'): Promise<string | null> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (!api) return null;
     return api.selectFolder(mode);
   },
 
   async revealFolder(dirPath: string): Promise<void> {
-    const api = await detectBackend();
-    if (api) await api.revealFolder(dirPath);
+    const api = detectBackend();
+    if (api && dirPath) {
+      await api.revealFolder(dirPath);
+    }
   },
 
   async openVaultAtPath(dirPath: string, seedIfMissing?: NovelData): Promise<RepoSnapshot> {
-    const api = await detectBackend();
-    if (!api) throw new Error('当前非本地桌面模式，无法打开本地目录');
-    const snap = await api.openProject(dirPath, seedIfMissing);
-    localStorage.setItem(LAST_PROJECT_KEY, snap.projectPath ?? dirPath);
-    return snap;
+    const api = detectBackend();
+    if (api) {
+      const snap = await api.openProject(dirPath, seedIfMissing);
+      if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
+      return snap;
+    }
+    return virtualGit.getState();
   },
 
   async openDemoVault(): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (!api) return virtualGit.resetToDemo();
     const demoPath = await api.getDefaultDemoPath();
     const snap = await seedLocalDemoRepo(api, demoPath);
-    localStorage.setItem(LAST_PROJECT_KEY, demoPath);
+    if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
     return snap;
   },
 
-  async openLocalFolder(seedFactory?: (folderName: string) => NovelData): Promise<RepoSnapshot | null> {
-    const api = await detectBackend();
+  async openLocalFolder(
+    seedFactory?: (folderName: string) => NovelData
+  ): Promise<RepoSnapshot | null> {
+    const api = detectBackend();
     if (!api) return null;
-    const folder = await api.selectFolder('open');
-    if (!folder) return null;
-    const baseName = folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '未命名作品';
-    const snap = await api.openProject(folder, seedFactory ? seedFactory(baseName) : undefined);
-    localStorage.setItem(LAST_PROJECT_KEY, folder);
+    const picked = await api.selectFolder('open');
+    if (!picked) return null;
+    const folderName = picked.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '未命名作品';
+    const seed = seedFactory ? seedFactory(folderName) : undefined;
+    const snap = await api.openProject(picked, seed);
+    if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
     return snap;
   },
 
-  async createVaultInParent(parentDir: string, title: string, initialData: NovelData): Promise<RepoSnapshot> {
-    const api = await detectBackend();
-    if (api && api.createProjectInParent) {
-      const snap = await api.createProjectInParent(parentDir, title, initialData);
-      if (snap.projectPath) localStorage.setItem(LAST_PROJECT_KEY, snap.projectPath);
+  async createVaultInParent(
+    parentDir: string,
+    title: string,
+    initialData: NovelData
+  ): Promise<RepoSnapshot> {
+    const api = detectBackend();
+    if (api) {
+      const snap = api.createProjectInParent
+        ? await api.createProjectInParent(parentDir, title, initialData)
+        : await api.createProject(`${parentDir.replace(/[\\/]+$/, '')}/${title}`, initialData);
+      if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
       return snap;
     }
     return virtualGit.createNewProject(initialData);
   },
 
   async createNewProject(initialData: NovelData): Promise<RepoSnapshot | null> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api) {
-      if (api.isObsidian && api.createProjectInParent) {
-        const root = api.getRootFolder ? api.getRootFolder() : 'InkBranch';
-        const snap = await api.createProjectInParent(
-          root,
-          initialData.meta.title || '新作品',
-          initialData
-        );
-        if (snap.projectPath) localStorage.setItem(LAST_PROJECT_KEY, snap.projectPath);
-        return snap;
-      }
-      const folder = await api.selectFolder('create');
-      if (!folder) return null;
-      const snap = await api.createProject(folder, initialData, {});
-      localStorage.setItem(LAST_PROJECT_KEY, folder);
+      const picked = await api.selectFolder('create');
+      if (!picked) return null;
+      const snap = await api.createProject(picked, initialData);
+      if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
       return snap;
     }
     return virtualGit.createNewProject(initialData);
   },
 
   async saveWorkingData(projectPath: string | null, data: NovelData): Promise<{ isDirty: boolean }> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.saveWorkingData(projectPath, data);
     }
@@ -253,7 +159,7 @@ export const repoClient = {
   },
 
   async saveEvaluations(projectPath: string | null, evaluations: EvaluationMap): Promise<void> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.saveEvaluations(projectPath, evaluations);
     }
@@ -261,7 +167,7 @@ export const repoClient = {
   },
 
   async commit(projectPath: string | null, message: string, data: NovelData): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.commit(projectPath, message, data);
     }
@@ -274,7 +180,7 @@ export const repoClient = {
     fromRef?: string,
     dataToCommit?: { data: NovelData; message: string }
   ): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.createBranch(projectPath, branchName, fromRef, dataToCommit);
     }
@@ -286,7 +192,7 @@ export const repoClient = {
     branchName: string,
     discardChanges = false
   ): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.checkoutBranch(projectPath, branchName, discardChanges);
     }
@@ -294,7 +200,7 @@ export const repoClient = {
   },
 
   async deleteBranch(projectPath: string | null, branchName: string): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.deleteBranch(projectPath, branchName);
     }
@@ -305,7 +211,7 @@ export const repoClient = {
     projectPath: string | null,
     sourceBranch: string
   ): Promise<{ result: MergeResult; snapshot: RepoSnapshot }> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.mergeBranch(projectPath, sourceBranch);
     }
@@ -313,7 +219,7 @@ export const repoClient = {
   },
 
   async readRefData(projectPath: string | null, ref: string): Promise<NovelData> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.readRefData(projectPath, ref);
     }
@@ -321,7 +227,7 @@ export const repoClient = {
   },
 
   async discardChanges(projectPath: string | null): Promise<RepoSnapshot> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && projectPath) {
       return api.discardChanges(projectPath);
     }
@@ -333,17 +239,32 @@ export const repoClient = {
     markdown: string,
     suggestedName: string
   ): Promise<string | null> {
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api) {
       return api.exportMarkdown(projectPath, markdown, suggestedName);
     }
-    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = suggestedName;
-    a.click();
-    URL.revokeObjectURL(url);
+    const obs = getObsidianHost();
+    if (obs) {
+      return obs.exportTextFile(projectPath, suggestedName, markdown);
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(markdown);
+    }
+    return suggestedName;
+  },
+
+  async exportTextFile(
+    projectPath: string | null,
+    content: string,
+    suggestedName: string
+  ): Promise<string | null> {
+    const obs = getObsidianHost();
+    if (obs) {
+      return obs.exportTextFile(projectPath, suggestedName, content);
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(content);
+    }
     return suggestedName;
   },
 
@@ -354,7 +275,7 @@ export const repoClient = {
       reader.onerror = () => reject(new Error('读取图片失败'));
       reader.readAsDataURL(file);
     });
-    const api = await detectBackend();
+    const api = detectBackend();
     if (api && api.saveAsset && projectPath) {
       return api.saveAsset(projectPath, file.name, dataUrl);
     }
@@ -363,17 +284,17 @@ export const repoClient = {
 
   resolveAssetUrl(projectPath: string | null, ref?: string): string {
     if (!ref) return '';
-    if (ref.startsWith('data:') || ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('blob:')) {
+    if (
+      ref.startsWith('data:') ||
+      ref.startsWith('http://') ||
+      ref.startsWith('https://') ||
+      ref.startsWith('blob:')
+    ) {
       return ref;
     }
     const hostApi = getHostAPI();
     if (projectPath && hostApi?.resolveAssetUrl) {
       return hostApi.resolveAssetUrl(projectPath, ref);
-    }
-    if (projectPath) {
-      const token = getApiToken();
-      const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
-      return `/api/asset?dir=${encodeURIComponent(projectPath)}&file=${encodeURIComponent(ref)}${tokenParam}`;
     }
     return ref;
   },

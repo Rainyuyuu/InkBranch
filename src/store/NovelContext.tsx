@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createBlankNovel } from '../data/demoNovel';
-import { backupClient, type WebDavConfigPublic } from '../lib/backupClient';
 import { makeId } from '../lib/id';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
+import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import { useSettings } from './SettingsContext';
 import type {
   AxisLabels,
@@ -165,13 +165,6 @@ interface NovelContextValue {
   removeVaultFromList: (dirPath: string) => void;
   revealVaultFolder: (dirPath: string) => Promise<void>;
 
-  // WebDAV Cloud Backup
-  cloudBackupStatus: 'idle' | 'syncing' | 'ok' | 'error';
-  cloudBackupConfig: WebDavConfigPublic | null;
-  refreshCloudBackupConfig: () => Promise<WebDavConfigPublic | null>;
-  triggerCloudBackup: (silent?: boolean) => Promise<boolean>;
-  applyRestoredSnapshot: (snap: RepoSnapshot, reloadInspirations?: boolean) => Promise<void>;
-
   // Quick modal triggers
   whatIfSeed: { title: string; suggestedBranch: string } | null;
   openWhatIfModal: (title: string, suggestedBranch: string) => void;
@@ -186,9 +179,9 @@ const VAULTS_STORAGE_KEY = 'inkbranch_vaults_v1';
 
 function loadSavedVaults(): VaultRecord[] {
   try {
-    const raw = localStorage.getItem(VAULTS_STORAGE_KEY);
+    const raw = loadVaultStorage(VAULTS_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as VaultRecord[]) : [];
   } catch {
     return [];
@@ -196,11 +189,7 @@ function loadSavedVaults(): VaultRecord[] {
 }
 
 function saveVaultsList(list: VaultRecord[]): void {
-  try {
-    localStorage.setItem(VAULTS_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // ignore storage errors
-  }
+  saveVaultStorage(VAULTS_STORAGE_KEY, JSON.stringify(list));
 }
 
 export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -252,11 +241,6 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
-  const [cloudBackupStatus, setCloudBackupStatus] = useState<'idle' | 'syncing' | 'ok' | 'error'>('idle');
-  const [cloudBackupConfig, setCloudBackupConfig] = useState<WebDavConfigPublic | null>(null);
-  const cloudBackupConfigRef = useRef<WebDavConfigPublic | null>(null);
-  cloudBackupConfigRef.current = cloudBackupConfig;
-  const cloudSyncInFlightRef = useRef<boolean>(false);
 
   // 前端按 (projectPath, commitHash) 缓存不可变的分支快照，切换分支与 Diff 对比零延迟命中
   const refDataCacheRef = useRef<Map<string, NovelData>>(new Map());
@@ -1311,107 +1295,6 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, 300);
   }, []);
 
-  const refreshCloudBackupConfig = useCallback(async (): Promise<WebDavConfigPublic | null> => {
-    if (!repoClient.isElectron() || repoClient.isObsidian()) return null;
-    try {
-      const cfg = await backupClient.getConfig();
-      setCloudBackupConfig(cfg);
-      if (cfg.lastBackupStatus === 'ok') setCloudBackupStatus('ok');
-      else if (cfg.lastBackupStatus === 'error') setCloudBackupStatus('error');
-      return cfg;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  // 启动后加载云端备份配置（仅独立桌面版需要；Obsidian 版由坚果云等同步插件接管）
-  useEffect(() => {
-    if (!loading && repo?.isElectron && !repoClient.isObsidian()) {
-      void refreshCloudBackupConfig();
-    }
-  }, [loading, repo?.isElectron, refreshCloudBackupConfig]);
-
-  const triggerCloudBackup = useCallback(
-    async (silent = false): Promise<boolean> => {
-      const cur = repoRef.current;
-      if (!cur || !cur.projectPath || !cur.isElectron) return false;
-      if (cloudSyncInFlightRef.current) return false;
-
-      cloudSyncInFlightRef.current = true;
-      setCloudBackupStatus('syncing');
-      try {
-        await flushPendingSave();
-        const latest = repoRef.current ?? cur;
-        const res = await backupClient.runBackup({
-          dirPath: latest.projectPath!,
-          currentBranch: latest.currentBranch,
-          branchCount: latest.branches.length,
-        });
-        setCloudBackupConfig(res.config);
-        setCloudBackupStatus('ok');
-        notify(
-          silent
-            ? `已自动云备份至坚果云（${(res.item.size / 1024).toFixed(1)} KB）`
-            : `云端备份完成：${res.item.fileName}（${(res.item.size / 1024).toFixed(1)} KB）`,
-          'success'
-        );
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setCloudBackupStatus('error');
-        void refreshCloudBackupConfig();
-        notify(`云端备份失败：${msg}`, 'error');
-        return false;
-      } finally {
-        cloudSyncInFlightRef.current = false;
-      }
-    },
-    [flushPendingSave, notify, refreshCloudBackupConfig]
-  );
-
-  const applyRestoredSnapshot = useCallback(
-    async (snap: RepoSnapshot, reloadInspirations = false) => {
-      cancelPendingSave();
-      putRefCache(snap.projectPath, snap.headHash, snap.headData);
-      setRepo(snap);
-      setSaveStatus('saved');
-      setSaveError(null);
-      clearHistory();
-      rememberVault(snap);
-      setInspector(null);
-      if (snap.projectPath) {
-        try {
-          localStorage.setItem('inkbranch_last_project_path', snap.projectPath);
-        } catch {
-          // ignore
-        }
-      }
-      if (reloadInspirations) {
-        window.dispatchEvent(new Event('inkbranch:reload-inspirations'));
-      }
-    },
-    [cancelPendingSave, clearHistory, putRefCache, rememberVault]
-  );
-
-  // 定时自动云端备份
-  useEffect(() => {
-    const cfg = cloudBackupConfig;
-    if (!cfg?.enabled || !cfg.hasPassword || !cfg.autoBackupIntervalMinutes || cfg.autoBackupIntervalMinutes <= 0) {
-      return;
-    }
-    const ms = Math.max(5, cfg.autoBackupIntervalMinutes) * 60 * 1000;
-    const timer = window.setInterval(() => {
-      void triggerCloudBackup(true);
-    }, ms);
-    return () => window.clearInterval(timer);
-  }, [
-    cloudBackupConfig?.enabled,
-    cloudBackupConfig?.hasPassword,
-    cloudBackupConfig?.autoBackupIntervalMinutes,
-    triggerCloudBackup,
-    cloudBackupConfig,
-  ]);
-
   // Git actions
   const commitSnapshot = useCallback(
     async (message: string) => {
@@ -1426,15 +1309,11 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSaveStatus('saved');
         setSaveError(null);
         notify(`已提交快照「${message.trim() || '更新大纲快照'}」`, 'success');
-        const cfg = cloudBackupConfigRef.current;
-        if (cfg?.enabled && cfg.hasPassword && cfg.autoBackupOnCommit) {
-          void triggerCloudBackup(true);
-        }
       } catch (err) {
         notify(`提交失败：${err instanceof Error ? err.message : String(err)}`, 'error');
       }
     },
-    [cancelPendingSave, notify, putRefCache, triggerCloudBackup, waitPendingCheckout]
+    [cancelPendingSave, notify, putRefCache, waitPendingCheckout]
   );
 
   const createBranch = useCallback(
@@ -1920,11 +1799,6 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         whatIfSeed,
         openWhatIfModal,
         closeWhatIfModal,
-        cloudBackupStatus,
-        cloudBackupConfig,
-        refreshCloudBackupConfig,
-        triggerCloudBackup,
-        applyRestoredSnapshot,
       }}
     >
       {children}

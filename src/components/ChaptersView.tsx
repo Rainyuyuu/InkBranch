@@ -28,6 +28,7 @@ import {
 } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
 import type { PlotStatus } from '../types/novel';
+import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 import { MentionRichText, MentionTextarea } from './MentionField';
 
@@ -45,6 +46,7 @@ const FORE_KIND_CN: Record<string, { text: string; color: string }> = {
 };
 
 export const ChaptersView: React.FC = () => {
+  const confirm = useConfirm();
   const {
     repo,
     inspector,
@@ -568,7 +570,7 @@ export const ChaptersView: React.FC = () => {
                         </div>
 
                         <button
-                          onClick={() => exportChapterDraft(targetChapter)}
+                          onClick={() => { void exportChapterDraft(targetChapter); }}
                           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)]"
                           style={{ border: '1px solid var(--border-ink)' }}
                           title="导出本章细纲 / 正文草稿"
@@ -849,9 +851,14 @@ export const ChaptersView: React.FC = () => {
                               danger: true,
                               icon: <Trash2 className="w-3.5 h-3.5" />,
                               onClick: () => {
-                                if (window.confirm(`确定删除章节「${chap.title}」吗？（场景不会被删除）`)) {
-                                  deleteChapter(chap.id);
-                                }
+                                void confirm({
+                                  title: '删除章节',
+                                  message: `确定删除章节「${chap.title}」吗？（场景不会被删除）`,
+                                  confirmText: '删除',
+                                  danger: true,
+                                }).then((ok) => {
+                                  if (ok) deleteChapter(chap.id);
+                                });
                               },
                             },
                           ],
@@ -903,31 +910,33 @@ export const ChaptersView: React.FC = () => {
                           </span>
                           {getObsidianHost() && (
                             <button
-                              onClick={async (e) => {
+                              onClick={(e) => {
                                 e.stopPropagation();
-                                try {
-                                  const obsHost = getObsidianHost();
-                                  if (!obsHost) return;
-                                  const brief = formatChapterOutlineForWriting(chap, data);
-                                  const notePath =
-                                    await obsHost.openOrCreateDraftNote({
-                                      bookTitle: data.meta.title || repo.projectName,
-                                      title: chap.title || '未命名章节',
-                                      existingPath: chap.linkedNotePath,
-                                      initialContent: `---\ninkbranch_chapter: "${chap.id}"\nbook: "${data.meta.title}"\n---\n\n# ${chap.title}\n\n> [!abstract] 本章场景细纲（由墨枝生成）\n${brief
-                                        .split('\n')
-                                        .map((line) => `> ${line}`)
-                                        .join('\n')}\n\n`,
-                                    });
-                                  if (notePath && notePath !== chap.linkedNotePath) {
-                                    updateChapter(chap.id, { linkedNotePath: notePath });
+                                void (async () => {
+                                  try {
+                                    const obsHost = getObsidianHost();
+                                    if (!obsHost) return;
+                                    const brief = formatChapterOutlineForWriting(chap, data);
+                                    const notePath =
+                                      await obsHost.openOrCreateDraftNote({
+                                        bookTitle: data.meta.title || repo.projectName,
+                                        title: chap.title || '未命名章节',
+                                        existingPath: chap.linkedNotePath,
+                                        initialContent: `---\ninkbranch_chapter: "${chap.id}"\nbook: "${data.meta.title}"\n---\n\n# ${chap.title}\n\n> [!abstract] 本章场景细纲（由墨枝生成）\n${brief
+                                          .split('\n')
+                                          .map((line) => `> ${line}`)
+                                          .join('\n')}\n\n`,
+                                      });
+                                    if (notePath && notePath !== chap.linkedNotePath) {
+                                      updateChapter(chap.id, { linkedNotePath: notePath });
+                                    }
+                                  } catch (err) {
+                                    notify(
+                                      `打开正文笔记失败：${err instanceof Error ? err.message : String(err)}`,
+                                      'error'
+                                    );
                                   }
-                                } catch (err) {
-                                  notify(
-                                    `打开正文笔记失败：${err instanceof Error ? err.message : String(err)}`,
-                                    'error'
-                                  );
-                                }
+                                })();
                               }}
                               className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition"
                               style={{
@@ -1003,9 +1012,14 @@ export const ChaptersView: React.FC = () => {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (window.confirm(`确定删除章节「${chap.title}」？（里面的场景不会丢失，会回到场景库）`)) {
-                                deleteChapter(chap.id);
-                              }
+                              void confirm({
+                                title: '删除章节',
+                                message: `确定删除章节「${chap.title}」？（里面的场景不会丢失，会回到场景库）`,
+                                confirmText: '删除',
+                                danger: true,
+                              }).then((ok) => {
+                                if (ok) deleteChapter(chap.id);
+                              });
                             }}
                             className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
                             title="删除章节（场景保留）"

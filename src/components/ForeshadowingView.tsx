@@ -14,6 +14,7 @@ import {
 import { analyzeForeshadowing, getChronologicalScenes } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
 import type { ForeshadowingKind, ForeshadowingStatus } from '../types/novel';
+import { useConfirm } from './ConfirmDialog';
 import { MentionTextarea } from './MentionField';
 
 const STATUS_META: Record<ForeshadowingStatus, { label: string; color: string; bg: string }> = {
@@ -31,6 +32,7 @@ const KIND_META: Record<ForeshadowingKind, { label: string; color: string; bg: s
 const THREAD_COLORS = ['#B84333', '#A87124', '#2B4C7E', '#436E5A', '#735D78', '#2E6F7E'];
 
 export const ForeshadowingView: React.FC = () => {
+  const confirm = useConfirm();
   const {
     repo,
     addForeshadowing,
@@ -306,10 +308,17 @@ export const ForeshadowingView: React.FC = () => {
                   />
                   <button
                     onClick={() => {
-                      if (window.confirm(`确定删除伏笔「${activeThread.title}」吗？`)) {
-                        deleteForeshadowing(activeThread.id);
-                        setSelectedId(null);
-                      }
+                      void confirm({
+                        title: '删除伏笔',
+                        message: `确定删除伏笔「${activeThread.title}」吗？`,
+                        confirmText: '删除',
+                        danger: true,
+                      }).then((ok) => {
+                        if (ok) {
+                          deleteForeshadowing(activeThread.id);
+                          setSelectedId(null);
+                        }
+                      });
                     }}
                     className="p-1.5 rounded-lg hover:bg-[var(--accent-vermilion-soft)] cursor-pointer transition"
                     style={{ color: 'var(--accent-vermilion)' }}

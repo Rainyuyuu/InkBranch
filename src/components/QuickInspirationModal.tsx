@@ -351,7 +351,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => openExternalLink(lk.url)}
+                    onClick={() => { void openExternalLink(lk.url); }}
                     className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:underline"
                     style={{ color: 'var(--accent-indigo)' }}
                   >

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { getObsidianHost } from '../lib/hostBridge';
+import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import type { SceneSubView, ViewMode } from '../types/novel';
 
 export type ThemePreset = 'obsidian-native' | 'paper' | 'modern-light' | 'study-dark' | 'obsidian-dark';
@@ -106,9 +107,9 @@ function loadSettings(): AppSettings {
     ? { ...DEFAULT_SETTINGS, themePreset: 'obsidian-native' }
     : DEFAULT_SETTINGS;
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = loadVaultStorage(SETTINGS_KEY);
     if (!raw) {
-      if (isObs) localStorage.setItem(OBS_NATIVE_INIT_KEY, '1');
+      if (isObs) saveVaultStorage(OBS_NATIVE_INIT_KEY, '1');
       return obsDefault;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings> & { defaultStartView?: string };
@@ -127,9 +128,9 @@ function loadSettings(): AppSettings {
       parsed.themePreset && (isObs || parsed.themePreset !== 'obsidian-native')
         ? parsed.themePreset
         : obsDefault.themePreset;
-    if (isObs && localStorage.getItem(OBS_NATIVE_INIT_KEY) !== '1') {
+    if (isObs && loadVaultStorage(OBS_NATIVE_INIT_KEY) !== '1') {
       preset = 'obsidian-native';
-      localStorage.setItem(OBS_NATIVE_INIT_KEY, '1');
+      saveVaultStorage(OBS_NATIVE_INIT_KEY, '1');
     }
 
     return {
@@ -144,7 +145,7 @@ function loadSettings(): AppSettings {
   }
 }
 
-export type SettingsTab = 'appearance' | 'novel' | 'editor' | 'backup' | 'data' | 'shortcuts';
+export type SettingsTab = 'appearance' | 'novel' | 'editor' | 'data' | 'shortcuts';
 
 interface SettingsContextValue {
   settings: AppSettings;
@@ -236,11 +237,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       target.classList.remove('ink-theme-switching');
     }
 
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    } catch {
-      // ignore
-    }
+    saveVaultStorage(SETTINGS_KEY, JSON.stringify(settings));
   }, [settings, isDark]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {

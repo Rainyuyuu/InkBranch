@@ -63,6 +63,8 @@ declare module 'obsidian' {
   export class App {
     vault: Vault;
     workspace: Workspace;
+    loadLocalStorage(key: string): unknown;
+    saveLocalStorage(key: string, data: unknown | null): void;
   }
 
   export class Notice {

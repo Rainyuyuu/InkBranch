@@ -278,6 +278,19 @@ export default class InkBranchObsidianPlugin extends Plugin {
       getDraftsFolder: () => this.settings.draftsFolder,
       shouldFollowObsidianTheme: () => this.settings.followObsidianTheme,
       isObsidianDark: () => document.body.classList.contains('theme-dark'),
+      loadLocalStorage: (key: string) => {
+        const val = this.app.loadLocalStorage(key);
+        if (val === null || val === undefined) return null;
+        return typeof val === 'string' ? val : JSON.stringify(val);
+      },
+      saveLocalStorage: (key: string, value: string | null) => {
+        this.app.saveLocalStorage(key, value);
+      },
+      exportTextFile: async (dirPath: string | null, fileName: string, content: string) => {
+        const savedPath = await miniGit.exportMarkdownToVault(dirPath, content, fileName);
+        new Notice(`已导出至 Vault：${savedPath}`);
+        return savedPath;
+      },
       openOrCreateDraftNote: async (params) => {
         const bookFolder = sanitizeFolderSegment(params.bookTitle || '未命名作品');
         const safeNoteTitle = sanitizeFolderSegment(params.title || '未命名正文');

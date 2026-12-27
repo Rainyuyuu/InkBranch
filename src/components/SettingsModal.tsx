@@ -2,7 +2,6 @@ import React, { useRef } from 'react';
 import {
   BookText,
   Check,
-  Cloud,
   Database,
   Download,
   ExternalLink,
@@ -13,8 +12,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CloudBackupPanel } from './CloudBackupPanel';
+import { useConfirm } from './ConfirmDialog';
 import { isRunningInObsidian } from '../lib/hostBridge';
+import { repoClient } from '../lib/repoClient';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import {
@@ -32,7 +32,6 @@ const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: strin
   { id: 'appearance', label: '外观与主题', icon: Palette },
   { id: 'novel', label: '当前作品信息', icon: BookText },
   { id: 'editor', label: '编辑与习惯', icon: SlidersHorizontal },
-  { id: 'backup', label: '云端备份（WebDAV）', icon: Cloud },
   { id: 'data', label: '本地数据与 Git', icon: Database },
   { id: 'shortcuts', label: '快捷键与关于', icon: Keyboard },
 ];
@@ -57,6 +56,7 @@ const SHORTCUTS: { keys: string[]; desc: string }[] = [
 ];
 
 export const SettingsModal: React.FC = () => {
+  const confirm = useConfirm();
   const {
     settings,
     updateSettings,
@@ -93,17 +93,19 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeName = (data.meta.title || 'inkbranch-novel').replace(/[\\/:*?"<>|]/g, '_');
-    a.href = url;
-    a.download = `${safeName}-${repo.currentBranch.replace(/\//g, '-')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    notify('已导出当前分支 JSON 备份文件', 'success');
+    const fileName = `${safeName}-${repo.currentBranch.replace(/\//g, '-')}.json`;
+    void repoClient
+      .exportTextFile(repo.projectPath, JSON.stringify(data, null, 2), fileName)
+      .then((savedPath) => {
+        notify(
+          savedPath ? `已导出当前分支 JSON 备份：${savedPath}` : '已导出当前分支 JSON 备份文件',
+          'success'
+        );
+      })
+      .catch((err: unknown) => {
+        notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      });
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -116,15 +118,20 @@ export const SettingsModal: React.FC = () => {
         if (!parsed || !parsed.meta || !Array.isArray(parsed.plotCards)) {
           throw new Error('文件格式不是有效的墨枝大纲 JSON');
         }
-        if (!window.confirm(`确定用「${file.name}」覆盖当前分支的工作区大纲内容吗？（可通过 Git 还原）`)) {
-          return;
-        }
-        updateNovel(() => ({
-          ...parsed,
-          schemaVersion: 1,
-          chapters: parsed.chapters ?? [],
-        }));
-        notify('已导入 JSON 大纲数据（记得提交一次快照保存到 Git）', 'success');
+        void confirm({
+          title: '导入覆盖当前分支大纲',
+          message: `确定用「${file.name}」覆盖当前分支的工作区大纲内容吗？（可通过 Git 还原）`,
+          confirmText: '覆盖导入',
+          danger: true,
+        }).then((ok) => {
+          if (!ok) return;
+          updateNovel(() => ({
+            ...parsed,
+            schemaVersion: 1,
+            chapters: parsed.chapters ?? [],
+          }));
+          notify('已导入 JSON 大纲数据（记得提交一次快照保存到 Git）', 'success');
+        });
       } catch (err) {
         notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
       } finally {
@@ -155,7 +162,7 @@ export const SettingsModal: React.FC = () => {
             </kbd>
           </div>
 
-          {TABS.filter((tab) => !(tab.id === 'backup' && isRunningInObsidian())).map((tab) => {
+          {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
@@ -177,10 +184,17 @@ export const SettingsModal: React.FC = () => {
           <div className="mt-auto pt-3 border-t px-2" style={{ borderColor: 'var(--border-ink)' }}>
             <button
               onClick={() => {
-                if (window.confirm('确定恢复所有外观与偏好为默认设置？')) {
-                  resetSettings();
-                  notify('已恢复默认设置', 'info');
-                }
+                void confirm({
+                  title: '恢复默认设置',
+                  message: '确定恢复所有外观与偏好为默认设置？',
+                  confirmText: '恢复默认',
+                  danger: true,
+                }).then((ok) => {
+                  if (ok) {
+                    resetSettings();
+                    notify('已恢复默认设置', 'info');
+                  }
+                });
               }}
               className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
               style={{ color: 'var(--text-muted)' }}
@@ -800,9 +814,6 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {/* TAB: CLOUD BACKUP (WebDAV) */}
-            {activeTab === 'backup' && <CloudBackupPanel />}
-
             {/* TAB 4: DATA, BACKUP & GIT */}
             {activeTab === 'data' && (
               <div className="space-y-5">
@@ -882,7 +893,7 @@ export const SettingsModal: React.FC = () => {
                   <div className="font-semibold text-sm">导入与导出</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
-                      onClick={exportCurrentMarkdown}
+                      onClick={() => { void exportCurrentMarkdown(); }}
                       className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
                       style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
                     >

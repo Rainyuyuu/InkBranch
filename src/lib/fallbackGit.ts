@@ -14,6 +14,7 @@ import type {
   RepoSnapshot,
 } from '../types/novel';
 import { semanticMergeNovelData } from './semanticMerge';
+import { loadVaultStorage, saveVaultStorage } from './storage';
 
 const STORAGE_KEY = 'inkbranch_virtual_git_v6';
 
@@ -36,7 +37,7 @@ interface VirtualRepoState {
 }
 
 function clone<T>(v: T): T {
-  return JSON.parse(JSON.stringify(v));
+  return JSON.parse(JSON.stringify(v)) as T;
 }
 
 function makeHash(seed: string): string {
@@ -109,7 +110,7 @@ function seedDemoVirtualRepo(): VirtualRepoState {
 
 function loadState(): VirtualRepoState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = loadVaultStorage(STORAGE_KEY);
     if (raw) return JSON.parse(raw) as VirtualRepoState;
   } catch {
     // fallback to seed
@@ -120,11 +121,7 @@ function loadState(): VirtualRepoState {
 }
 
 function saveState(state: VirtualRepoState): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore quota error
-  }
+  saveVaultStorage(STORAGE_KEY, JSON.stringify(state));
 }
 
 function toSnapshot(state: VirtualRepoState): RepoSnapshot {
