@@ -1,0 +1,331 @@
+export type PlotStatus = 'idea' | 'draft' | 'locked' | 'cut';
+
+export interface StoryMeta {
+  id: string;
+  title: string;
+  subtitle: string;
+  author: string;
+  genre: string;
+  logline: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimelineAct {
+  id: string;
+  name: string;
+  timeframe: string;
+  order: number;
+  description: string;
+}
+
+export interface TimelineTrack {
+  id: string;
+  name: string;
+  color: string;
+  order: number;
+  description: string;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface CharacterStateChange {
+  id: string;
+  characterId: string;
+  category: string; // 完全自定义，如：境界、持有物、已知秘密、伤势、立场
+  detail: string;
+}
+
+export interface SceneReferenceLink {
+  id: string;
+  url: string;
+  title: string;
+  note?: string;
+}
+
+export interface PlotCard {
+  id: string;
+  title: string;
+  summary: string;
+  beats: string[];
+  notes: string;
+  actId: string; // 空字符串表示「待安排 / 游离场景」
+  trackId: string; // 空字符串表示「待安排 / 游离场景」
+  order: number;
+  timeLabel: string;
+  status: PlotStatus;
+  tension?: number;
+  characterIds: string[];
+  worldIds: string[];
+  tags: string[];
+  stateChanges?: CharacterStateChange[];
+  images?: string[];
+  links?: SceneReferenceLink[];
+  linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
+  position: Point2D;
+}
+
+export interface PlotEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label: string;
+  color: string;
+  dashed?: boolean;
+}
+
+export interface Character {
+  id: string;
+  name: string;
+  alias: string;
+  role: string; // Fully custom author-defined role/label
+  color: string;
+  avatar?: string; // Local relative path (assets/...) or data URL
+  archetype: string;
+  age: string;
+  faction: string;
+  summary: string;
+  motivation: string;
+  flaw: string;
+  arc: string;
+  fateInBranch: string;
+  notes: string;
+  tags: string[];
+  position: Point2D;
+}
+
+export interface CharacterRelation {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label: string;
+  color: string;
+  dashed?: boolean;
+  description: string;
+}
+
+export interface WorldAttribute {
+  key: string;
+  value: string;
+}
+
+export interface MapPin {
+  id: string;
+  x: number; // Percentage 0..100
+  y: number; // Percentage 0..100
+  label: string;
+  color: string;
+  note?: string;
+  targetKind?: 'plot' | 'world' | 'character';
+  targetId?: string;
+}
+
+export interface WorldEntry {
+  id: string;
+  title: string;
+  category: string; // Fully custom author-defined category
+  summary: string;
+  details: string;
+  attributes: WorldAttribute[];
+  tags: string[];
+  images?: string[];
+  mapImage?: string;
+  mapPins?: MapPin[];
+}
+
+export type ForeshadowingKind = 'plant' | 'hint' | 'payoff';
+export type ForeshadowingStatus = 'open' | 'resolved' | 'dropped';
+
+export interface ForeshadowingMilestone {
+  id: string;
+  sceneId: string;
+  kind: ForeshadowingKind;
+  note: string;
+}
+
+export interface ForeshadowingThread {
+  id: string;
+  title: string;
+  summary: string;
+  status: ForeshadowingStatus;
+  color: string;
+  authorNote: string;
+  milestones: ForeshadowingMilestone[];
+}
+
+export interface CanvasFrame {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
+export interface AxisLabels {
+  columnLabel: string; // 横轴维度名称（如：卷、年代、大副本、章节段）
+  rowLabel: string;    // 纵轴维度名称（如：线索、POV人物、地点、势力线）
+}
+
+export interface Chapter {
+  id: string;
+  title: string;
+  order: number;
+  sceneIds: string[];
+  status: PlotStatus;
+  notes: string;
+  draft?: string;
+  linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
+  targetWords?: number;
+}
+
+export interface NovelData {
+  schemaVersion: 1;
+  meta: StoryMeta;
+  axisLabels?: AxisLabels;
+  acts: TimelineAct[];
+  tracks: TimelineTrack[];
+  plotCards: PlotCard[]; // 场景卡（Scene）
+  plotEdges: PlotEdge[];
+  canvasFrames?: CanvasFrame[]; // 场景画布分组框
+  chapters?: Chapter[];  // 章节（由多个场景组成）
+  foreshadowings?: ForeshadowingThread[]; // 伏笔 / 坑位追踪
+  characters: Character[];
+  relations: CharacterRelation[];
+  worldEntries: WorldEntry[];
+}
+
+export interface BranchEvaluation {
+  branchName: string;
+  tagline: string;
+  authorNote: string;
+  updatedAt: string;
+}
+
+export type EvaluationMap = Record<string, BranchEvaluation>;
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  message: string;
+  date: string;
+  branches: string[];
+  isHead: boolean;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  commitHash: string;
+  isCurrent: boolean;
+}
+
+export interface RepoSnapshot {
+  projectPath: string | null;
+  projectName: string;
+  isElectron: boolean;
+  currentBranch: string;
+  headHash: string;
+  isDirty: boolean;
+  branches: GitBranchInfo[];
+  commits: GitCommit[];
+  data: NovelData;
+  headData: NovelData;
+  evaluations: EvaluationMap;
+}
+
+export interface MergeResult {
+  ok: boolean;
+  message: string;
+  hadConflicts?: boolean;
+  needsSelectiveMerge?: boolean;
+  conflictLabels?: string[];
+}
+
+export type SceneSubView = 'list' | 'timeline' | 'canvas';
+
+export type ViewMode =
+  | 'inspirations'
+  | 'scenes'
+  | 'chapters'
+  | 'characters'
+  | 'world'
+  | 'foreshadowing'
+  | 'branches';
+
+export type InspectorTarget =
+  | { kind: 'plot'; id: string }
+  | { kind: 'character'; id: string }
+  | { kind: 'world'; id: string }
+  | null;
+
+export interface VaultRecord {
+  path: string;
+  name: string;
+  lastOpenedAt: string;
+}
+
+export interface InkBranchElectronAPI {
+  isElectron: true;
+  isObsidian?: boolean;
+  getRootFolder?: () => string;
+  listVaultBooks?: () => Promise<{ path: string; name: string }[]>;
+  selectFolder: (mode: 'open' | 'create') => Promise<string | null>;
+  revealFolder: (dirPath: string) => Promise<void>;
+  openProject: (dirPath: string, seedData?: NovelData) => Promise<RepoSnapshot>;
+  createProject: (dirPath: string, initialData: NovelData, initialEvaluations?: EvaluationMap) => Promise<RepoSnapshot>;
+  createProjectInParent?: (
+    parentDir: string,
+    folderName: string,
+    initialData: NovelData
+  ) => Promise<RepoSnapshot>;
+  getRepoState: (dirPath: string) => Promise<RepoSnapshot>;
+  saveWorkingData: (dirPath: string, data: NovelData) => Promise<{ isDirty: boolean }>;
+  saveEvaluations: (dirPath: string, evaluations: EvaluationMap) => Promise<void>;
+  commit: (dirPath: string, message: string, data: NovelData) => Promise<RepoSnapshot>;
+  createBranch: (dirPath: string, branchName: string, fromRef?: string, dataToCommit?: { data: NovelData; message: string }) => Promise<RepoSnapshot>;
+  checkoutBranch: (dirPath: string, branchName: string, discardChanges?: boolean) => Promise<RepoSnapshot>;
+  deleteBranch: (dirPath: string, branchName: string) => Promise<RepoSnapshot>;
+  mergeBranch: (dirPath: string, sourceBranch: string) => Promise<{ result: MergeResult; snapshot: RepoSnapshot }>;
+  readRefData: (dirPath: string, ref: string) => Promise<NovelData>;
+  discardChanges: (dirPath: string) => Promise<RepoSnapshot>;
+  exportMarkdown: (dirPath: string | null, markdown: string, suggestedName: string) => Promise<string | null>;
+  saveAsset?: (dirPath: string, fileName: string, dataBase64: string) => Promise<string>;
+  resolveAssetUrl?: (dirPath: string, ref: string) => string;
+  getDefaultDemoPath: () => Promise<string>;
+}
+
+export interface InkBranchInspirationBridge {
+  load: () => Promise<{ storageDir: string | null; items: unknown[] }>;
+  save: (items: unknown[]) => Promise<string | null>;
+  saveMedia: (fileName: string, dataBase64: string) => Promise<string>;
+  resolveMediaUrl: (ref?: string) => string;
+  revealFolder: () => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+}
+
+export interface ObsidianHostBridge {
+  isObsidian: true;
+  getRootFolder: () => string;
+  getDraftsFolder: () => string;
+  shouldFollowObsidianTheme: () => boolean;
+  isObsidianDark: () => boolean;
+  openOrCreateDraftNote: (params: {
+    bookTitle: string;
+    title: string;
+    existingPath?: string;
+    initialContent?: string;
+  }) => Promise<string>;
+}
+
+declare global {
+  interface Window {
+    inkbranchAPI?: InkBranchElectronAPI;
+    inkbranchInspirations?: InkBranchInspirationBridge;
+    inkbranchObsidian?: ObsidianHostBridge;
+  }
+}

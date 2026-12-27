@@ -1,0 +1,865 @@
+import { generateOutlineMarkdown } from '../src/lib/markdownExport';
+import { validateAndNormalizeNovelData } from '../src/lib/novelSchema';
+import { semanticMergeNovelData } from '../src/lib/semanticMerge';
+import type {
+  EvaluationMap,
+  GitBranchInfo,
+  GitCommit,
+  MergeResult,
+  NovelData,
+  RepoSnapshot,
+} from '../src/types/novel';
+
+/**
+ * 与 Obsidian `app.vault.adapter` 兼容的最小异步文件系统接口（纯 JS，桌面/手机全端兼容，也便于单测注入内存实现）
+ */
+export interface VaultAdapterLike {
+  exists(normalizedPath: string): Promise<boolean>;
+  read(normalizedPath: string): Promise<string>;
+  write(normalizedPath: string, data: string): Promise<void>;
+  writeBinary(normalizedPath: string, data: ArrayBuffer): Promise<void>;
+  mkdir(normalizedPath: string): Promise<void>;
+  list(normalizedPath: string): Promise<{ files: string[]; folders: string[] }>;
+  remove(normalizedPath: string): Promise<void>;
+  getResourcePath(normalizedPath: string): string;
+}
+
+interface StoredCommitMeta {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  message: string;
+  date: string;
+}
+
+interface MiniGitMetaFile {
+  schemaVersion: 1;
+  currentBranch: string;
+  headHash: string;
+  branches: Record<string, string>;
+  commits: Record<string, StoredCommitMeta>;
+  evaluations: EvaluationMap;
+}
+
+const META_FILE = 'meta.json';
+const WORKING_FILE = 'working.json';
+const OUTLINE_FILE = 'OUTLINE.md';
+const COMMITS_DIR = 'commits';
+const ASSETS_DIR = 'assets';
+
+export function normalizeVaultPath(p: string): string {
+  return p
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+export function joinVaultPath(...parts: string[]): string {
+  return normalizeVaultPath(parts.filter(Boolean).join('/'));
+}
+
+export function baseNameVault(p: string): string {
+  const norm = normalizeVaultPath(p);
+  const idx = norm.lastIndexOf('/');
+  return idx >= 0 ? norm.slice(idx + 1) : norm;
+}
+
+export function sanitizeFolderSegment(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .slice(0, 64);
+  return cleaned || '未命名作品';
+}
+
+export function assertValidMiniBranchName(branchName: string): string {
+  const safe = branchName.trim().replace(/\s+/g, '-');
+  if (!safe) throw new Error('分支名称不能为空');
+  if (safe.startsWith('-')) throw new Error('分支名称不能以 "-" 开头');
+  if (
+    safe === 'HEAD' ||
+    safe === '@' ||
+    safe.startsWith('/') ||
+    safe.endsWith('/') ||
+    safe.endsWith('.') ||
+    safe.endsWith('.lock') ||
+    safe.includes('..') ||
+    safe.includes('//') ||
+    /[\x00-\x1f\x7f\s:\\?*[\]@{~^]/.test(safe)
+  ) {
+    throw new Error(`无效的分支名称：${safe}`);
+  }
+  return safe;
+}
+
+function stableHashHex(input: string): string {
+  // 纯 JS 双路 FNV-1a + 混淆生成 16 位十六进制 hash（不依赖 Node crypto，移动端 WebView 100% 兼容）
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  h1 ^= h1 >>> 16;
+  h2 ^= h2 >>> 13;
+  const p1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const p2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `${p1}${p2}`;
+}
+
+function base64ToArrayBuffer(dataBase64: string): ArrayBuffer {
+  const pure = dataBase64.includes(',') ? dataBase64.split(',').pop() || '' : dataBase64;
+  const binary = atob(pure);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function normalizeJsonComparable(data: NovelData): string {
+  return JSON.stringify(validateAndNormalizeNovelData(data));
+}
+
+/**
+ * 纯 JS 跨端轻量 Git 引擎（基于 Obsidian Vault 文件存储）：
+ * - 每次提交写入不可变对象 commits/<hash>.json，坚果云 / Remotely Save 增量同步永不冲突
+ * - 完整支持分支、任意历史分叉、DAG 拓扑排序、LCA 共同祖先三方语义合并、挑拣合并
+ * - 零 Node.js / git.exe 依赖，桌面端与手机端 100% 通用
+ */
+export class VaultMiniGit {
+  private readonly adapter: VaultAdapterLike;
+  private rootFolder: string;
+  private readonly commitCache = new Map<string, NovelData>();
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  constructor(adapter: VaultAdapterLike, rootFolder = 'InkBranch') {
+    this.adapter = adapter;
+    this.rootFolder = normalizeVaultPath(rootFolder) || 'InkBranch';
+  }
+
+  getRootFolder(): string {
+    return this.rootFolder;
+  }
+
+  setRootFolder(folder: string): void {
+    this.rootFolder = normalizeVaultPath(folder) || 'InkBranch';
+  }
+
+  getDefaultDemoPath(): string {
+    return joinVaultPath(this.rootFolder, '潮汐钟表匠');
+  }
+
+  private withBookLock<T>(bookDir: string, task: () => Promise<T>): Promise<T> {
+    const key = normalizeVaultPath(bookDir).toLowerCase();
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(task);
+    const tail = next
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .finally(() => {
+        if (this.locks.get(key) === tail) {
+          this.locks.delete(key);
+        }
+      });
+    this.locks.set(key, tail);
+    return next;
+  }
+
+  private async ensureDir(dirPath: string): Promise<void> {
+    const norm = normalizeVaultPath(dirPath);
+    if (!norm) return;
+    const parts = norm.split('/');
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (!(await this.adapter.exists(acc))) {
+        await this.adapter.mkdir(acc);
+      }
+    }
+  }
+
+  private commitFilePath(bookDir: string, hash: string): string {
+    return joinVaultPath(bookDir, COMMITS_DIR, `${hash}.json`);
+  }
+
+  private cacheKey(bookDir: string, hash: string): string {
+    return `${normalizeVaultPath(bookDir).toLowerCase()}::${hash}`;
+  }
+
+  private setCommitCache(bookDir: string, hash: string, data: NovelData): void {
+    const key = this.cacheKey(bookDir, hash);
+    if (this.commitCache.has(key)) this.commitCache.delete(key);
+    this.commitCache.set(key, data);
+    if (this.commitCache.size > 96) {
+      const oldest = this.commitCache.keys().next().value;
+      if (oldest !== undefined) this.commitCache.delete(oldest);
+    }
+  }
+
+  private async readMeta(bookDir: string): Promise<MiniGitMetaFile> {
+    const p = joinVaultPath(bookDir, META_FILE);
+    const raw = await this.adapter.read(p);
+    const parsed = JSON.parse(raw) as Partial<MiniGitMetaFile>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.branches || !parsed.commits) {
+      throw new Error(`作品库元数据损坏：${p}`);
+    }
+    return {
+      schemaVersion: 1,
+      currentBranch: parsed.currentBranch || 'main',
+      headHash: parsed.headHash || '',
+      branches: parsed.branches,
+      commits: parsed.commits,
+      evaluations: parsed.evaluations ?? {},
+    };
+  }
+
+  private async writeMeta(bookDir: string, meta: MiniGitMetaFile): Promise<void> {
+    await this.ensureDir(bookDir);
+    await this.adapter.write(joinVaultPath(bookDir, META_FILE), JSON.stringify(meta, null, 2));
+  }
+
+  private async writeWorking(bookDir: string, data: NovelData): Promise<NovelData> {
+    const normalized = validateAndNormalizeNovelData(data);
+    await this.ensureDir(bookDir);
+    await this.adapter.write(
+      joinVaultPath(bookDir, WORKING_FILE),
+      JSON.stringify(normalized, null, 2)
+    );
+    return normalized;
+  }
+
+  private async readWorking(bookDir: string): Promise<NovelData> {
+    const raw = await this.adapter.read(joinVaultPath(bookDir, WORKING_FILE));
+    return validateAndNormalizeNovelData(JSON.parse(raw));
+  }
+
+  private async writeOutline(bookDir: string, data: NovelData, branchName: string): Promise<void> {
+    await this.ensureDir(bookDir);
+    await this.adapter.write(
+      joinVaultPath(bookDir, OUTLINE_FILE),
+      generateOutlineMarkdown(data, branchName)
+    );
+  }
+
+  private async writeImmutableCommit(
+    bookDir: string,
+    hash: string,
+    data: NovelData
+  ): Promise<NovelData> {
+    const normalized = validateAndNormalizeNovelData(data);
+    await this.ensureDir(joinVaultPath(bookDir, COMMITS_DIR));
+    const p = this.commitFilePath(bookDir, hash);
+    if (!(await this.adapter.exists(p))) {
+      await this.adapter.write(p, JSON.stringify(normalized, null, 2));
+    }
+    this.setCommitCache(bookDir, hash, normalized);
+    return normalized;
+  }
+
+  private async readCommitData(bookDir: string, hash: string): Promise<NovelData> {
+    const cached = this.commitCache.get(this.cacheKey(bookDir, hash));
+    if (cached) return cached;
+    const raw = await this.adapter.read(this.commitFilePath(bookDir, hash));
+    const parsed = validateAndNormalizeNovelData(JSON.parse(raw));
+    this.setCommitCache(bookDir, hash, parsed);
+    return parsed;
+  }
+
+  private resolveRefToHash(meta: MiniGitMetaFile, ref: string): string {
+    const trimmed = ref.trim();
+    if (!trimmed) throw new Error('版本引用不能为空');
+
+    // 支持 HEAD~N 语法（例如初始化演示库时用 HEAD~1 分叉）
+    const tildeMatch = /^(.+)~(\d+)$/.exec(trimmed);
+    if (tildeMatch) {
+      let curHash = this.resolveRefToHash(meta, tildeMatch[1]);
+      const steps = Number(tildeMatch[2]);
+      for (let i = 0; i < steps; i++) {
+        const node = meta.commits[curHash];
+        if (!node || node.parents.length === 0) {
+          throw new Error(`无法回溯历史引用：${trimmed}`);
+        }
+        curHash = node.parents[0];
+      }
+      return curHash;
+    }
+
+    if (trimmed === 'HEAD') {
+      if (!meta.headHash) throw new Error('当前仓库尚未有任何提交');
+      return meta.headHash;
+    }
+
+    if (meta.branches[trimmed]) {
+      return meta.branches[trimmed];
+    }
+
+    if (meta.commits[trimmed]) {
+      return trimmed;
+    }
+
+    // 支持短 hash 前缀匹配
+    const prefixMatch = Object.keys(meta.commits).find((h) => h.startsWith(trimmed));
+    if (prefixMatch) return prefixMatch;
+
+    throw new Error(`找不到指定的剧情线或快照：${trimmed}`);
+  }
+
+  /**
+   * 拓扑排序（子提交排在父提交前，同级按时间倒序），保证 DAG 图形展示和真实 Git log --topo-order 一致
+   */
+  private buildOrderedCommits(meta: MiniGitMetaFile): GitCommit[] {
+    const branchByHash = new Map<string, string[]>();
+    for (const [bName, cHash] of Object.entries(meta.branches)) {
+      const list = branchByHash.get(cHash) ?? [];
+      list.push(bName);
+      branchByHash.set(cHash, list);
+    }
+
+    // 仅展示从各分支可达的提交
+    const reachable = new Set<string>();
+    const stack = Object.values(meta.branches);
+    if (meta.headHash) stack.push(meta.headHash);
+    while (stack.length > 0) {
+      const h = stack.pop()!;
+      if (!h || reachable.has(h) || !meta.commits[h]) continue;
+      reachable.add(h);
+      for (const p of meta.commits[h].parents) {
+        if (!reachable.has(p)) stack.push(p);
+      }
+    }
+
+    // 计算入度（有多少子提交指向自己）
+    const inDegree = new Map<string, number>();
+    for (const h of reachable) inDegree.set(h, 0);
+    for (const h of reachable) {
+      for (const p of meta.commits[h].parents) {
+        if (reachable.has(p)) {
+          inDegree.set(p, (inDegree.get(p) ?? 0) + 1);
+        }
+      }
+    }
+
+    const ready = Array.from(reachable).filter((h) => (inDegree.get(h) ?? 0) === 0);
+    const sortByDateDesc = (a: string, b: string) =>
+      (Date.parse(meta.commits[b].date) || 0) - (Date.parse(meta.commits[a].date) || 0);
+    ready.sort(sortByDateDesc);
+
+    const ordered: GitCommit[] = [];
+    while (ready.length > 0) {
+      const h = ready.shift()!;
+      const c = meta.commits[h];
+      ordered.push({
+        hash: c.hash,
+        shortHash: c.shortHash,
+        parents: c.parents,
+        message: c.message,
+        date: c.date,
+        branches: branchByHash.get(c.hash) ?? [],
+        isHead: c.hash === meta.headHash,
+      });
+      for (const p of c.parents) {
+        if (!reachable.has(p)) continue;
+        const deg = (inDegree.get(p) ?? 1) - 1;
+        inDegree.set(p, deg);
+        if (deg === 0) {
+          ready.push(p);
+          ready.sort(sortByDateDesc);
+        }
+      }
+    }
+
+    return ordered;
+  }
+
+  private findLowestCommonAncestor(
+    meta: MiniGitMetaFile,
+    hashA: string,
+    hashB: string
+  ): string | null {
+    const distA = new Map<string, number>();
+    const qA: { h: string; d: number }[] = [{ h: hashA, d: 0 }];
+    while (qA.length > 0) {
+      const { h, d } = qA.shift()!;
+      if (distA.has(h)) continue;
+      distA.set(h, d);
+      const node = meta.commits[h];
+      if (node) {
+        for (const p of node.parents) qA.push({ h: p, d: d + 1 });
+      }
+    }
+
+    let bestHash: string | null = null;
+    let bestScore = Infinity;
+    const visitedB = new Set<string>();
+    const qB: { h: string; d: number }[] = [{ h: hashB, d: 0 }];
+    while (qB.length > 0) {
+      const { h, d } = qB.shift()!;
+      if (visitedB.has(h)) continue;
+      visitedB.add(h);
+      if (distA.has(h)) {
+        const score = (distA.get(h) ?? 0) + d;
+        if (score < bestScore) {
+          bestScore = score;
+          bestHash = h;
+        }
+      }
+      const node = meta.commits[h];
+      if (node) {
+        for (const p of node.parents) qB.push({ h: p, d: d + 1 });
+      }
+    }
+    return bestHash;
+  }
+
+  private async buildSnapshot(
+    bookDir: string,
+    meta: MiniGitMetaFile,
+    workingData?: NovelData,
+    headDataOverride?: NovelData
+  ): Promise<RepoSnapshot> {
+    const normDir = normalizeVaultPath(bookDir);
+    const data = workingData ?? (await this.readWorking(normDir));
+    const headData =
+      headDataOverride ??
+      (meta.headHash ? await this.readCommitData(normDir, meta.headHash) : data);
+    const isDirty = normalizeJsonComparable(data) !== normalizeJsonComparable(headData);
+
+    const branches: GitBranchInfo[] = Object.entries(meta.branches).map(([name, commitHash]) => ({
+      name,
+      commitHash,
+      isCurrent: name === meta.currentBranch,
+    }));
+
+    return {
+      projectPath: normDir,
+      projectName: baseNameVault(normDir),
+      isElectron: true,
+      currentBranch: meta.currentBranch,
+      headHash: meta.headHash,
+      isDirty,
+      branches,
+      commits: this.buildOrderedCommits(meta),
+      data,
+      headData,
+      evaluations: meta.evaluations ?? {},
+    };
+  }
+
+  async listBooks(): Promise<{ path: string; name: string }[]> {
+    await this.ensureDir(this.rootFolder);
+    const listing = await this.adapter.list(this.rootFolder);
+    const books: { path: string; name: string }[] = [];
+    for (const folder of listing.folders) {
+      const norm = normalizeVaultPath(folder);
+      const base = baseNameVault(norm);
+      if (base.toLowerCase() === 'inspirations' || base.startsWith('.')) continue;
+      if (
+        (await this.adapter.exists(joinVaultPath(norm, META_FILE))) ||
+        (await this.adapter.exists(joinVaultPath(norm, WORKING_FILE)))
+      ) {
+        let displayName = base;
+        try {
+          const w = await this.readWorking(norm);
+          if (w.meta?.title) displayName = w.meta.title;
+        } catch {
+          // fallback to folder name
+        }
+        books.push({ path: norm, name: displayName });
+      }
+    }
+    return books;
+  }
+
+  private async createProjectUnlocked(
+    bookDir: string,
+    initialData: NovelData,
+    initialEvaluations?: EvaluationMap
+  ): Promise<RepoSnapshot> {
+    const normDir = normalizeVaultPath(bookDir);
+    await this.ensureDir(normDir);
+    await this.ensureDir(joinVaultPath(normDir, COMMITS_DIR));
+    await this.ensureDir(joinVaultPath(normDir, ASSETS_DIR));
+
+    const normalized = validateAndNormalizeNovelData(initialData);
+    const date = new Date().toISOString();
+    const hash = stableHashHex(`init|${date}|${Math.random()}|${JSON.stringify(normalized).length}`);
+    const shortHash = hash.slice(0, 7);
+
+    await this.writeImmutableCommit(normDir, hash, normalized);
+    await this.writeWorking(normDir, normalized);
+    await this.writeOutline(normDir, normalized, 'main');
+
+    const meta: MiniGitMetaFile = {
+      schemaVersion: 1,
+      currentBranch: 'main',
+      headHash: hash,
+      branches: { main: hash },
+      commits: {
+        [hash]: {
+          hash,
+          shortHash,
+          parents: [],
+          message: '初始化长篇小说大纲',
+          date,
+        },
+      },
+      evaluations: initialEvaluations ?? {},
+    };
+    await this.writeMeta(normDir, meta);
+    return this.buildSnapshot(normDir, meta, normalized, normalized);
+  }
+
+  createProject(
+    bookDir: string,
+    initialData: NovelData,
+    initialEvaluations?: EvaluationMap
+  ): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, () =>
+      this.createProjectUnlocked(bookDir, initialData, initialEvaluations)
+    );
+  }
+
+  createProjectInParent(
+    parentDir: string,
+    folderName: string,
+    initialData: NovelData
+  ): Promise<RepoSnapshot> {
+    const base = parentDir ? normalizeVaultPath(parentDir) : this.rootFolder;
+    const targetDir = joinVaultPath(base, sanitizeFolderSegment(folderName));
+    return this.createProject(targetDir, initialData, {});
+  }
+
+  openOrSeedProject(bookDir: string, seedData?: NovelData): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const hasMeta = await this.adapter.exists(joinVaultPath(normDir, META_FILE));
+      if (!hasMeta) {
+        if (!seedData) {
+          throw new Error(`未在「${normDir}」找到墨枝作品库，请先新建作品或切换到已有作品库。`);
+        }
+        return this.createProjectUnlocked(normDir, seedData);
+      }
+      const meta = await this.readMeta(normDir);
+      if (!(await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
+        const headData = await this.readCommitData(normDir, meta.headHash);
+        await this.writeWorking(normDir, headData);
+      }
+      return this.buildSnapshot(normDir, meta);
+    });
+  }
+
+  getRepoState(bookDir: string): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const meta = await this.readMeta(normDir);
+      return this.buildSnapshot(normDir, meta);
+    });
+  }
+
+  saveWorkingData(bookDir: string, data: NovelData): Promise<{ isDirty: boolean }> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const normalized = await this.writeWorking(normDir, data);
+      const meta = await this.readMeta(normDir);
+      const headData = meta.headHash
+        ? await this.readCommitData(normDir, meta.headHash)
+        : normalized;
+      const isDirty = normalizeJsonComparable(normalized) !== normalizeJsonComparable(headData);
+      return { isDirty };
+    });
+  }
+
+  saveEvaluations(bookDir: string, evaluations: EvaluationMap): Promise<void> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const meta = await this.readMeta(normDir);
+      meta.evaluations = evaluations;
+      await this.writeMeta(normDir, meta);
+    });
+  }
+
+  private async commitUnlocked(
+    bookDir: string,
+    message: string,
+    data: NovelData,
+    extraParents: string[] = []
+  ): Promise<RepoSnapshot> {
+    const normDir = normalizeVaultPath(bookDir);
+    const meta = await this.readMeta(normDir);
+    const normalized = validateAndNormalizeNovelData(data);
+
+    const headData = meta.headHash ? await this.readCommitData(normDir, meta.headHash) : null;
+    const isSameAsHead =
+      headData &&
+      extraParents.length === 0 &&
+      normalizeJsonComparable(normalized) === normalizeJsonComparable(headData);
+
+    if (isSameAsHead && headData) {
+      await this.writeWorking(normDir, normalized);
+      return this.buildSnapshot(normDir, meta, normalized, headData);
+    }
+
+    const parents = [meta.headHash, ...extraParents].filter(Boolean);
+    const date = new Date().toISOString();
+    const msg = message.trim() || '更新大纲快照';
+    const hash = stableHashHex(
+      `${parents.join(',')}|${date}|${msg}|${Math.random()}|${JSON.stringify(normalized).length}`
+    );
+    const shortHash = hash.slice(0, 7);
+
+    await this.writeImmutableCommit(normDir, hash, normalized);
+    await this.writeWorking(normDir, normalized);
+    await this.writeOutline(normDir, normalized, meta.currentBranch);
+
+    meta.commits[hash] = {
+      hash,
+      shortHash,
+      parents,
+      message: msg,
+      date,
+    };
+    meta.headHash = hash;
+    meta.branches[meta.currentBranch] = hash;
+    await this.writeMeta(normDir, meta);
+
+    return this.buildSnapshot(normDir, meta, normalized, normalized);
+  }
+
+  commit(bookDir: string, message: string, data: NovelData): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, () => this.commitUnlocked(bookDir, message, data));
+  }
+
+  createBranch(
+    bookDir: string,
+    branchName: string,
+    fromRef?: string,
+    dataToCommit?: { data: NovelData; message: string }
+  ): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const safeName = assertValidMiniBranchName(branchName);
+      if (dataToCommit) {
+        await this.commitUnlocked(normDir, dataToCommit.message, dataToCommit.data);
+      }
+      const meta = await this.readMeta(normDir);
+      if (meta.branches[safeName]) {
+        throw new Error(`剧情分支「${safeName}」已存在`);
+      }
+      const startHash = fromRef ? this.resolveRefToHash(meta, fromRef) : meta.headHash;
+      const startData = await this.readCommitData(normDir, startHash);
+
+      meta.branches[safeName] = startHash;
+      meta.currentBranch = safeName;
+      meta.headHash = startHash;
+      await this.writeMeta(normDir, meta);
+      await this.writeWorking(normDir, startData);
+      await this.writeOutline(normDir, startData, safeName);
+
+      return this.buildSnapshot(normDir, meta, startData, startData);
+    });
+  }
+
+  checkoutBranch(
+    bookDir: string,
+    branchName: string,
+    discardChanges = false
+  ): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const safeName = assertValidMiniBranchName(branchName);
+      const meta = await this.readMeta(normDir);
+      const targetHash = meta.branches[safeName];
+      if (!targetHash) {
+        throw new Error(`找不到剧情分支：${safeName}`);
+      }
+
+      if (!discardChanges && meta.headHash) {
+        const curWorking = await this.readWorking(normDir);
+        const curHead = await this.readCommitData(normDir, meta.headHash);
+        if (normalizeJsonComparable(curWorking) !== normalizeJsonComparable(curHead)) {
+          throw new Error('当前分支有未提交的改动，请先提交快照或确认放弃改动后再切换。');
+        }
+      }
+
+      const targetData = await this.readCommitData(normDir, targetHash);
+      meta.currentBranch = safeName;
+      meta.headHash = targetHash;
+      await this.writeMeta(normDir, meta);
+      await this.writeWorking(normDir, targetData);
+      await this.writeOutline(normDir, targetData, safeName);
+
+      return this.buildSnapshot(normDir, meta, targetData, targetData);
+    });
+  }
+
+  deleteBranch(bookDir: string, branchName: string): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const safeName = assertValidMiniBranchName(branchName);
+      const meta = await this.readMeta(normDir);
+      if (meta.currentBranch === safeName) {
+        throw new Error('不能删除当前所在分支，请先切换到其他分支。');
+      }
+      if (!meta.branches[safeName]) {
+        throw new Error(`找不到剧情分支：${safeName}`);
+      }
+      delete meta.branches[safeName];
+      await this.writeMeta(normDir, meta);
+      return this.buildSnapshot(normDir, meta);
+    });
+  }
+
+  discardChanges(bookDir: string): Promise<RepoSnapshot> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const meta = await this.readMeta(normDir);
+      const headData = await this.readCommitData(normDir, meta.headHash);
+      await this.writeWorking(normDir, headData);
+      await this.writeOutline(normDir, headData, meta.currentBranch);
+      return this.buildSnapshot(normDir, meta, headData, headData);
+    });
+  }
+
+  readRefData(bookDir: string, ref: string): Promise<NovelData> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const meta = await this.readMeta(normDir);
+      const hash = this.resolveRefToHash(meta, ref);
+      return this.readCommitData(normDir, hash);
+    });
+  }
+
+  mergeBranch(
+    bookDir: string,
+    sourceBranch: string
+  ): Promise<{ result: MergeResult; snapshot: RepoSnapshot }> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const safeSource = assertValidMiniBranchName(sourceBranch);
+      const meta = await this.readMeta(normDir);
+
+      if (meta.currentBranch === safeSource) {
+        return {
+          result: { ok: false, message: '不能将分支合并到自身。' },
+          snapshot: await this.buildSnapshot(normDir, meta),
+        };
+      }
+
+      const sourceHash = meta.branches[safeSource];
+      if (!sourceHash) {
+        return {
+          result: { ok: false, message: `找不到目标剧情分支：${safeSource}` },
+          snapshot: await this.buildSnapshot(normDir, meta),
+        };
+      }
+
+      const working = await this.readWorking(normDir);
+      const oursData = await this.readCommitData(normDir, meta.headHash);
+      if (normalizeJsonComparable(working) !== normalizeJsonComparable(oursData)) {
+        return {
+          result: {
+            ok: false,
+            message: '当前分支存在未提交的大纲改动，请先「提交快照」或「放弃改动」后再合并。',
+          },
+          snapshot: await this.buildSnapshot(normDir, meta, working, oursData),
+        };
+      }
+
+      if (sourceHash === meta.headHash) {
+        return {
+          result: { ok: true, message: `「${safeSource}」与当前分支内容一致，无需合并。` },
+          snapshot: await this.buildSnapshot(normDir, meta, working, oursData),
+        };
+      }
+
+      const lcaHash = this.findLowestCommonAncestor(meta, meta.headHash, sourceHash);
+      const theirsData = await this.readCommitData(normDir, sourceHash);
+      const baseData = lcaHash ? await this.readCommitData(normDir, lcaHash) : oursData;
+
+      const { merged, conflicts } = semanticMergeNovelData(baseData, oursData, theirsData);
+      if (conflicts.length > 0) {
+        const labels = conflicts.slice(0, 4).map((c) => `${c.section}「${c.label}」`);
+        return {
+          result: {
+            ok: false,
+            hadConflicts: true,
+            needsSelectiveMerge: true,
+            conflictLabels: labels,
+            message: `发现 ${conflicts.length} 处双方同时修改的冲突（${labels.join('、')}${
+              conflicts.length > 4 ? ' 等' : ''
+            }），已取消静默覆盖，请在「挑拣合并」中手动决定保留哪一版。`,
+          },
+          snapshot: await this.buildSnapshot(normDir, meta, working, oursData),
+        };
+      }
+
+      const snap = await this.commitUnlocked(
+        normDir,
+        `合并剧情线 "${safeSource}" 至 "${meta.currentBranch}"`,
+        merged,
+        [sourceHash]
+      );
+      return {
+        result: {
+          ok: true,
+          hadConflicts: false,
+          message: `已成功将「${safeSource}」无损合并到「${meta.currentBranch}」`,
+        },
+        snapshot: snap,
+      };
+    });
+  }
+
+  async saveAsset(bookDir: string, fileName: string, dataBase64: string): Promise<string> {
+    const normDir = normalizeVaultPath(bookDir);
+    const assetsDir = joinVaultPath(normDir, ASSETS_DIR);
+    await this.ensureDir(assetsDir);
+
+    const dotIdx = fileName.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? fileName.slice(dotIdx).toLowerCase() : '.png';
+    const rawBase = dotIdx >= 0 ? fileName.slice(0, dotIdx) : fileName;
+    const base =
+      rawBase
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_')
+        .slice(0, 40) || 'img';
+    const uniqueName = `${Date.now().toString(36)}-${base}${ext}`;
+    const fullPath = joinVaultPath(assetsDir, uniqueName);
+    await this.adapter.writeBinary(fullPath, base64ToArrayBuffer(dataBase64));
+    return `${ASSETS_DIR}/${uniqueName}`;
+  }
+
+  resolveAssetUrl(bookDir: string, ref: string): string {
+    if (!ref) return '';
+    if (
+      ref.startsWith('data:') ||
+      ref.startsWith('http://') ||
+      ref.startsWith('https://') ||
+      ref.startsWith('blob:')
+    ) {
+      return ref;
+    }
+    const cleanRel = normalizeVaultPath(ref.replace(/^assets[\\/]/i, ''));
+    const fullPath = joinVaultPath(bookDir, ASSETS_DIR, cleanRel);
+    return this.adapter.getResourcePath(fullPath);
+  }
+
+  async exportMarkdownToVault(
+    bookDir: string | null,
+    markdown: string,
+    suggestedName: string
+  ): Promise<string> {
+    const safeName = sanitizeFolderSegment(suggestedName.replace(/\.md$/i, '')) + '.md';
+    const targetDir = bookDir ? normalizeVaultPath(bookDir) : this.rootFolder;
+    await this.ensureDir(targetDir);
+    const outPath = joinVaultPath(targetDir, safeName);
+    await this.adapter.write(outPath, markdown);
+    return outPath;
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "inkbranch",
+  "version": "1.0.0",
+  "description": "Visual long-form novel outliner with scene canvas, global inspiration box, and pure-JS multi-branch story diffing for desktop and mobile.",
+  "scripts": {
+    "dev:web": "vite",
+    "build:web": "tsc -b && vite build",
+    "build:obsidian": "npm run build:web && node scripts/build-obsidian.mjs",
+    "check:obsidian": "node scripts/check-obsidian-release.mjs",
+    "build": "npm run build:obsidian",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
+    "esbuild": "^0.25.4",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

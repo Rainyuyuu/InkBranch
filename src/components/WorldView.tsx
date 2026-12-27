@@ -1,0 +1,700 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  ExternalLink,
+  Image as ImageIcon,
+  LayoutGrid,
+  Map as MapIcon,
+  MapPin as MapPinIcon,
+  Plus,
+  Search,
+  Tag,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { getEntityPresenceByAct } from '../lib/storyAnalytics';
+import { useNovel } from '../store/NovelContext';
+import type { MapPin } from '../types/novel';
+import { MentionRichText } from './MentionField';
+
+const CAT_COLORS = ['#2B4C7E', '#B84333', '#436E5A', '#A87124', '#735D78', '#2E6F7E'];
+const PIN_COLORS = ['#B84333', '#2B4C7E', '#436E5A', '#A87124', '#735D78'];
+
+export const WorldView: React.FC = () => {
+  const {
+    repo,
+    inspector,
+    setInspector,
+    addWorldEntry,
+    updateWorldEntry,
+    uploadAsset,
+    resolveAssetUrl,
+  } = useNovel();
+
+  const [subMode, setSubMode] = useState<'cards' | 'map'>('cards');
+  const [catFilter, setCatFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [activeMapEntryId, setActiveMapEntryId] = useState<string | null>(null);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [draggingPinId, setDraggingPinId] = useState<string | null>(null);
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const data = repo?.data;
+
+  const categories = useMemo(() => {
+    if (!data) return [];
+    const seen = new Set<string>();
+    for (const w of data.worldEntries) {
+      const cat = w.category.trim();
+      if (cat) seen.add(cat);
+    }
+    return Array.from(seen);
+  }, [data]);
+
+  const catColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    categories.forEach((c, idx) => map.set(c, CAT_COLORS[idx % CAT_COLORS.length]));
+    return map;
+  }, [categories]);
+
+  const filtered = useMemo(() => {
+    if (!data) return [];
+    return data.worldEntries.filter((w) => {
+      if (catFilter !== 'all' && w.category.trim() !== catFilter) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        return (
+          w.title.toLowerCase().includes(q) ||
+          w.category.toLowerCase().includes(q) ||
+          w.summary.toLowerCase().includes(q) ||
+          w.details.toLowerCase().includes(q) ||
+          w.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [data, catFilter, search]);
+
+  if (!data) return null;
+
+  const mapEntries = data.worldEntries.filter((w) => Boolean(w.mapImage));
+  const activeMapEntry =
+    data.worldEntries.find((w) => w.id === activeMapEntryId) ??
+    mapEntries[0] ??
+    data.worldEntries[0] ??
+    null;
+
+  const activePins = activeMapEntry?.mapPins ?? [];
+  const selectedPin = activePins.find((p) => p.id === selectedPinId) ?? null;
+
+  const updatePin = (pinId: string, patch: Partial<MapPin>) => {
+    if (!activeMapEntry) return;
+    updateWorldEntry(activeMapEntry.id, {
+      mapPins: activePins.map((p) => (p.id === pinId ? { ...p, ...patch } : p)),
+    });
+  };
+
+  const deletePin = (pinId: string) => {
+    if (!activeMapEntry) return;
+    updateWorldEntry(activeMapEntry.id, {
+      mapPins: activePins.filter((p) => p.id !== pinId),
+    });
+    if (selectedPinId === pinId) setSelectedPinId(null);
+  };
+
+  const handleMapClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!activeMapEntry || !activeMapEntry.mapImage || draggingPinId) return;
+    const rect = mapContainerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
+    const newPin: MapPin = {
+      id: `pin-${Date.now()}`,
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      label: `地标 ${activePins.length + 1}`,
+      color: PIN_COLORS[activePins.length % PIN_COLORS.length],
+    };
+    updateWorldEntry(activeMapEntry.id, { mapPins: [...activePins, newPin] });
+    setSelectedPinId(newPin.id);
+  };
+
+  const handleMapMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!draggingPinId || !activeMapEntry) return;
+    const rect = mapContainerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
+    updatePin(draggingPinId, {
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+    });
+  };
+
+  return (
+    <div className="flex flex-col h-full overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
+      {/* Sleek Single-Row 48px Header */}
+      <header
+        className="h-12 px-5 border-b flex items-center justify-between gap-3 shrink-0"
+        style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="flex rounded-xl p-0.5 text-xs"
+            style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
+          >
+            <button
+              onClick={() => setSubMode('cards')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
+              style={{
+                background: subMode === 'cards' ? 'var(--bg-elevated)' : 'transparent',
+                color: subMode === 'cards' ? 'var(--text-ink)' : 'var(--text-muted)',
+                boxShadow: subMode === 'cards' ? 'var(--shadow-card)' : 'none',
+              }}
+            >
+              <LayoutGrid
+                className="w-3.5 h-3.5"
+                style={{ color: subMode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+              />
+              设定百科
+            </button>
+            <button
+              onClick={() => setSubMode('map')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
+              style={{
+                background: subMode === 'map' ? 'var(--bg-elevated)' : 'transparent',
+                color: subMode === 'map' ? 'var(--text-ink)' : 'var(--text-muted)',
+                boxShadow: subMode === 'map' ? 'var(--shadow-card)' : 'none',
+              }}
+            >
+              <MapIcon
+                className="w-3.5 h-3.5"
+                style={{ color: subMode === 'map' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+              />
+              交互地图 ({mapEntries.length})
+            </button>
+          </div>
+          <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
+            完全自定义分类与属性 · 跨卷出场热力分布 · 支持地图自由钉点
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {subMode === 'cards' && (
+            <div
+              className="flex items-center gap-2 px-2.5 py-1 rounded-lg w-48"
+              style={{ background: 'var(--bg-subtle)' }}
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-faint)' }} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="检索设定词条…"
+                className="w-full bg-transparent text-xs outline-none border-0 !shadow-none"
+                style={{ color: 'var(--text-ink)' }}
+              />
+            </div>
+          )}
+
+          <button
+            onClick={() => addWorldEntry({ category: catFilter === 'all' ? '' : catFilter })}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs"
+            style={{ background: 'var(--accent-indigo)' }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            新建设定
+          </button>
+        </div>
+      </header>
+
+      {/* INTERACTIVE MAP MODE */}
+      {subMode === 'map' ? (
+        <div className="flex-1 flex overflow-hidden">
+          {/* Left Map Selector & Pin Editor */}
+          <aside
+            className="w-80 shrink-0 border-r flex flex-col overflow-hidden"
+            style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+          >
+            <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
+              <label className="text-[11px] font-semibold block" style={{ color: 'var(--text-muted)' }}>
+                选择要挂载地图的词条
+              </label>
+              <select
+                value={activeMapEntry?.id ?? ''}
+                onChange={(e) => {
+                  setActiveMapEntryId(e.target.value);
+                  setSelectedPinId(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none"
+                style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
+              >
+                {data.worldEntries.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.title} {w.mapImage ? `（${(w.mapPins ?? []).length} 钉点）` : '（未传图）'}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                ref={mapUploadRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file || !activeMapEntry) return;
+                  const ref = await uploadAsset(file);
+                  if (ref) updateWorldEntry(activeMapEntry.id, { mapImage: ref });
+                }}
+              />
+              <button
+                disabled={!activeMapEntry}
+                onClick={() => mapUploadRef.current?.click()}
+                className="w-full py-2 rounded-xl text-xs font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                style={{ background: 'var(--accent-indigo)' }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {activeMapEntry?.mapImage ? '更换当前词条地图底图' : '上传本地地图图片'}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+              {selectedPin ? (
+                <div
+                  className="p-3 rounded-xl border space-y-2.5"
+                  style={{ background: 'var(--bg-canvas)', borderColor: 'var(--accent-indigo)' }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold flex items-center gap-1" style={{ color: 'var(--accent-indigo)' }}>
+                      <MapPinIcon className="w-3.5 h-3.5" /> 编辑钉点
+                    </span>
+                    <button
+                      onClick={() => deletePin(selectedPin.id)}
+                      className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
+                      title="删除钉点"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    value={selectedPin.label}
+                    onChange={(e) => updatePin(selectedPin.id, { label: e.target.value })}
+                    placeholder="地标名称"
+                    className="w-full px-2.5 py-1.5 rounded-lg outline-none font-medium"
+                    style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                      颜色：
+                    </span>
+                    {PIN_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => updatePin(selectedPin.id, { color: c })}
+                        className="w-5 h-5 rounded-full cursor-pointer"
+                        style={{
+                          background: c,
+                          outline: selectedPin.color === c ? '2px solid var(--text-ink)' : 'none',
+                          outlineOffset: '2px',
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={selectedPin.note ?? ''}
+                    onChange={(e) => updatePin(selectedPin.id, { note: e.target.value })}
+                    placeholder="备注（如：这里发生过什么、地形特点…）"
+                    className="w-full px-2.5 py-1.5 rounded-lg outline-none resize-none"
+                    style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+                  />
+                  <div>
+                    <label className="text-[11px] block mb-1" style={{ color: 'var(--text-muted)' }}>
+                      关联场景 / 词条 / 角色（点击直达）
+                    </label>
+                    <select
+                      value={selectedPin.targetId ? `${selectedPin.targetKind}:${selectedPin.targetId}` : ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) {
+                          updatePin(selectedPin.id, { targetKind: undefined, targetId: undefined });
+                        } else {
+                          const [k, id] = val.split(':');
+                          updatePin(selectedPin.id, {
+                            targetKind: k as 'plot' | 'world' | 'character',
+                            targetId: id,
+                          });
+                        }
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg outline-none"
+                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+                    >
+                      <option value="">不关联</option>
+                      <optgroup label="场景">
+                        {data.plotCards.map((p) => (
+                          <option key={p.id} value={`plot:${p.id}`}>
+                            [场景] {p.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="世界观设定">
+                        {data.worldEntries.map((w) => (
+                          <option key={w.id} value={`world:${w.id}`}>
+                            [设定] {w.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="角色">
+                        {data.characters.map((c) => (
+                          <option key={c.id} value={`character:${c.id}`}>
+                            [角色] {c.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  {selectedPin.targetKind && selectedPin.targetId && (
+                    <button
+                      onClick={() =>
+                        setInspector({
+                          kind: selectedPin.targetKind!,
+                          id: selectedPin.targetId!,
+                        })
+                      }
+                      className="w-full py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
+                      style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
+                    >
+                      打开关联档案 <ExternalLink className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  点击右侧地图任意位置即可放置新钉点；拖动钉点可微调位置；点击钉点可在左侧编辑名称、备注和关联场景/设定。
+                </p>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-faint)' }}>
+                  当前地图钉点列表 ({activePins.length})
+                </div>
+                {activePins.map((pin) => (
+                  <button
+                    key={pin.id}
+                    onClick={() => setSelectedPinId(pin.id)}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                    style={{
+                      background: selectedPinId === pin.id ? 'var(--accent-indigo-soft)' : 'var(--bg-canvas)',
+                      border: '1px solid var(--border-ink)',
+                    }}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: pin.color }} />
+                      <span className="font-medium truncate">{pin.label}</span>
+                    </span>
+                    <span className="font-mono-code text-[10px]" style={{ color: 'var(--text-faint)' }}>
+                      {Math.round(pin.x)}%,{Math.round(pin.y)}%
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Map Viewport */}
+          <div
+            className="flex-1 overflow-auto p-6 flex items-center justify-center canvas-dot-grid select-none"
+            onMouseUp={() => setDraggingPinId(null)}
+            onMouseLeave={() => setDraggingPinId(null)}
+          >
+            {!activeMapEntry || !activeMapEntry.mapImage ? (
+              <div className="text-center space-y-3 p-10 paper-surface rounded-2xl max-w-md">
+                <MapIcon className="w-10 h-10 mx-auto opacity-30" style={{ color: 'var(--accent-indigo)' }} />
+                <h3 className="font-serif-editorial font-semibold text-base">
+                  {activeMapEntry ? `「${activeMapEntry.title}」还没有上传地图` : '请先新建设定词条'}
+                </h3>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  上传任意世界地图、城市平面图或势力分布图，即可直接在图上点击添加钉点，把场景卡和地点设定关联到真实空间坐标。
+                </p>
+                {activeMapEntry && (
+                  <button
+                    onClick={() => mapUploadRef.current?.click()}
+                    className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
+                    style={{ background: 'var(--accent-indigo)' }}
+                  >
+                    上传本地地图图片
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                ref={mapContainerRef}
+                onClick={handleMapClick}
+                onMouseMove={handleMapMouseMove}
+                className="relative inline-block max-w-full max-h-full rounded-2xl overflow-hidden shadow-xl border cursor-crosshair"
+                style={{ borderColor: 'var(--border-ink)' }}
+              >
+                <img
+                  src={resolveAssetUrl(activeMapEntry.mapImage)}
+                  alt={activeMapEntry.title}
+                  draggable={false}
+                  className="block max-w-[920px] max-h-[72vh] object-contain"
+                />
+                {activePins.map((pin) => {
+                  const isSel = selectedPinId === pin.id;
+                  return (
+                    <div
+                      key={pin.id}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        setSelectedPinId(pin.id);
+                        setDraggingPinId(pin.id);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPinId(pin.id);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (pin.targetKind && pin.targetId) {
+                          setInspector({ kind: pin.targetKind, id: pin.targetId });
+                        }
+                      }}
+                      className="absolute -translate-x-1/2 -translate-y-full cursor-grab active:cursor-grabbing group"
+                      style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                      title={`${pin.label}${pin.note ? `：${pin.note}` : ''}${pin.targetId ? '（双击跳转关联档案）' : ''}`}
+                    >
+                      <div
+                        className="px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap shadow-md flex items-center gap-1 transition-transform"
+                        style={{
+                          background: pin.color,
+                          transform: isSel ? 'scale(1.12)' : 'scale(1)',
+                          outline: isSel ? '2px solid #fff' : 'none',
+                        }}
+                      >
+                        <MapPinIcon className="w-3 h-3 shrink-0" />
+                        {pin.label}
+                      </div>
+                      <div
+                        className="w-2 h-2 rotate-45 mx-auto -mt-1"
+                        style={{ background: pin.color }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Dynamic custom category tabs */}
+          {categories.length > 0 && (
+            <div
+              className="px-6 py-2.5 border-b flex items-center gap-2 overflow-x-auto"
+              style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
+            >
+              <button
+                onClick={() => setCatFilter('all')}
+                className="px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition shrink-0"
+                style={{
+                  background: catFilter === 'all' ? 'var(--accent-indigo)' : 'var(--bg-surface)',
+                  color: catFilter === 'all' ? '#fff' : 'var(--text-muted)',
+                  border: '1px solid var(--border-ink)',
+                }}
+              >
+                全部词条 ({data.worldEntries.length})
+              </button>
+              {categories.map((cat) => {
+                const color = catColorMap.get(cat) ?? '#2B4C7E';
+                const count = data.worldEntries.filter((w) => w.category.trim() === cat).length;
+                const active = catFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => setCatFilter(cat)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition shrink-0"
+                    style={{
+                      background: active ? color : 'var(--bg-surface)',
+                      color: active ? '#fff' : 'var(--text-muted)',
+                      border: '1px solid var(--border-ink)',
+                    }}
+                  >
+                    <Tag className="w-3 h-3" />
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Entries Grid */}
+          <div className="flex-1 overflow-y-auto p-6">
+            {filtered.length === 0 ? (
+              <div className="h-64 flex flex-col items-center justify-center text-center">
+                <BookOpen className="w-10 h-10 mb-3 opacity-30" />
+                <p className="text-sm font-medium">暂无匹配的设定词条</p>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  点击右上角「新建设定词条」自由创建分类与内容
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filtered.map((entry) => {
+                  const catName = entry.category.trim();
+                  const color = catColorMap.get(catName) ?? '#2B4C7E';
+                  const linkedPlots = data.plotCards.filter((p) => p.worldIds.includes(entry.id));
+                  const presence = getEntityPresenceByAct('world', entry.id, data);
+                  const maxActCount = Math.max(1, ...presence.perAct.map((x) => x.count));
+                  const isSelected = inspector?.kind === 'world' && inspector.id === entry.id;
+                  const coverUrl = resolveAssetUrl(entry.mapImage || entry.images?.[0]);
+
+                  return (
+                    <div
+                      key={entry.id}
+                      onClick={() => setInspector({ kind: 'world', id: entry.id })}
+                      className="paper-surface rounded-xl p-4 cursor-pointer transition flex flex-col gap-2.5"
+                      style={{
+                        border: isSelected ? `1.5px solid ${color}` : '1px solid var(--border-ink)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        {catName ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium text-white"
+                            style={{ background: color }}
+                          >
+                            <Tag className="w-2.5 h-2.5" />
+                            {catName}
+                          </span>
+                        ) : (
+                          <span className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                            未分类
+                          </span>
+                        )}
+                        <div className="flex items-center gap-2">
+                          {entry.mapImage && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveMapEntryId(entry.id);
+                                setSubMode('map');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer"
+                              style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
+                            >
+                              <MapIcon className="w-3 h-3" /> 地图 ({(entry.mapPins ?? []).length})
+                            </button>
+                          )}
+                          {(entry.images?.length ?? 0) > 0 && !entry.mapImage && (
+                            <span className="inline-flex items-center gap-0.5 text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                              <ImageIcon className="w-3 h-3" /> {entry.images?.length}
+                            </span>
+                          )}
+                          <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                            引用 {linkedPlots.length} 场
+                          </span>
+                        </div>
+                      </div>
+
+                      {coverUrl && (
+                        <div className="rounded-lg overflow-hidden border h-28" style={{ borderColor: 'var(--border-ink)' }}>
+                          <img src={coverUrl} alt={entry.title} className="w-full h-full object-cover" />
+                        </div>
+                      )}
+
+                      <h3 className="font-serif-editorial text-base font-semibold">{entry.title}</h3>
+
+                      {entry.summary && (
+                        <div className="text-xs font-medium leading-relaxed" style={{ color: 'var(--text-ink)' }}>
+                          <MentionRichText text={entry.summary} />
+                        </div>
+                      )}
+
+                      {entry.details && (
+                        <div
+                          className="text-xs line-clamp-3 leading-relaxed"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <MentionRichText text={entry.details} />
+                        </div>
+                      )}
+
+                      {/* Cross-Act Presence Heatmap */}
+                      {presence.perAct.length > 0 && (
+                        <div className="space-y-1 pt-1">
+                          <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--text-faint)' }}>
+                            <span>跨卷出场分布</span>
+                            {presence.isMissingLong && (
+                              <span style={{ color: 'var(--accent-ochre)' }}>
+                                连续 {presence.trailingGapActs} 卷未提及
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {presence.perAct.map((a) => (
+                              <div
+                                key={a.actId}
+                                className="flex-1 h-2 rounded-sm transition"
+                                style={{
+                                  background: a.count > 0 ? color : 'var(--bg-subtle)',
+                                  opacity: a.count > 0 ? 0.35 + (a.count / maxActCount) * 0.65 : 1,
+                                }}
+                                title={`${a.actName}：引用 ${a.count} 场`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {entry.attributes.length > 0 && (
+                        <div
+                          className="rounded-lg p-2.5 space-y-1 text-[11.5px]"
+                          style={{ background: 'var(--bg-canvas)' }}
+                        >
+                          {entry.attributes.slice(0, 3).map((attr, idx) => (
+                            <div key={idx} className="flex items-start gap-2">
+                              <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                                {attr.key}：
+                              </span>
+                              <span className="truncate">{attr.value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {linkedPlots.length > 0 && (
+                        <div className="mt-auto pt-2 border-t flex flex-wrap gap-1.5" style={{ borderColor: 'var(--border-ink)' }}>
+                          {linkedPlots.map((p) => (
+                            <button
+                              key={p.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspector({ kind: 'plot', id: p.id });
+                              }}
+                              className="px-2 py-0.5 rounded text-[10.5px] hover:underline cursor-pointer"
+                              style={{
+                                background: 'var(--accent-indigo-soft)',
+                                color: 'var(--accent-indigo)',
+                              }}
+                            >
+                              ↗ {p.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

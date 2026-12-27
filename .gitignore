@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-electron/
+dist-server/
+release/
+main.js
+styles.css
+
+# Local Obsidian test vault & internal publish notes (NEVER commit)
+测试/
+test-vault/
+PUBLISH_GUIDE.md
+
+# Local caches & temporary folders
+.nuget-cache/
+.tmp-*/
+*.tsbuildinfo
+
+# Desktop C# build artifacts
+desktop/bin/
+desktop/obj/
+
+# Local diagnostic logs & OS files
+diagnose-report.txt
+*.log
+.DS_Store
+Thumbs.db
