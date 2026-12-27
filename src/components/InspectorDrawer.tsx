@@ -24,7 +24,6 @@ export const InspectorDrawer: React.FC = () => {
     resolveAssetUrl,
   } = useNovel();
 
-  const [newTag, setNewTag] = useState('');
   const [newAttrKey, setNewAttrKey] = useState('');
   const [newAttrVal, setNewAttrVal] = useState('');
 

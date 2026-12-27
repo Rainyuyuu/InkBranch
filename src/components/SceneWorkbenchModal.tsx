@@ -14,7 +14,6 @@ import {
   GitFork,
   ImagePlus,
   Link2,
-  Plus,
   Sparkles,
   Tag,
   Trash2,

@@ -185,10 +185,11 @@ function scopeCssForObsidian(rawCss, scope = '.inkbranch-obsidian-root') {
   // 注入在 base 之后、utilities 之前：中和 Obsidian 原生 button/input/select 样式，同时让 Tailwind 工具类（如 .px-3/.text-white）正常生效
   const obsidianBaseNeutralizer = `
 /* === InkBranch Obsidian Base Neutralizer (before utilities) === */
+.workspace-leaf-content .inkbranch-obsidian-leaf-content,
 .inkbranch-obsidian-leaf-content {
-  padding: 0 !important;
-  margin: 0 !important;
-  overflow: hidden !important;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
   height: 100%;
   width: 100%;
   display: flex;

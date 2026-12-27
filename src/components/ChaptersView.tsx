@@ -17,7 +17,6 @@ import {
   Plus,
   Search,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import { getObsidianHost } from '../lib/hostBridge';

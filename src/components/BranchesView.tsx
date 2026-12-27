@@ -11,7 +11,6 @@ import {
   MinusCircle,
   PlusCircle,
   RotateCcw,
-  Scale,
   Trash2,
   X,
 } from 'lucide-react';
@@ -134,8 +133,9 @@ export const BranchesView: React.FC = () => {
   const liveCompareData = compareIsDirtyCurrent ? repo?.data ?? null : null;
 
   useEffect(() => {
-    if (!repo) return;
-    const names = repo.branches.map((b) => b.name);
+    if (!branchNamesKey) return;
+    const names = branchNamesKey.split('|').filter(Boolean);
+    if (names.length === 0) return;
     if (!names.includes(baseRef)) {
       setBaseRef(names.includes('main') ? 'main' : names[0] ?? '');
     }
@@ -143,7 +143,7 @@ export const BranchesView: React.FC = () => {
       const alt = names.find((n) => n !== (names.includes(baseRef) ? baseRef : names[0]));
       setCompareRef(alt ?? names[0] ?? '');
     }
-  }, [branchNamesKey, baseRef, compareRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [branchNamesKey, baseRef, compareRef]);
 
   useEffect(() => {
     if (!repo || !baseRef || !compareRef) return;

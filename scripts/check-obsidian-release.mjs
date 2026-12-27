@@ -158,6 +158,13 @@ if (!fs.existsSync(builtMainPath) || !fs.existsSync(builtCssPath) || !fs.existsS
     pass(`main.js 外部依赖纯净：仅 [${requires.join(', ')}]（iOS/Android 跨端安全）`);
   }
 
+  // Verify zero dynamic <script> element creation in bundled main.js (Obsidian automated scanner Error)
+  if (/createElement\s*\(\s*['"]script['"]\s*\)/i.test(builtMain)) {
+    fail('main.js 包含运行时 createElement("script")（会被 Obsidian 自动审核判定为代码混淆错误）');
+  } else {
+    pass('main.js 零运行时 createElement("script")');
+  }
+
   // Verify zero innerHTML / eval in bundled obsidian plugin code
   const builtCss = fs.readFileSync(builtCssPath, 'utf8');
   if (/@layer\b/i.test(builtCss)) {
@@ -200,7 +207,8 @@ if (!fs.existsSync(builtMainPath) || !fs.existsSync(builtCssPath) || !fs.existsS
     for (const sel of selList) {
       if (
         !sel.startsWith('.inkbranch-obsidian-root') &&
-        !sel.startsWith('.inkbranch-obsidian-leaf-content')
+        !sel.startsWith('.inkbranch-obsidian-leaf-content') &&
+        !sel.startsWith('.workspace-leaf-content .inkbranch-obsidian-leaf-content')
       ) {
         leaked.push(sel);
       }
