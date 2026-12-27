@@ -43,6 +43,18 @@ import { useNovel } from '../store/NovelContext';
 import { useSettings } from '../store/SettingsContext';
 import type { PlotCard } from '../types/novel';
 
+function setReactInputValue(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  nextVal: string
+): void {
+  const proto =
+    el.tagName === 'TEXTAREA'
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype;
+  Reflect.set(proto, 'value', nextVal, el);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 export type ContextMenuItem =
   | {
       type: 'divider';
@@ -206,16 +218,8 @@ export const ContextMenuProvider: React.FC<{
                   const start = inputEl.selectionStart ?? 0;
                   const end = inputEl.selectionEnd ?? start;
                   const nextVal = inputEl.value.slice(0, start) + inputEl.value.slice(end);
-                  const proto =
-                    inputEl.tagName === 'TEXTAREA'
-                      ? window.HTMLTextAreaElement.prototype
-                      : window.HTMLInputElement.prototype;
-                  const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-                  if (desc?.set) {
-                    Reflect.apply(desc.set, inputEl, [nextVal]);
-                    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                    inputEl.setSelectionRange(start, start);
-                  }
+                  setReactInputValue(inputEl, nextVal);
+                  inputEl.setSelectionRange(start, start);
                 }
               }
             },
@@ -246,16 +250,8 @@ export const ContextMenuProvider: React.FC<{
                     const end = inputEl.selectionEnd ?? start;
                     const nextVal =
                       inputEl.value.slice(0, start) + text + inputEl.value.slice(end);
-                    const proto =
-                      inputEl.tagName === 'TEXTAREA'
-                        ? window.HTMLTextAreaElement.prototype
-                        : window.HTMLInputElement.prototype;
-                    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-                    if (desc?.set) {
-                      Reflect.apply(desc.set, inputEl, [nextVal]);
-                      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                      inputEl.setSelectionRange(start + text.length, start + text.length);
-                    }
+                    setReactInputValue(inputEl, nextVal);
+                    inputEl.setSelectionRange(start + text.length, start + text.length);
                   }
                 } catch {
                   // Clipboard read denied
