@@ -314,14 +314,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             新增{colLabel}
           </button>
 
-          <button
-            onClick={() => addPlotCard()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-white transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-            style={{ background: 'var(--accent-indigo)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            新建场景
-          </button>
+          {!embedded && (
+            <button
+              onClick={() => addPlotCard()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-white transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+              style={{ background: 'var(--accent-indigo)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              新建场景
+            </button>
+          )}
         </div>
       </div>
 

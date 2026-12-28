@@ -748,10 +748,21 @@ export const BranchesView: React.FC = () => {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {rightTab === 'diff' && diff ? (
-            <>
+          {rightTab === 'diff' ? (
+            !diff ? (
+              <div
+                key="tab-diff-loading"
+                className="paper-surface rounded-xl p-10 text-center flex flex-col items-center justify-center gap-2"
+              >
+                <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--accent-indigo)' }} />
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {tr('正在加载分支对比数据…', 'Loading branch diff…')}
+                </p>
+              </div>
+            ) : (
+            <div key="tab-diff" className="space-y-6">
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                <div className="xl:col-span-5 paper-surface rounded-xl p-4 flex flex-col justify-between">
+                <div className="xl:col-span-5 min-w-0 paper-surface rounded-xl p-4 flex flex-col justify-between">
                   <div>
                     <div className="text-xs font-semibold flex items-center justify-between">
                       <span>差异总览</span>
@@ -794,7 +805,7 @@ export const BranchesView: React.FC = () => {
                 </div>
 
                 {/* Side-by-side Author's Notes quick preview */}
-                <div className="xl:col-span-7 paper-surface rounded-xl p-4 flex flex-col justify-between gap-3">
+                <div className="xl:col-span-7 min-w-0 paper-surface rounded-xl p-4 flex flex-col justify-between gap-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold flex items-center gap-1.5">
                       <Feather className="w-3.5 h-3.5" style={{ color: 'var(--accent-vermilion)' }} />
@@ -1058,27 +1069,45 @@ export const BranchesView: React.FC = () => {
                   )}
                 </div>
               )}
-            </>
+            </div>
+            )
           ) : (
             /* Tab 2: Author's Notes Side-by-Side */
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-              {[
-                {
-                  refName: baseRef,
-                  ev: evalBase,
-                  accent: 'var(--accent-indigo)',
-                  soft: 'var(--accent-indigo-soft)',
-                  badge: '基准线 A',
-                },
-                {
-                  refName: compareRef,
-                  ev: evalCompare,
-                  accent: 'var(--accent-vermilion)',
-                  soft: 'var(--accent-vermilion-soft)',
-                  badge: '对比线 B',
-                },
-              ].map(({ refName, ev, accent, soft, badge }) => (
-                <div key={refName} className="paper-surface rounded-xl p-5 flex flex-col gap-4">
+            <div
+              key="tab-notes"
+              className={`grid grid-cols-1 ${baseRef === compareRef ? '' : 'xl:grid-cols-2'} gap-5`}
+            >
+              {(baseRef === compareRef
+                ? [
+                    {
+                      slot: 'base',
+                      refName: baseRef,
+                      ev: evalBase,
+                      accent: 'var(--accent-indigo)',
+                      soft: 'var(--accent-indigo-soft)',
+                      badge: tr('当前分支', 'Current Branch'),
+                    },
+                  ]
+                : [
+                    {
+                      slot: 'base',
+                      refName: baseRef,
+                      ev: evalBase,
+                      accent: 'var(--accent-indigo)',
+                      soft: 'var(--accent-indigo-soft)',
+                      badge: tr('基准线 A', 'Base A'),
+                    },
+                    {
+                      slot: 'compare',
+                      refName: compareRef,
+                      ev: evalCompare,
+                      accent: 'var(--accent-vermilion)',
+                      soft: 'var(--accent-vermilion-soft)',
+                      badge: tr('对比线 B', 'Compare B'),
+                    },
+                  ]
+              ).map(({ slot, refName, ev, accent, soft, badge }) => (
+                <div key={`${slot}-${refName}`} className="paper-surface rounded-xl p-5 flex flex-col gap-4 min-w-0">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <span
