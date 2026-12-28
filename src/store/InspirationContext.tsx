@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { inspirationClient } from '../lib/inspirationClient';
-import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import type {
   InspirationAdoption,
   InspirationItem,
@@ -46,51 +45,6 @@ interface InspirationContextValue {
 
 const InspirationContext = createContext<InspirationContextValue | null>(null);
 
-const STARTER_SEED_FLAG = 'inkbranch_inspirations_seeded_v1';
-
-function createStarterInspirations(): InspirationItem[] {
-  const now = new Date().toISOString();
-  return [
-    {
-      id: `insp-demo-1`,
-      title: '反派揭穿真相时的克制台词',
-      content:
-        '“你以为我在偷你们的时间？不，我只是把你们原本就会虚度掉的那一小时，存进了不会腐烂的齿轮里。”\n\n适合放在中后期对峙，反派不歇斯底里，反而像个老派账房一样平静算账。',
-      tags: ['台词', '反派气质', '对峙'],
-      images: [],
-      links: [],
-      bookScope: '',
-      pinned: true,
-      archived: false,
-      adoptions: [],
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: `insp-demo-2`,
-      title: '暴雨钟楼打戏运镜与氛围参考',
-      content:
-        '机械齿轮咬合声盖过人声，每次钟摆扫过都会短暂停电半秒，借闪电照亮对手位置。可以把这种节奏改写成一场近身追逐戏。',
-      tags: ['画面感', '打戏参考', '氛围'],
-      images: [],
-      links: [
-        {
-          id: 'link-demo-1',
-          url: 'https://www.bilibili.com',
-          title: 'B站参考合集（可替换成你的收藏链接）',
-          note: '示例网络视频链接，点击可在浏览器直接打开',
-        },
-      ],
-      bookScope: '',
-      pinned: false,
-      archived: false,
-      adoptions: [],
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-}
-
 export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<InspirationItem[]>([]);
   const [storageDir, setStorageDir] = useState<string | null>(null);
@@ -119,19 +73,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       .then((payload) => {
         if (!active) return;
         setStorageDir(payload.storageDir);
-        if (payload.items.length === 0) {
-          const alreadySeeded = loadVaultStorage(STARTER_SEED_FLAG) === '1';
-          if (!alreadySeeded) {
-            const starters = createStarterInspirations();
-            setItems(starters);
-            persistItems(starters);
-            saveVaultStorage(STARTER_SEED_FLAG, '1');
-          } else {
-            setItems([]);
-          }
-        } else {
-          setItems(payload.items);
-        }
+        setItems(payload.items);
         setLoading(false);
       })
       .catch(() => {

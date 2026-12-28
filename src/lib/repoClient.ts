@@ -53,7 +53,7 @@ export const repoClient = {
     return [];
   },
 
-  async initialize(): Promise<RepoSnapshot> {
+  async initialize(): Promise<RepoSnapshot | null> {
     const api = detectBackend();
     if (api) {
       try {
@@ -65,10 +65,16 @@ export const repoClient = {
             removeVaultStorage(LAST_PROJECT_KEY);
           }
         }
-        const demoPath = await api.getDefaultDemoPath();
-        const snap = await seedLocalDemoRepo(api, demoPath);
-        if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
-        return snap;
+        if (api.listVaultBooks) {
+          const existingBooks = await api.listVaultBooks();
+          if (existingBooks.length > 0) {
+            const firstSnap = await api.openProject(existingBooks[0].path);
+            if (firstSnap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, firstSnap.projectPath);
+            return firstSnap;
+          }
+        }
+        // 全新 Vault 不擅自写入示例小说，交由欢迎页让作者决定新建空白作品或主动体验示例
+        return null;
       } catch (err) {
         console.error('Vault backend init failed, falling back to virtual git:', err);
       }

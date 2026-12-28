@@ -1,7 +1,7 @@
 {
   "id": "inkbranch",
   "name": "InkBranch",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minAppVersion": "1.4.0",
   "description": "Visual long-form novel outliner with scene canvas, global inspiration box, and pure-JS multi-branch story diffing for desktop and mobile.",
   "author": "Rainyuyuu",

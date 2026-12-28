@@ -302,15 +302,24 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .initialize()
       .then(async (snap) => {
         if (!mounted) return;
-        putRefCache(snap.projectPath, snap.headHash, snap.headData);
-        setRepo(snap);
-        rememberVault(snap);
+        if (snap) {
+          putRefCache(snap.projectPath, snap.headHash, snap.headData);
+          setRepo(snap);
+          rememberVault(snap);
+        } else {
+          setRepo(null);
+        }
         if (repoClient.isObsidian()) {
           const obsBooks = await repoClient.listObsidianBooks().catch(() => []);
-          if (mounted && obsBooks.length > 0) {
+          if (mounted) {
+            const validPaths = new Set(obsBooks.map((b) => b.path.toLowerCase()));
             setVaults((prev) => {
               const map = new Map<string, VaultRecord>();
-              for (const v of prev) map.set(v.path.toLowerCase(), v);
+              for (const v of prev) {
+                if (validPaths.has(v.path.toLowerCase())) {
+                  map.set(v.path.toLowerCase(), v);
+                }
+              }
               for (const b of obsBooks) {
                 const k = b.path.toLowerCase();
                 if (!map.has(k)) {
