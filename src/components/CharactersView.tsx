@@ -1,17 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   LayoutGrid,
   Link2,
+  Maximize2,
   Network,
   Plus,
   Search,
-  Trash2,
   Sparkles,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import {
+  clampZoom,
+  computePinchTransform,
+  createPinchAnchor,
+  type PinchAnchor,
+} from '../lib/canvasTouch';
 import { getCharacterStateTimeline, getEntityPresenceByAct } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import type { Point2D } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 
@@ -36,6 +46,16 @@ export const CharactersView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
 
+  const graphRef = useRef<HTMLDivElement | null>(null);
+  const [graphZoom, setGraphZoom] = useState(1);
+  const [graphPan, setGraphPan] = useState<Point2D>({ x: 0, y: 0 });
+  const [isGraphPanning, setIsGraphPanning] = useState(false);
+  const graphPanStartRef = useRef({ mx: 0, my: 0, px: 0, py: 0 });
+  const activePointersRef = useRef<Map<number, Point2D>>(new Map());
+  const pinchAnchorRef = useRef<PinchAnchor | null>(null);
+  const primaryPointerIdRef = useRef<number | null>(null);
+  const lastTouchTapRef = useRef<{ id: string; time: number } | null>(null);
+
   const [dragNode, setDragNode] = useState<{
     id: string;
     startX: number;
@@ -44,6 +64,7 @@ export const CharactersView: React.FC = () => {
     origY: number;
     x: number;
     y: number;
+    moved: boolean;
   } | null>(null);
 
   const [relModalOpen, setRelModalOpen] = useState(false);
@@ -93,6 +114,142 @@ export const CharactersView: React.FC = () => {
   if (!data) return null;
 
   const selectedRel = data.relations.find((r) => r.id === selectedRelId) ?? null;
+
+  const clientToGraphRel = (clientX: number, clientY: number): Point2D => {
+    const rect = graphRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+
+  const tryCaptureGraphPointer = (pointerId: number) => {
+    try {
+      graphRef.current?.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic/unsupported capture
+    }
+  };
+
+  const tryReleaseGraphPointer = (pointerId: number) => {
+    try {
+      if (graphRef.current?.hasPointerCapture(pointerId)) {
+        graphRef.current.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore already-released capture
+    }
+  };
+
+  const registerGraphPointerDown = (
+    e: React.PointerEvent,
+    captureImmediately = false
+  ): boolean => {
+    const rel = clientToGraphRel(e.clientX, e.clientY);
+    activePointersRef.current.set(e.pointerId, rel);
+    if (captureImmediately) {
+      tryCaptureGraphPointer(e.pointerId);
+    }
+
+    if (activePointersRef.current.size >= 2) {
+      for (const pid of activePointersRef.current.keys()) {
+        tryCaptureGraphPointer(pid);
+      }
+      const pts = Array.from(activePointersRef.current.values());
+      pinchAnchorRef.current = createPinchAnchor(pts[0], pts[1], graphPan, graphZoom);
+      setDragNode(null);
+      setIsGraphPanning(false);
+      primaryPointerIdRef.current = null;
+      return true;
+    }
+
+    primaryPointerIdRef.current = e.pointerId;
+    return false;
+  };
+
+  const handleGraphPointerMove = (e: React.PointerEvent) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, clientToGraphRel(e.clientX, e.clientY));
+    }
+
+    if (activePointersRef.current.size >= 2 && pinchAnchorRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const next = computePinchTransform(pinchAnchorRef.current, pts[0], pts[1], 0.45, 1.8);
+      setGraphZoom(next.zoom);
+      setGraphPan(next.pan);
+      return;
+    }
+
+    if (primaryPointerIdRef.current !== null && e.pointerId !== primaryPointerIdRef.current) {
+      return;
+    }
+
+    if (dragNode) {
+      const rawDx = e.clientX - dragNode.startX;
+      const rawDy = e.clientY - dragNode.startY;
+      const threshold = e.pointerType === 'touch' ? 7 : 4;
+      const moved = dragNode.moved || Math.hypot(rawDx, rawDy) > threshold;
+      if (moved) tryCaptureGraphPointer(e.pointerId);
+      const dx = rawDx / graphZoom;
+      const dy = rawDy / graphZoom;
+      setDragNode((cur) =>
+        cur
+          ? {
+              ...cur,
+              moved,
+              x: Math.max(20, Math.round(cur.origX + dx)),
+              y: Math.max(20, Math.round(cur.origY + dy)),
+            }
+          : cur
+      );
+      return;
+    }
+
+    if (isGraphPanning) {
+      setGraphPan({
+        x: graphPanStartRef.current.px + (e.clientX - graphPanStartRef.current.mx),
+        y: graphPanStartRef.current.py + (e.clientY - graphPanStartRef.current.my),
+      });
+    }
+  };
+
+  const handleGraphPointerUpOrCancel = (e?: React.PointerEvent) => {
+    if (e) {
+      activePointersRef.current.delete(e.pointerId);
+      tryReleaseGraphPointer(e.pointerId);
+    } else {
+      activePointersRef.current.clear();
+    }
+
+    if (pinchAnchorRef.current) {
+      if (activePointersRef.current.size < 2) {
+        pinchAnchorRef.current = null;
+        primaryPointerIdRef.current = null;
+      }
+      return;
+    }
+
+    if (e && primaryPointerIdRef.current !== null && e.pointerId !== primaryPointerIdRef.current) {
+      return;
+    }
+    primaryPointerIdRef.current = null;
+
+    if (dragNode && dragNode.moved && (dragNode.x !== dragNode.origX || dragNode.y !== dragNode.origY)) {
+      updateCharacter(dragNode.id, { position: { x: dragNode.x, y: dragNode.y } });
+    }
+
+    if (e && e.pointerType !== 'mouse' && dragNode && !dragNode.moved) {
+      const now = Date.now();
+      const last = lastTouchTapRef.current;
+      if (last && last.id === dragNode.id && now - last.time <= 340) {
+        lastTouchTapRef.current = null;
+        setInspector({ kind: 'character', id: dragNode.id });
+      } else {
+        lastTouchTapRef.current = { id: dragNode.id, time: now };
+      }
+    }
+
+    setDragNode(null);
+    setIsGraphPanning(false);
+  };
 
   const handleCreateRelation = (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,42 +346,45 @@ export const CharactersView: React.FC = () => {
       {/* Content */}
       {mode === 'graph' ? (
         <div className="flex-1 flex overflow-hidden">
-          {/* Interactive Relationship Canvas */}
+          {/* Interactive Relationship Canvas (Mouse + Touch Pan / Drag / Pinch-Zoom) */}
           <div
-            className="flex-1 relative overflow-auto canvas-dot-grid select-none"
-            onMouseMove={(e) => {
-              if (!dragNode) return;
-              const dx = e.clientX - dragNode.startX;
-              const dy = e.clientY - dragNode.startY;
-              setDragNode((cur) =>
-                cur
-                  ? {
-                      ...cur,
-                      x: Math.max(40, Math.round(cur.origX + dx)),
-                      y: Math.max(40, Math.round(cur.origY + dy)),
-                    }
-                  : cur
-              );
-            }}
-            onMouseUp={() => {
-              if (dragNode && (dragNode.x !== dragNode.origX || dragNode.y !== dragNode.origY)) {
-                updateCharacter(dragNode.id, { position: { x: dragNode.x, y: dragNode.y } });
+            ref={graphRef}
+            className="flex-1 relative overflow-hidden canvas-dot-grid select-none touch-none"
+            style={{ cursor: isGraphPanning ? 'grabbing' : 'grab' }}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse' && e.button !== 0) return;
+              if ((e.target as Element).closest('[data-graph-dock="1"], [data-graph-edge="1"]')) {
+                return;
               }
-              setDragNode(null);
+              if (registerGraphPointerDown(e, true)) return;
+              setSelectedRelId(null);
+              setIsGraphPanning(true);
+              graphPanStartRef.current = {
+                mx: e.clientX,
+                my: e.clientY,
+                px: graphPan.x,
+                py: graphPan.y,
+              };
             }}
-            onMouseLeave={() => {
-              if (dragNode && (dragNode.x !== dragNode.origX || dragNode.y !== dragNode.origY)) {
-                updateCharacter(dragNode.id, { position: { x: dragNode.x, y: dragNode.y } });
+            onPointerMove={handleGraphPointerMove}
+            onPointerUp={handleGraphPointerUpOrCancel}
+            onPointerCancel={handleGraphPointerUpOrCancel}
+            onWheel={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                const delta = e.deltaY > 0 ? -0.08 : 0.08;
+                setGraphZoom((z) => clampZoom(z + delta, 0.45, 1.8));
               }
-              setDragNode(null);
             }}
             onClick={() => setSelectedRelId(null)}
           >
             {/* Floating relation quick editor when a relation line is clicked */}
             {selectedRel && (
               <div
+                data-graph-dock="1"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className="sticky bottom-4 left-4 z-30 inline-flex flex-wrap items-center gap-2.5 paper-elevated rounded-xl px-3.5 py-2 text-xs ml-4 mt-4"
+                className="absolute bottom-4 left-4 z-30 inline-flex flex-wrap items-center gap-2.5 paper-elevated rounded-xl px-3.5 py-2 text-xs max-w-[calc(100%-32px)]"
               >
                 <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
                   {charMap.get(selectedRel.sourceId)?.name} — {charMap.get(selectedRel.targetId)?.name}
@@ -270,7 +430,58 @@ export const CharactersView: React.FC = () => {
               </div>
             )}
 
-            <div className="relative min-w-[680px] min-h-[600px] w-full h-full">
+            {/* Bottom-Right Zoom Controls */}
+            <div
+              data-graph-dock="1"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-4 right-4 z-30 flex items-center rounded-xl p-1 ink-floating-dock text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setGraphZoom((z) => clampZoom(z - 0.1, 0.45, 1.8))}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                title="缩小"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span
+                className="px-2 text-[11px] font-mono-code min-w-[44px] text-center"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {Math.round(graphZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setGraphZoom((z) => clampZoom(z + 0.1, 0.45, 1.8))}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                title="放大"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <div className="h-3.5 w-px mx-0.5" style={{ background: 'var(--border-ink)' }} />
+              <button
+                type="button"
+                onClick={() => {
+                  setGraphZoom(1);
+                  setGraphPan({ x: 0, y: 0 });
+                }}
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                title="重置视角"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div
+              className="absolute inset-0 origin-top-left"
+              style={{
+                transform: `translate3d(${graphPan.x}px, ${graphPan.y}px, 0) scale(${graphZoom})`,
+                willChange: 'transform',
+                width: 2400,
+                height: 1600,
+              }}
+            >
               {/* SVG relations */}
               <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
                 {data.relations.map((rel) => {
@@ -291,7 +502,9 @@ export const CharactersView: React.FC = () => {
                   return (
                     <g
                       key={rel.id}
+                      data-graph-edge="1"
                       className="pointer-events-auto cursor-pointer"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedRelId(rel.id);
@@ -338,9 +551,10 @@ export const CharactersView: React.FC = () => {
                 return (
                   <div
                     key={ch.id}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
+                    onPointerDown={(e) => {
+                      if (e.pointerType === 'mouse' && e.button !== 0) return;
                       e.stopPropagation();
+                      if (registerGraphPointerDown(e)) return;
                       setDragNode({
                         id: ch.id,
                         startX: e.clientX,
@@ -349,6 +563,7 @@ export const CharactersView: React.FC = () => {
                         origY: ch.position.y,
                         x: ch.position.x,
                         y: ch.position.y,
+                        moved: false,
                       });
                     }}
                     onClick={(e) => {
@@ -451,9 +666,9 @@ export const CharactersView: React.FC = () => {
             </div>
           </div>
 
-          {/* Right compact relations & branch-fate sidebar */}
+          {/* Right compact relations & branch-fate sidebar (hidden on narrow mobile screens so graph stays full-width) */}
           <div
-            className="w-[310px] shrink-0 border-l overflow-y-auto p-4 space-y-4"
+            className="hidden lg:block w-[310px] shrink-0 border-l overflow-y-auto p-4 space-y-4"
             style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
           >
             <div>

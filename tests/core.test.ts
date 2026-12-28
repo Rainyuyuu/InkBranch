@@ -3,6 +3,11 @@ import test from 'node:test';
 import { VaultInspirations } from '../obsidian/vaultInspirations';
 import { VaultMiniGit, type VaultAdapterLike } from '../obsidian/vaultMiniGit';
 import { createBlankNovel } from '../src/data/demoNovel';
+import {
+  computePinchTransform,
+  createPinchAnchor,
+  findCardAtWorldPoint,
+} from '../src/lib/canvasTouch';
 import { computeSemanticDiff } from '../src/lib/diffEngine';
 import { makeId } from '../src/lib/id';
 import {
@@ -425,4 +430,43 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
   assert.equal(await adapter.exists(matRef.slice('vault:'.length)), true);
   assert.equal(await adapter.exists(orphanRef.slice('vault:'.length)), false);
   assert.equal(await adapter.exists('InkBranch/materials/notes.md'), true);
+});
+
+test('canvasTouch pinch-zoom anchoring and touch port-drag hit-testing work accurately', () => {
+  const anchor = createPinchAnchor(
+    { x: 100, y: 100 },
+    { x: 200, y: 100 },
+    { x: 50, y: 20 },
+    1.0
+  );
+  // 初始双指中点 (150, 100)，在 pan=(50,20), zoom=1 下对应世界坐标 (100, 80)
+  assert.deepEqual(anchor.worldMid, { x: 100, y: 80 });
+
+  // 双指张开到 1.5 倍且整体右移 30px（新中点 180, 100）
+  const next = computePinchTransform(anchor, { x: 105, y: 100 }, { x: 255, y: 100 }, 0.45, 1.6);
+  assert.equal(next.zoom, 1.5);
+  // 验证世界锚点 (100, 80) 依然精准落在当前中点 (180, 100) 下：180 - 100*1.5 = 30, 100 - 80*1.5 = -20
+  assert.equal(Math.round(next.pan.x), 30);
+  assert.equal(Math.round(next.pan.y), -20);
+
+  // 验证缩放上下限夹紧
+  const clampedMax = computePinchTransform(anchor, { x: 0, y: 100 }, { x: 600, y: 100 }, 0.45, 1.6);
+  assert.equal(clampedMax.zoom, 1.6);
+  const clampedMin = computePinchTransform(anchor, { x: 145, y: 100 }, { x: 155, y: 100 }, 0.45, 1.6);
+  assert.equal(clampedMin.zoom, 0.45);
+
+  // 触控拖线命中测试：排除起点卡片，重叠时优先命中上层卡片
+  const cards = [
+    { id: 'c1', pos: { x: 0, y: 0 } },
+    { id: 'c2', pos: { x: 100, y: 50 } },
+    { id: 'c3', pos: { x: 120, y: 60 } },
+  ];
+  assert.equal(
+    findCardAtWorldPoint({ x: 150, y: 100 }, cards, (c) => c.pos, 264, 148, 'c1'),
+    'c3'
+  );
+  assert.equal(
+    findCardAtWorldPoint({ x: 20, y: 20 }, cards, (c) => c.pos, 264, 148, 'c1'),
+    null
+  );
 });

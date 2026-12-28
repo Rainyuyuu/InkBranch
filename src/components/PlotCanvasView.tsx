@@ -14,6 +14,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  clampZoom,
+  computePinchTransform,
+  createPinchAnchor,
+  findCardAtWorldPoint,
+  type PinchAnchor,
+} from '../lib/canvasTouch';
 import { useNovel } from '../store/NovelContext';
 import type { CanvasFrame, PlotCard, Point2D } from '../types/novel';
 import { useContextMenu, useSceneContextMenu } from './ContextMenu';
@@ -114,6 +121,10 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   const [pan, setPan] = useState({ x: 24, y: 24 });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef({ mx: 0, my: 0, px: 0, py: 0 });
+  const activePointersRef = useRef<Map<number, Point2D>>(new Map());
+  const pinchAnchorRef = useRef<PinchAnchor | null>(null);
+  const primaryPointerIdRef = useRef<number | null>(null);
+  const lastTouchTapRef = useRef<{ id: string; time: number } | null>(null);
 
   const [draggingCard, setDraggingCard] = useState<{
     id: string;
@@ -178,13 +189,78 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
   const selectedEdge = data.plotEdges.find((e) => e.id === selectedEdgeId) ?? null;
 
-  const clientToWorld = (clientX: number, clientY: number): Point2D => {
+  const clientToCanvasRel = (clientX: number, clientY: number): Point2D => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     return {
-      x: (clientX - rect.left - pan.x) / zoom,
-      y: (clientY - rect.top - pan.y) / zoom,
+      x: clientX - rect.left,
+      y: clientY - rect.top,
     };
+  };
+
+  const clientToWorld = (clientX: number, clientY: number): Point2D => {
+    const rel = clientToCanvasRel(clientX, clientY);
+    return {
+      x: (rel.x - pan.x) / zoom,
+      y: (rel.y - pan.y) / zoom,
+    };
+  };
+
+  const tryCapturePointer = (pointerId: number) => {
+    try {
+      canvasRef.current?.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic/unsupported capture
+    }
+  };
+
+  const tryReleasePointer = (pointerId: number) => {
+    try {
+      if (canvasRef.current?.hasPointerCapture(pointerId)) {
+        canvasRef.current.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore already-released capture
+    }
+  };
+
+  /**
+   * 登记画布上的指针按下事件；当同时存在两根手指时自动切换为双指捏合缩放模式，返回 true 表示已接管为捏合手势。
+   * `captureImmediately` 仅在背景平移、端口连线或双指捏合时立刻捕获，卡片/节点拖曳在超过位移阈值后再捕获，保证点击与双击 100% 原生触发。
+   */
+  const registerCanvasPointerDown = (
+    e: React.PointerEvent,
+    captureImmediately = false
+  ): boolean => {
+    const rel = clientToCanvasRel(e.clientX, e.clientY);
+    activePointersRef.current.set(e.pointerId, rel);
+    if (captureImmediately) {
+      tryCapturePointer(e.pointerId);
+    }
+
+    if (activePointersRef.current.size >= 2) {
+      for (const pid of activePointersRef.current.keys()) {
+        tryCapturePointer(pid);
+      }
+      const pts = Array.from(activePointersRef.current.values());
+      pinchAnchorRef.current = createPinchAnchor(pts[0], pts[1], pan, zoom);
+      // 取消进行中的单指拖拽/连线，避免双指缩放时卡片跟着跳动
+      setDraggingCard(null);
+      setDraggingFrame(null);
+      setIsPanning(false);
+      if (isDragConnecting) {
+        setConnectSourceId(null);
+        setIsDragConnecting(false);
+        setConnectStartPoint(null);
+        setCursorWorld(null);
+        setHoverTargetCardId(null);
+      }
+      primaryPointerIdRef.current = null;
+      return true;
+    }
+
+    primaryPointerIdRef.current = e.pointerId;
+    return false;
   };
 
   const finishConnection = (sourceId: string, targetId: string) => {
@@ -224,12 +300,42 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     notify(`已按「${colLabel}」与「${rowLabel}」自动整理画布排布`, 'info');
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, clientToCanvasRel(e.clientX, e.clientY));
+    }
+
+    // 双指捏合缩放 + 同步双指平移
+    if (activePointersRef.current.size >= 2 && pinchAnchorRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const next = computePinchTransform(pinchAnchorRef.current, pts[0], pts[1], 0.45, 1.6);
+      setZoom(next.zoom);
+      setPan(next.pan);
+      return;
+    }
+
     if (connectSourceId) {
-      setCursorWorld(clientToWorld(e.clientX, e.clientY));
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      setCursorWorld(worldPt);
+      if (isDragConnecting) {
+        const hitId = findCardAtWorldPoint(
+          worldPt,
+          data.plotCards,
+          getEffectiveCardPos,
+          CARD_W,
+          CARD_H,
+          connectSourceId
+        );
+        setHoverTargetCardId(hitId);
+      }
+    }
+
+    if (primaryPointerIdRef.current !== null && e.pointerId !== primaryPointerIdRef.current) {
+      return;
     }
 
     if (draggingFrame) {
+      tryCapturePointer(e.pointerId);
       const dx = Math.round((e.clientX - draggingFrame.startX) / zoom);
       const dy = Math.round((e.clientY - draggingFrame.startY) / zoom);
       setDraggingFrame((cur) => (cur ? { ...cur, dx, dy } : cur));
@@ -239,8 +345,12 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     if (draggingCard) {
       const rawDx = e.clientX - draggingCard.startX;
       const rawDy = e.clientY - draggingCard.startY;
-      const moved = draggingCard.moved || Math.hypot(rawDx, rawDy) > 4;
-      if (moved) suppressNextCardClickRef.current = true;
+      const threshold = e.pointerType === 'touch' ? 7 : 4;
+      const moved = draggingCard.moved || Math.hypot(rawDx, rawDy) > threshold;
+      if (moved) {
+        suppressNextCardClickRef.current = true;
+        tryCapturePointer(e.pointerId);
+      }
       const dx = Math.round(rawDx / zoom);
       const dy = Math.round(rawDy / zoom);
       setDraggingCard((cur) => (cur ? { ...cur, dx, dy, moved } : cur));
@@ -255,10 +365,41 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     }
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUpOrCancel = (e?: React.PointerEvent) => {
+    if (e) {
+      activePointersRef.current.delete(e.pointerId);
+      tryReleasePointer(e.pointerId);
+    } else {
+      activePointersRef.current.clear();
+    }
+
+    if (pinchAnchorRef.current) {
+      if (activePointersRef.current.size < 2) {
+        pinchAnchorRef.current = null;
+        primaryPointerIdRef.current = null;
+      }
+      return;
+    }
+
+    if (e && primaryPointerIdRef.current !== null && e.pointerId !== primaryPointerIdRef.current) {
+      return;
+    }
+    primaryPointerIdRef.current = null;
+
     if (isDragConnecting && connectSourceId) {
-      if (hoverTargetCardId && hoverTargetCardId !== connectSourceId) {
-        finishConnection(connectSourceId, hoverTargetCardId);
+      const finalTarget =
+        e && e.pointerType !== 'mouse'
+          ? findCardAtWorldPoint(
+              clientToWorld(e.clientX, e.clientY),
+              data.plotCards,
+              getEffectiveCardPos,
+              CARD_W,
+              CARD_H,
+              connectSourceId
+            )
+          : hoverTargetCardId;
+      if (finalTarget && finalTarget !== connectSourceId) {
+        finishConnection(connectSourceId, finalTarget);
       } else {
         setConnectSourceId(null);
         setIsDragConnecting(false);
@@ -269,7 +410,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     }
 
     // Commit final dragged card position once (no per-frame JSON serialization lag!)
-    if (draggingCard && (draggingCard.dx !== 0 || draggingCard.dy !== 0)) {
+    if (draggingCard && draggingCard.moved && (draggingCard.dx !== 0 || draggingCard.dy !== 0)) {
       updatePlotCard(draggingCard.id, {
         position: {
           x: draggingCard.origX + draggingCard.dx,
@@ -307,6 +448,18 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
       }
     }
 
+    // 移动端双击检测（touch-action: none 下浏览器可能抑制 onDoubleClick）
+    if (e && e.pointerType !== 'mouse' && draggingCard && !draggingCard.moved && !connectSourceId) {
+      const now = Date.now();
+      const last = lastTouchTapRef.current;
+      if (last && last.id === draggingCard.id && now - last.time <= 340) {
+        lastTouchTapRef.current = null;
+        setInspector({ kind: 'plot', id: draggingCard.id });
+      } else {
+        lastTouchTapRef.current = { id: draggingCard.id, time: now };
+      }
+    }
+
     setDraggingCard(null);
     setDraggingFrame(null);
     setIsPanning(false);
@@ -335,9 +488,11 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     setSelectedEdgeId(null);
   };
 
-  const startPortDrag = (e: React.MouseEvent, card: PlotCard, portX: number, portY: number) => {
+  const startPortDrag = (e: React.PointerEvent, card: PlotCard, portX: number, portY: number) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    if (registerCanvasPointerDown(e, true)) return;
     setSelectedEdgeId(null);
     setConnectSourceId(card.id);
     setIsDragConnecting(true);
@@ -417,11 +572,18 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
       {subMode === 'canvas' ? (
         <div
           ref={canvasRef}
-          className="flex-1 relative overflow-hidden canvas-dot-grid select-none"
+          className="flex-1 relative overflow-hidden canvas-dot-grid select-none touch-none"
           style={{ cursor: isPanning ? 'grabbing' : connectSourceId ? 'crosshair' : 'grab' }}
-          onMouseDown={(e) => {
-            if (e.button !== 0) return;
-            if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg === '1') {
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            if ((e.target as Element).closest('[data-canvas-dock="1"], [data-canvas-edge="1"]')) {
+              return;
+            }
+            const isBg =
+              e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg === '1';
+            if (!isBg && activePointersRef.current.size === 0) return;
+            if (registerCanvasPointerDown(e, isBg)) return;
+            if (isBg) {
               setConnectSourceId(null);
               setIsDragConnecting(false);
               setConnectStartPoint(null);
@@ -485,21 +647,22 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               '场景画布'
             );
           }}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUpOrCancel}
+          onPointerCancel={handlePointerUpOrCancel}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
               const delta = e.deltaY > 0 ? -0.07 : 0.07;
-              setZoom((z) => Math.min(1.6, Math.max(0.45, Number((z + delta).toFixed(2)))));
+              setZoom((z) => clampZoom(z + delta, 0.45, 1.6));
             }
           }}
         >
           {/* Top-Left Compact Frosted Pill: Canvas/Board Mode + Character Focus */}
           <div
-            onMouseDown={(e) => e.stopPropagation()}
-            className="absolute top-3.5 left-3.5 z-30 flex items-center gap-1.5 px-1.5 py-1 rounded-xl ink-floating-dock text-xs"
+            data-canvas-dock="1"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-1.5 py-1 rounded-xl ink-floating-dock text-xs max-w-[calc(100%-24px)] overflow-x-auto"
           >
             <button
               onClick={() => setSubMode('canvas')}
@@ -549,8 +712,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
           {/* Bottom-Center tldraw / AFFiNE Frosted Floating Tool Dock */}
           {!selectedEdge && (
             <div
-              onMouseDown={(e) => e.stopPropagation()}
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl ink-floating-dock text-xs"
+              data-canvas-dock="1"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl ink-floating-dock text-xs max-w-[calc(100%-24px)] overflow-x-auto"
             >
               <button
                 onClick={() =>
@@ -625,8 +789,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
           {/* Bottom-Right Frosted Zoom Capsule */}
           <div
-            onMouseDown={(e) => e.stopPropagation()}
-            className="absolute bottom-4 right-4 z-30 flex items-center rounded-xl p-1 ink-floating-dock text-xs"
+            data-canvas-dock="1"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="hidden sm:flex absolute bottom-4 right-4 z-30 items-center rounded-xl p-1 ink-floating-dock text-xs"
           >
             <button
               onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
@@ -689,8 +854,10 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
           {/* Floating custom edge editor when an edge is selected */}
           {selectedEdge && (
             <div
+              data-canvas-dock="1"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 paper-elevated rounded-xl px-4 py-2 flex items-center gap-2.5 text-xs"
+              className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 paper-elevated rounded-xl px-4 py-2 flex items-center gap-2.5 text-xs max-w-[calc(100%-24px)] overflow-x-auto"
             >
               <span style={{ color: 'var(--text-muted)' }}>连线文字</span>
               <input
@@ -799,9 +966,11 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                 >
                   {/* Frame Draggable Title Header */}
                   <div
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
+                      if (e.pointerType === 'mouse' && e.button !== 0) return;
                       if ((e.target as HTMLElement).closest('input, button')) return;
                       e.stopPropagation();
+                      if (registerCanvasPointerDown(e)) return;
                       setSelectedFrameId(frame.id);
                       const members = data.plotCards
                         .filter((c) => {
@@ -863,8 +1032,10 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
                   {/* Resize Corner Handle */}
                   <div
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
+                      if (e.pointerType === 'mouse' && e.button !== 0) return;
                       e.stopPropagation();
+                      if (registerCanvasPointerDown(e)) return;
                       setSelectedFrameId(frame.id);
                       setDraggingFrame({
                         id: frame.id,
@@ -877,7 +1048,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                         memberOrigPositions: [],
                       });
                     }}
-                    className="absolute right-1 bottom-1 w-4 h-4 cursor-nwse-resize rounded-br-xl flex items-end justify-end p-0.5 opacity-60 hover:opacity-100"
+                    className="absolute right-1 bottom-1 w-6 h-6 cursor-nwse-resize rounded-br-xl flex items-end justify-end p-1 opacity-70 hover:opacity-100"
                     title="拖拽调整分组框大小"
                   >
                     <span
@@ -941,7 +1112,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                 return (
                   <g
                     key={edge.id}
+                    data-canvas-edge="1"
                     className="pointer-events-auto cursor-pointer"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedEdgeId(edge.id);
@@ -1049,11 +1222,12 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                   onMouseLeave={() => {
                     setHoverTargetCardId((cur) => (cur === card.id ? null : cur));
                   }}
-                  onMouseDown={(e) => {
-                    if (e.button !== 0) return;
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
                     if ((e.target as HTMLElement).closest('button, [data-port="1"]')) return;
                     if (connectSourceId) return;
                     e.stopPropagation();
+                    if (registerCanvasPointerDown(e)) return;
                     suppressNextCardClickRef.current = false;
                     setDraggingCard({
                       id: card.id,
@@ -1116,25 +1290,25 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                   {/* 4 Edge Connection Handle Dots (Right, Left, Bottom, Top) */}
                   <div
                     data-port="1"
-                    onMouseDown={(e) =>
+                    onPointerDown={(e) =>
                       startPortDrag(e, card, card.position.x + CARD_W, card.position.y + CARD_H / 2)
                     }
-                    className={`${portCommonCls} -right-2 top-1/2 -translate-y-1/2 opacity-45 group-hover:opacity-100`}
+                    className={`${portCommonCls} -right-2 top-1/2 -translate-y-1/2 opacity-55 group-hover:opacity-100`}
                     style={{ background: 'var(--accent-indigo)' }}
                     title="按住拖到另一张卡片连线"
                   />
                   <div
                     data-port="1"
-                    onMouseDown={(e) =>
+                    onPointerDown={(e) =>
                       startPortDrag(e, card, card.position.x, card.position.y + CARD_H / 2)
                     }
-                    className={`${portCommonCls} -left-2 top-1/2 -translate-y-1/2 opacity-45 group-hover:opacity-100`}
+                    className={`${portCommonCls} -left-2 top-1/2 -translate-y-1/2 opacity-55 group-hover:opacity-100`}
                     style={{ background: 'var(--accent-indigo)' }}
                     title="按住拖到另一张卡片连线"
                   />
                   <div
                     data-port="1"
-                    onMouseDown={(e) =>
+                    onPointerDown={(e) =>
                       startPortDrag(e, card, card.position.x + CARD_W / 2, card.position.y + CARD_H)
                     }
                     className={`${portCommonCls} left-1/2 -bottom-2 -translate-x-1/2 opacity-0 group-hover:opacity-100`}
@@ -1143,7 +1317,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                   />
                   <div
                     data-port="1"
-                    onMouseDown={(e) =>
+                    onPointerDown={(e) =>
                       startPortDrag(e, card, card.position.x + CARD_W / 2, card.position.y)
                     }
                     className={`${portCommonCls} left-1/2 -top-2 -translate-x-1/2 opacity-0 group-hover:opacity-100`}
@@ -1159,7 +1333,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                       {act ? act.name.split('·')[0].trim() : '待安排'}
                       {card.timeLabel ? ` · ${card.timeLabel}` : ''}
                     </span>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
