@@ -169,7 +169,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
 
     this.addCommand({
       id: 'quick-capture-inspiration',
-      name: '随手记一条全局灵感',
+      name: '随手记一条灵感或素材',
       callback: async () => {
         await this.activateView();
         window.setTimeout(() => {
@@ -290,6 +290,28 @@ export default class InkBranchObsidianPlugin extends Plugin {
         const savedPath = await miniGit.exportMarkdownToVault(dirPath, content, fileName);
         new Notice(`已导出至 Vault：${savedPath}`);
         return savedPath;
+      },
+      listMarkdownNotes: () => {
+        const rootPrefix = `${normalizePath(this.settings.rootFolder || 'InkBranch')}/`;
+        return this.app.vault
+          .getMarkdownFiles()
+          .filter((f) => !f.path.startsWith(rootPrefix) || !f.path.endsWith('/OUTLINE.md'))
+          .map((f) => ({ path: f.path, basename: f.basename }))
+          .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
+      },
+      openVaultNote: async (notePath: string) => {
+        const norm = normalizePath(notePath);
+        const file = this.app.vault.getAbstractFileByPath(norm);
+        if (!(file instanceof TFile)) {
+          new Notice(`未找到笔记：${norm}`);
+          return false;
+        }
+        const isNarrow = window.innerWidth < 860;
+        const leaf = isNarrow
+          ? this.app.workspace.getLeaf('tab')
+          : this.app.workspace.getLeaf('split', 'vertical');
+        await leaf.openFile(file);
+        return true;
       },
       openOrCreateDraftNote: async (params) => {
         const bookFolder = sanitizeFolderSegment(params.bookTitle || '未命名作品');

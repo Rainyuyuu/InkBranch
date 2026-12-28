@@ -29,7 +29,7 @@ import {
 } from '../lib/storyAnalytics';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
-import { detectLinkPlatform, normalizeUrl } from '../types/inspiration';
+import { detectLinkPlatform, getInspirationKind, normalizeUrl } from '../types/inspiration';
 import type { ForeshadowingKind, PlotStatus } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { MentionTextarea } from './MentionField';
@@ -218,7 +218,13 @@ export const SceneWorkbenchModal: React.FC = () => {
   const pullInspirationIntoScene = (inspId: string) => {
     const insp = inspirations.find((i) => i.id === inspId);
     if (!insp) return;
-    const block = [insp.title ? `【灵感：${insp.title}】` : '【引入灵感】', insp.content]
+    const isMat = getInspirationKind(insp) === 'material';
+    const label = isMat ? '素材' : '灵感';
+    const block = [
+      insp.title ? `【${label}：${insp.title}】` : `【引入${label}】`,
+      insp.content,
+      ...(insp.vaultNotes ?? []).map((n) => `参考笔记：[[${n.path}]]`),
+    ]
       .filter(Boolean)
       .join('\n');
     const nextNotes = card.notes.trim() ? `${card.notes.trim()}\n\n${block}` : block;
@@ -240,7 +246,7 @@ export const SceneWorkbenchModal: React.FC = () => {
     });
     setInspPickerOpen(false);
     setInspQuery('');
-    notify(`已引入灵感「${insp.title || insp.content.slice(0, 12)}」`, 'success');
+    notify(`已引入${label}「${insp.title || insp.content.slice(0, 12)}」`, 'success');
   };
 
   // Linked foreshadowings for this scene
@@ -267,7 +273,10 @@ export const SceneWorkbenchModal: React.FC = () => {
     return (
       it.title.toLowerCase().includes(q) ||
       it.content.toLowerCase().includes(q) ||
-      it.tags.some((t) => t.toLowerCase().includes(q))
+      it.tags.some((t) => t.toLowerCase().includes(q)) ||
+      (it.vaultNotes ?? []).some(
+        (n) => n.title.toLowerCase().includes(q) || n.path.toLowerCase().includes(q)
+      )
     );
   });
 
@@ -947,7 +956,7 @@ export const SceneWorkbenchModal: React.FC = () => {
                     }}
                   >
                     <Sparkles className="w-3 h-3" />
-                    从灵感库引入
+                    从灵感素材库引入
                   </button>
                 </div>
               </div>
@@ -1006,7 +1015,7 @@ export const SceneWorkbenchModal: React.FC = () => {
                   style={{ background: 'var(--bg-subtle)', border: '1px solid var(--accent-amber)' }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium">选择一条跨项目灵感引入到本场景</span>
+                    <span className="text-xs font-medium">选择一条灵感或参考素材引入到本场景</span>
                     <button
                       type="button"
                       onClick={() => setInspPickerOpen(false)}
@@ -1018,36 +1027,52 @@ export const SceneWorkbenchModal: React.FC = () => {
                   <input
                     value={inspQuery}
                     onChange={(e) => setInspQuery(e.target.value)}
-                    placeholder="搜索灵感关键词…"
+                    placeholder="搜索灵感、素材或关联笔记关键词…"
                     className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none"
                     style={inputStyle}
                   />
                   <div className="max-h-40 overflow-y-auto space-y-1">
                     {filteredInspirations.length === 0 ? (
                       <div className="text-xs py-3 text-center" style={{ color: 'var(--text-faint)' }}>
-                        暂无可用灵感
+                        暂无可用灵感或素材
                       </div>
                     ) : (
-                      filteredInspirations.slice(0, 12).map((insp) => (
-                        <button
-                          key={insp.id}
-                          type="button"
-                          onClick={() => pullInspirationIntoScene(insp.id)}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-elevated)] cursor-pointer transition"
-                        >
-                          <div className="font-medium truncate">
-                            {insp.title || insp.content.slice(0, 24)}
-                          </div>
-                          {insp.content && (
-                            <div
-                              className="text-[11px] truncate"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {insp.content}
+                      filteredInspirations.slice(0, 12).map((insp) => {
+                        const isMat = getInspirationKind(insp) === 'material';
+                        return (
+                          <button
+                            key={insp.id}
+                            type="button"
+                            onClick={() => pullInspirationIntoScene(insp.id)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-elevated)] cursor-pointer transition"
+                          >
+                            <div className="flex items-center gap-1.5 font-medium truncate">
+                              <span
+                                className="text-[10px] px-1.5 py-0.2 rounded shrink-0"
+                                style={{
+                                  background: isMat
+                                    ? 'var(--accent-sage-soft)'
+                                    : 'var(--accent-amber-soft)',
+                                  color: isMat ? 'var(--accent-sage)' : 'var(--accent-amber)',
+                                }}
+                              >
+                                {isMat ? '素材' : '灵感'}
+                              </span>
+                              <span className="truncate">
+                                {insp.title || insp.content.slice(0, 24)}
+                              </span>
                             </div>
-                          )}
-                        </button>
-                      ))
+                            {insp.content && (
+                              <div
+                                className="text-[11px] truncate mt-0.5"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {insp.content}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })
                     )}
                   </div>
                 </div>

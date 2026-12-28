@@ -317,6 +317,8 @@ export interface ObsidianHostBridge {
   loadLocalStorage: (key: string) => string | null;
   saveLocalStorage: (key: string, value: string | null) => void;
   exportTextFile: (dirPath: string | null, fileName: string, content: string) => Promise<string>;
+  listMarkdownNotes: () => { path: string; basename: string }[];
+  openVaultNote: (notePath: string) => Promise<boolean>;
   openOrCreateDraftNote: (params: {
     bookTitle: string;
     title: string;

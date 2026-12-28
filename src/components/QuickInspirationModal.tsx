@@ -1,22 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ExternalLink,
+  FileText,
   ImagePlus,
   Link2,
   Pin,
   Plus,
+  Search,
   Sparkles,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import { isRunningInObsidian } from '../lib/hostBridge';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import {
   detectLinkPlatform,
+  getInspirationKind,
   normalizeUrl,
   type InspirationItem,
+  type InspirationKind,
   type InspirationLink,
+  type VaultNoteRef,
 } from '../types/inspiration';
 
 interface QuickInspirationModalProps {
@@ -38,12 +45,16 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
     uploadImage,
     resolveMediaUrl,
     openExternalLink,
+    listVaultMarkdownNotes,
+    openVaultNote,
   } = useInspirations();
   const { repo, notify } = useNovel();
 
   const isEditMode = Boolean(editingItem);
   const isOpen = isEditMode || quickModalOpen;
+  const inObsidian = isRunningInObsidian();
 
+  const [kind, setKind] = useState<InspirationKind>('inspiration');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -52,10 +63,16 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
   const [pinned, setPinned] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [links, setLinks] = useState<InspirationLink[]>([]);
+  const [vaultNotes, setVaultNotes] = useState<VaultNoteRef[]>([]);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkNote, setLinkNote] = useState('');
   const [showLinkForm, setShowLinkForm] = useState(false);
+  const [showNotePicker, setShowNotePicker] = useState(false);
+  const [noteQuery, setNoteQuery] = useState('');
+  const [vaultNoteCandidates, setVaultNoteCandidates] = useState<
+    { path: string; basename: string }[]
+  >([]);
   const [uploading, setUploading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -71,9 +88,19 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
     return Array.from(set).slice(0, 16);
   }, [items]);
 
+  const filteredVaultNotes = useMemo(() => {
+    const q = noteQuery.trim().toLowerCase();
+    const attached = new Set(vaultNotes.map((n) => n.path));
+    return vaultNoteCandidates
+      .filter((n) => !attached.has(n.path))
+      .filter((n) => !q || n.basename.toLowerCase().includes(q) || n.path.toLowerCase().includes(q))
+      .slice(0, 30);
+  }, [vaultNoteCandidates, noteQuery, vaultNotes]);
+
   useEffect(() => {
     if (!isOpen) return;
     if (editingItem) {
+      setKind(getInspirationKind(editingItem));
       setTitle(editingItem.title);
       setContent(editingItem.content);
       setTags([...editingItem.tags]);
@@ -81,8 +108,11 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       setPinned(editingItem.pinned);
       setImages([...editingItem.images]);
       setLinks([...editingItem.links]);
+      setVaultNotes([...(editingItem.vaultNotes ?? [])]);
       setShowLinkForm(false);
+      setShowNotePicker(false);
     } else {
+      setKind(quickSeed?.kind === 'material' ? 'material' : 'inspiration');
       setTitle(quickSeed?.title || '');
       setContent(quickSeed?.content || '');
       setTags(quickSeed?.tags ? [...quickSeed.tags] : []);
@@ -90,18 +120,25 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       setPinned(false);
       setImages([]);
       setLinks([]);
+      setVaultNotes([]);
       setShowLinkForm(false);
+      setShowNotePicker(false);
     }
     setTagInput('');
     setLinkUrl('');
     setLinkTitle('');
     setLinkNote('');
+    setNoteQuery('');
+    if (inObsidian) {
+      setVaultNoteCandidates(listVaultMarkdownNotes());
+    }
     window.setTimeout(() => textareaRef.current?.focus(), 40);
-  }, [isOpen, editingItem, quickSeed]);
+  }, [isOpen, editingItem, quickSeed, inObsidian, listVaultMarkdownNotes]);
 
   if (!isOpen) return null;
 
   const currentBookTitle = repo?.data.meta.title || '';
+  const isMaterial = kind === 'material';
 
   const handleClose = () => {
     if (isEditMode && onCloseEdit) {
@@ -168,12 +205,25 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
     setShowLinkForm(false);
   };
 
+  const handleAttachVaultNote = (candidate: { path: string; basename: string }) => {
+    if (vaultNotes.some((n) => n.path === candidate.path)) return;
+    const entry: VaultNoteRef = {
+      id: `vn-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      path: candidate.path,
+      title: candidate.basename,
+    };
+    setVaultNotes((prev) => [...prev, entry]);
+    if (!title.trim()) {
+      setTitle(candidate.basename);
+    }
+    setNoteQuery('');
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const pendingTag = tagInput.replace(/^#/, '').trim();
     const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
 
-    // Also include pending link if user typed URL without clicking "确认添加"
     let finalLinks = links;
     if (linkUrl.trim()) {
       const normalized = normalizeUrl(linkUrl);
@@ -190,13 +240,20 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       }
     }
 
-    if (!content.trim() && !title.trim() && images.length === 0 && finalLinks.length === 0) {
-      notify('写一句灵感、贴一张图或加一个链接再保存吧', 'info');
+    if (
+      !content.trim() &&
+      !title.trim() &&
+      images.length === 0 &&
+      finalLinks.length === 0 &&
+      vaultNotes.length === 0
+    ) {
+      notify('写一句内容、关联库内笔记、贴一张图或加一个链接再保存吧', 'info');
       return;
     }
 
     if (editingItem) {
       updateInspiration(editingItem.id, {
+        kind,
         title: title.trim(),
         content: content.trim(),
         tags: finalTags,
@@ -204,10 +261,12 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
         pinned,
         images,
         links: finalLinks,
+        vaultNotes,
       });
-      notify('灵感已更新', 'success');
+      notify(isMaterial ? '素材已更新' : '灵感已更新', 'success');
     } else {
       addInspiration({
+        kind,
         title: title.trim(),
         content: content.trim(),
         tags: finalTags,
@@ -215,8 +274,9 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
         pinned,
         images,
         links: finalLinks,
+        vaultNotes,
       });
-      notify('已存入跨项目全局灵感库', 'success');
+      notify(isMaterial ? '已存入灵感素材库（参考素材）' : '已存入灵感素材库（灵感碎片）', 'success');
     }
     handleClose();
   };
@@ -245,29 +305,66 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
         }}
         className="paper-elevated rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden"
       >
-        {/* Header */}
+        {/* Header with Kind Toggle */}
         <div
           className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
           style={{ borderColor: 'var(--border-ink)' }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-white"
-              style={{ background: 'var(--accent-amber)' }}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
+              style={{
+                background: isMaterial ? 'var(--accent-sage)' : 'var(--accent-amber)',
+              }}
             >
-              <Sparkles className="w-4 h-4" />
+              {isMaterial ? <Archive className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
             </div>
-            <div>
-              <h3 className="font-serif-editorial font-semibold text-sm">
-                {isEditMode ? '编辑灵感' : '随手记灵感（跨项目全局共享）'}
-              </h3>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                支持直接 Ctrl+V 粘贴截图、添加视频/网页链接 · Ctrl+Enter 快速保存
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-serif-editorial font-semibold text-sm">
+                  {isEditMode ? (isMaterial ? '编辑素材' : '编辑灵感') : '灵感素材随手记'}
+                </h3>
+                {/* Segmented Kind Switch */}
+                <div
+                  className="inline-flex items-center rounded-lg p-0.5 text-[11px]"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-ink)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setKind('inspiration')}
+                    className="px-2 py-0.5 rounded-md cursor-pointer transition"
+                    style={{
+                      background: !isMaterial ? 'var(--bg-elevated)' : 'transparent',
+                      color: !isMaterial ? 'var(--accent-amber)' : 'var(--text-muted)',
+                      fontWeight: !isMaterial ? 600 : 400,
+                    }}
+                  >
+                    灵感碎片
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKind('material')}
+                    className="px-2 py-0.5 rounded-md cursor-pointer transition"
+                    style={{
+                      background: isMaterial ? 'var(--bg-elevated)' : 'transparent',
+                      color: isMaterial ? 'var(--accent-sage)' : 'var(--text-muted)',
+                      fontWeight: isMaterial ? 600 : 400,
+                    }}
+                  >
+                    参考素材
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                支持粘贴截图、关联库内笔记、添加网页/视频链接 · Ctrl+Enter 保存
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setPinned((v) => !v)}
@@ -276,7 +373,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                 background: pinned ? 'var(--accent-amber-soft)' : 'transparent',
                 color: pinned ? 'var(--accent-amber)' : 'var(--text-muted)',
               }}
-              title={pinned ? '取消置顶' : '置顶该灵感'}
+              title={pinned ? '取消置顶' : '置顶'}
             >
               <Pin className="w-4 h-4" />
             </button>
@@ -295,7 +392,11 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="一句话标题（可留空，直接写正文碎片也行）"
+            placeholder={
+              isMaterial
+                ? '素材标题（如：明代官职考据 / 雾港建筑参考图 / 角色起名备选）'
+                : '一句话标题（可留空，直接写灵感碎片也行）'
+            }
             className="w-full px-3 py-2 rounded-xl text-sm font-medium outline-none"
             style={inputStyle}
           />
@@ -305,10 +406,57 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
             rows={5}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="记下一句台词、一个反转脑洞、一种画面感、人物点子或设定灵感…&#10;（随时 Ctrl+V 可直接贴入截图）"
+            placeholder={
+              isMaterial
+                ? '摘录行业知识、历史考据、好词好句、起名表或情绪氛围说明…\n（随时 Ctrl+V 可直接贴入参考图）'
+                : '记下一句台词、一个反转脑洞、一种画面感、人物点子或设定灵感…\n（随时 Ctrl+V 可直接贴入截图）'
+            }
             className="w-full px-3 py-2.5 rounded-xl text-xs leading-relaxed outline-none"
             style={inputStyle}
           />
+
+          {/* Attached Obsidian Vault Notes */}
+          {vaultNotes.length > 0 && (
+            <div className="space-y-1.5">
+              {vaultNotes.map((vn) => (
+                <div
+                  key={vn.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs"
+                  style={{
+                    background: 'var(--accent-sage-soft)',
+                    border: '1px solid var(--border-ink)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openVaultNote(vn.path);
+                    }}
+                    className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:underline"
+                    style={{ color: 'var(--accent-sage)' }}
+                    title={`点击分屏打开：${vn.path}`}
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-medium truncate">{vn.title}</span>
+                    <span
+                      className="text-[10.5px] font-mono-code truncate opacity-75"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {vn.path}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVaultNotes((prev) => prev.filter((x) => x.id !== vn.id))}
+                    className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                    style={{ color: 'var(--text-faint)' }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Attached Images */}
           {images.length > 0 && (
@@ -321,7 +469,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                 >
                   <img
                     src={resolveMediaUrl(img)}
-                    alt="灵感附图"
+                    alt="参考附图"
                     className="w-full h-full object-cover"
                   />
                   <button
@@ -351,7 +499,9 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => { void openExternalLink(lk.url); }}
+                    onClick={() => {
+                      void openExternalLink(lk.url);
+                    }}
                     className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:underline"
                     style={{ color: 'var(--accent-indigo)' }}
                   >
@@ -380,7 +530,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
             </div>
           )}
 
-          {/* Media & Link Quick Toolbar */}
+          {/* Media, Vault Note & Link Quick Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
@@ -408,9 +558,32 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
               {uploading ? '正在保存图片…' : '添加参考图'}
             </button>
 
+            {inObsidian && (
+              <button
+                type="button"
+                onClick={() => {
+                  setVaultNoteCandidates(listVaultMarkdownNotes());
+                  setShowNotePicker((v) => !v);
+                  setShowLinkForm(false);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: showNotePicker ? 'var(--accent-sage-soft)' : 'var(--bg-subtle)',
+                  border: `1px solid ${showNotePicker ? 'var(--accent-sage)' : 'var(--border-ink)'}`,
+                  color: showNotePicker ? 'var(--accent-sage)' : 'var(--text-ink)',
+                }}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                关联库内笔记
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setShowLinkForm((v) => !v)}
+              onClick={() => {
+                setShowLinkForm((v) => !v);
+                setShowNotePicker(false);
+              }}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
               style={{
                 background: showLinkForm ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
@@ -422,6 +595,56 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
               添加视频 / 网页链接
             </button>
           </div>
+
+          {/* Inline Obsidian Vault Note Picker */}
+          {showNotePicker && inObsidian && (
+            <div
+              className="p-3 rounded-xl space-y-2"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-ink)',
+              }}
+            >
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg" style={inputStyle}>
+                <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                <input
+                  value={noteQuery}
+                  onChange={(e) => setNoteQuery(e.target.value)}
+                  placeholder="搜索当前库里的 Markdown 笔记（按名称或路径）…"
+                  className="flex-1 bg-transparent text-xs outline-none border-0"
+                  style={{ color: 'var(--text-ink)' }}
+                  autoFocus
+                />
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1">
+                {filteredVaultNotes.length === 0 ? (
+                  <div className="py-4 text-center text-xs" style={{ color: 'var(--text-faint)' }}>
+                    未找到匹配的 Markdown 笔记
+                  </div>
+                ) : (
+                  filteredVaultNotes.map((cand) => (
+                    <button
+                      key={cand.path}
+                      type="button"
+                      onClick={() => handleAttachVaultNote(cand)}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0 font-medium truncate">
+                        <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sage)' }} />
+                        <span className="truncate">{cand.basename}</span>
+                      </span>
+                      <span
+                        className="text-[10.5px] font-mono-code truncate max-w-[50%]"
+                        style={{ color: 'var(--text-faint)' }}
+                      >
+                        {cand.path}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Inline Link Adder */}
           {showLinkForm && (
@@ -604,10 +827,10 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
             <button
               type="submit"
               className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-medium text-white cursor-pointer shadow-sm"
-              style={{ background: 'var(--accent-indigo)' }}
+              style={{ background: isMaterial ? 'var(--accent-sage)' : 'var(--accent-indigo)' }}
             >
               <Plus className="w-3.5 h-3.5" />
-              {isEditMode ? '保存修改' : '存入灵感库'}
+              {isEditMode ? '保存修改' : isMaterial ? '存入素材库' : '存入灵感库'}
             </button>
           </div>
         </div>

@@ -59,7 +59,7 @@ interface NavItemDef {
 }
 
 const NAV_ITEMS: NavItemDef[] = [
-  { id: 'inspirations', label: '灵感库', desc: '跨项目文字/图片/链接素材箱', shortcut: 'Ctrl+1', section: 'create', icon: Sparkles },
+  { id: 'inspirations', label: '灵感素材库', desc: '跨项目灵感碎片、考据素材、库内笔记与情绪板', shortcut: 'Ctrl+1', section: 'create', icon: Sparkles },
   { id: 'scenes', label: '场景', desc: '核心工作区：列表 / 场景线 / 画布', shortcut: 'Ctrl+2', section: 'create', icon: Layers },
   { id: 'chapters', label: '章节编排', desc: '把场景拼成章并复制细纲', shortcut: 'Ctrl+3', section: 'create', icon: BookMarked },
   { id: 'characters', label: '角色关系', desc: '档案与随剧情状态演变', shortcut: 'Ctrl+4', section: 'world', icon: Users },
@@ -537,7 +537,7 @@ const WorkbenchShell: React.FC = () => {
                   const badge = getBadgeCount(item.id);
                   const shortLabel =
                     item.id === 'inspirations'
-                      ? '灵感'
+                      ? '灵感素材'
                       : item.id === 'chapters'
                         ? '章节'
                         : item.id === 'characters'

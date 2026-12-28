@@ -13,8 +13,8 @@
   - One-click **What-If Fork** from any scene to explore alternative story arcs without losing your main outline.
 - **Chapter Assembly & Split-Pane Prose Writing (章节编排与分屏写正文)**
   - Compose chapters from scenes, track word targets, copy clean writing briefs, and click **分屏写正文 (Write in Split Pane)** to create or open the linked Markdown manuscript right beside your outline inside Obsidian.
-- **Global Inspiration Box (跨作品全局灵感库)**
-  - Capture text snippets, web links, images, and references across all novels from the ribbon or command palette, and attach them directly to any scene.
+- **Global Inspiration & Materials Library (跨作品灵感素材库)**
+  - Capture quick inspiration snippets alongside structured reference materials (research excerpts, linked Obsidian Markdown notes that open in split pane, reference image moodboards, and web/video links), and attach them directly to any scene.
 - **Characters, Relationships, Worldbuilding & Foreshadowing (角色、设定与伏笔追踪)**
   - Interactive character relationship graph with per-branch character fate tracking.
   - Wiki-linkable worldbuilding codex (`[[Entry]]`) and open/resolved foreshadowing tracker.

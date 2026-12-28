@@ -1,12 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { getObsidianHost } from '../lib/hostBridge';
 import { inspirationClient } from '../lib/inspirationClient';
 import type {
   InspirationAdoption,
   InspirationItem,
+  InspirationKind,
   InspirationLink,
+  VaultNoteRef,
 } from '../types/inspiration';
 
 export interface QuickCaptureSeed {
+  kind?: InspirationKind;
   title?: string;
   content?: string;
   tags?: string[];
@@ -23,11 +27,13 @@ interface InspirationContextValue {
   closeQuickCapture: () => void;
 
   addInspiration: (partial: {
+    kind?: InspirationKind;
     title?: string;
     content: string;
     tags?: string[];
     images?: string[];
     links?: InspirationLink[];
+    vaultNotes?: VaultNoteRef[];
     bookScope?: string;
     pinned?: boolean;
   }) => InspirationItem;
@@ -40,6 +46,8 @@ interface InspirationContextValue {
   uploadImage: (file: File) => Promise<string | null>;
   resolveMediaUrl: (ref?: string) => string;
   openExternalLink: (url: string) => Promise<void>;
+  listVaultMarkdownNotes: () => { path: string; basename: string }[];
+  openVaultNote: (notePath: string) => Promise<boolean>;
   revealFolder: () => Promise<void>;
 }
 
@@ -120,22 +128,26 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const addInspiration = useCallback(
     (partial: {
+      kind?: InspirationKind;
       title?: string;
       content: string;
       tags?: string[];
       images?: string[];
       links?: InspirationLink[];
+      vaultNotes?: VaultNoteRef[];
       bookScope?: string;
       pinned?: boolean;
     }): InspirationItem => {
       const now = new Date().toISOString();
       const created: InspirationItem = {
         id: `insp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        kind: partial.kind === 'material' ? 'material' : 'inspiration',
         title: (partial.title || '').trim(),
         content: partial.content,
         tags: (partial.tags ?? []).map((t) => t.trim()).filter(Boolean),
         images: partial.images ?? [],
         links: partial.links ?? [],
+        vaultNotes: partial.vaultNotes ?? [],
         bookScope: (partial.bookScope || '').trim(),
         pinned: Boolean(partial.pinned),
         archived: false,
@@ -232,6 +244,17 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     await inspirationClient.openExternal(url);
   }, []);
 
+  const listVaultMarkdownNotes = useCallback((): { path: string; basename: string }[] => {
+    const obs = getObsidianHost();
+    return obs ? obs.listMarkdownNotes() : [];
+  }, []);
+
+  const openVaultNote = useCallback(async (notePath: string): Promise<boolean> => {
+    const obs = getObsidianHost();
+    if (!obs) return false;
+    return obs.openVaultNote(notePath);
+  }, []);
+
   const revealFolder = useCallback(async () => {
     await inspirationClient.revealFolder();
   }, []);
@@ -255,6 +278,8 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         uploadImage,
         resolveMediaUrl,
         openExternalLink,
+        listVaultMarkdownNotes,
+        openVaultNote,
         revealFolder,
       }}
     >

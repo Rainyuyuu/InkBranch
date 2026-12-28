@@ -39,6 +39,7 @@ declare module 'obsidian' {
   export class Vault {
     adapter: DataAdapter;
     getAbstractFileByPath(path: string): TAbstractFile | null;
+    getMarkdownFiles(): TFile[];
     create(path: string, data: string): Promise<TFile>;
     createFolder(path: string): Promise<TFolder>;
     modify(file: TFile, data: string): Promise<void>;

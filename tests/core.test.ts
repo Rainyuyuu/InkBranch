@@ -313,11 +313,13 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
   await vaultInsp.save([
     {
       id: 'i-obs-1',
+      kind: 'inspiration',
       title: '手机灵感',
       content: '地铁上想到的一句台词',
       tags: ['台词'],
       images: [],
       links: [],
+      vaultNotes: [],
       bookScope: '',
       pinned: false,
       archived: false,
@@ -325,8 +327,26 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },
+    {
+      id: 'm-obs-2',
+      kind: 'material',
+      title: '明代官制考据',
+      content: '六部与锦衣卫职权速查',
+      tags: ['考据'],
+      images: [],
+      links: [],
+      vaultNotes: [{ id: 'vn-1', path: '资料/明代官制.md', title: '明代官制' }],
+      bookScope: '云端长篇',
+      pinned: true,
+      archived: false,
+      adoptions: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
   ]);
   const loadedInsp = await vaultInsp.load();
-  assert.equal(loadedInsp.items.length, 1);
+  assert.equal(loadedInsp.items.length, 2);
   assert.equal(loadedInsp.items[0].title, '手机灵感');
+  assert.equal(loadedInsp.items[1].kind, 'material');
+  assert.equal(loadedInsp.items[1].vaultNotes?.[0]?.path, '资料/明代官制.md');
 });
