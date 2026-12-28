@@ -43,39 +43,46 @@ import { SettingsModal } from './components/SettingsModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 import { WorldView } from './components/WorldView';
 import { getObsidianHost, isRunningInObsidian } from './lib/hostBridge';
+import { generateStoryBibleMarkdown } from './lib/markdownExport';
+import { repoClient } from './lib/repoClient';
 import { isSceneUnassigned } from './lib/storyAnalytics';
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
 import { NovelProvider, useNovel } from './store/NovelContext';
-import { SettingsProvider, useSettings } from './store/SettingsContext';
+import { SettingsProvider, useI18n, useSettings } from './store/SettingsContext';
 import type { ViewMode } from './types/novel';
 
 interface NavItemDef {
   id: ViewMode;
   label: string;
+  enLabel: string;
+  shortZh: string;
+  shortEn: string;
   desc: string;
+  enDesc: string;
   shortcut: string;
   section: 'create' | 'world' | 'git';
   icon: React.FC<{ className?: string; style?: React.CSSProperties }>;
 }
 
 const NAV_ITEMS: NavItemDef[] = [
-  { id: 'inspirations', label: '灵感素材库', desc: '跨项目灵感碎片、考据素材、库内笔记与情绪板', shortcut: 'Ctrl+1', section: 'create', icon: Sparkles },
-  { id: 'scenes', label: '场景', desc: '核心工作区：列表 / 场景线 / 画布', shortcut: 'Ctrl+2', section: 'create', icon: Layers },
-  { id: 'chapters', label: '章节编排', desc: '把场景拼成章并复制细纲', shortcut: 'Ctrl+3', section: 'create', icon: BookMarked },
-  { id: 'characters', label: '角色关系', desc: '档案与随剧情状态演变', shortcut: 'Ctrl+4', section: 'world', icon: Users },
-  { id: 'world', label: '设定地图', desc: '百科图集与交互地图钉点', shortcut: 'Ctrl+5', section: 'world', icon: BookOpen },
-  { id: 'foreshadowing', label: '伏笔坑位', desc: '埋坑、推进与回收追踪', shortcut: 'Ctrl+6', section: 'world', icon: Flag },
-  { id: 'branches', label: '剧情分支', desc: 'Git 分支与挑拣合并', shortcut: 'Ctrl+7', section: 'git', icon: GitBranch },
+  { id: 'inspirations', label: '灵感素材库', enLabel: 'Inspirations & Materials', shortZh: '灵感素材', shortEn: 'Materials', desc: '跨项目灵感碎片、考据素材、库内笔记与情绪板', enDesc: 'Global sparks, reference materials, Vault notes & moodboard', shortcut: 'Ctrl+1', section: 'create', icon: Sparkles },
+  { id: 'scenes', label: '场景', enLabel: 'Scenes', shortZh: '场景', shortEn: 'Scenes', desc: '核心工作区：列表 / 场景线 / 画布', enDesc: 'Scene library, matrix timeline & freeform canvas', shortcut: 'Ctrl+2', section: 'create', icon: Layers },
+  { id: 'chapters', label: '章节编排', enLabel: 'Chapters', shortZh: '章节', shortEn: 'Chapters', desc: '把场景拼成章并复制细纲', enDesc: 'Assemble scenes into chapters and copy writing briefs', shortcut: 'Ctrl+3', section: 'create', icon: BookMarked },
+  { id: 'characters', label: '角色关系', enLabel: 'Characters', shortZh: '角色', shortEn: 'Characters', desc: '档案与随剧情状态演变', enDesc: 'Character profiles, relationship graph & state evolution', shortcut: 'Ctrl+4', section: 'world', icon: Users },
+  { id: 'world', label: '设定地图', enLabel: 'Worldbuilding', shortZh: '设定', shortEn: 'World', desc: '百科图集与交互地图钉点', enDesc: 'Wiki codex, galleries & interactive map pins', shortcut: 'Ctrl+5', section: 'world', icon: BookOpen },
+  { id: 'foreshadowing', label: '伏笔坑位', enLabel: 'Foreshadowing', shortZh: '伏笔', shortEn: 'Threads', desc: '埋坑、推进与回收追踪', enDesc: 'Track plants, hints, payoffs & recovery rate', shortcut: 'Ctrl+6', section: 'world', icon: Flag },
+  { id: 'branches', label: '剧情分支', enLabel: 'Branches', shortZh: '分支', shortEn: 'Branches', desc: 'Git 分支与挑拣合并', enDesc: 'Multi-branch story DAG, semantic diff & selective merge', shortcut: 'Ctrl+7', section: 'git', icon: GitBranch },
 ];
 
-const NAV_SECTIONS: { id: NavItemDef['section']; label: string }[] = [
-  { id: 'create', label: '创作空间' },
-  { id: 'world', label: '世界与脉络' },
-  { id: 'git', label: '平行演化' },
+const NAV_SECTIONS: { id: NavItemDef['section']; label: string; enLabel: string }[] = [
+  { id: 'create', label: '创作空间', enLabel: 'Workspace' },
+  { id: 'world', label: '世界与脉络', enLabel: 'Story Codex' },
+  { id: 'git', label: '平行演化', enLabel: 'Branching' },
 ];
 
 const WorkbenchShell: React.FC = () => {
   const confirm = useConfirm();
+  const { locale, isEn, tr } = useI18n();
   const {
     settings,
     isDark,
@@ -120,6 +127,7 @@ const WorkbenchShell: React.FC = () => {
     exportCurrentMarkdown,
     whatIfSeed,
     closeWhatIfModal,
+    notify,
   } = useNovel();
 
   const [commitModalOpen, setCommitModalOpen] = useState(false);
@@ -258,10 +266,13 @@ const WorkbenchShell: React.FC = () => {
             </div>
             <div>
               <h1 className="font-serif-editorial text-lg font-bold tracking-wide">
-                墨枝 InkBranch
+                {tr('墨枝 InkBranch', 'InkBranch')}
               </h1>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                在当前库中创建你的第一部长篇小说大纲
+                {tr(
+                  '在当前库中创建你的第一部长篇小说大纲',
+                  'Create your first long-form novel outline in this vault'
+                )}
               </p>
             </div>
           </div>
@@ -281,17 +292,18 @@ const WorkbenchShell: React.FC = () => {
           >
             <div>
               <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-muted)' }}>
-                作品名称
+                {tr('作品名称', 'Novel Title')}
               </label>
               <input
                 value={welcomeTitle}
                 onChange={(e) => setWelcomeTitle(e.target.value)}
-                placeholder="例如：长夜行 / 苍穹纪事…"
+                placeholder={tr('例如：长夜行 / 苍穹纪事…', 'e.g. Chronicles of the Long Night…')}
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none ink-field"
                 autoFocus
               />
               <p className="text-[11px] mt-1.5 font-mono-code" style={{ color: 'var(--text-faint)' }}>
-                将保存至：{rootFolder}/{welcomeTitle.trim() || '作品名'}/
+                {tr('将保存至：', 'Saved to: ')}
+                {rootFolder}/{welcomeTitle.trim() || tr('作品名', 'BookTitle')}/
               </p>
             </div>
 
@@ -301,7 +313,9 @@ const WorkbenchShell: React.FC = () => {
               className="w-full py-2.5 rounded-xl text-xs font-medium text-white cursor-pointer disabled:opacity-45 transition"
               style={{ background: 'var(--accent-indigo)' }}
             >
-              {welcomeBusy ? '正在初始化作品库…' : '创建空白作品并开始构思'}
+              {welcomeBusy
+                ? tr('正在初始化作品库…', 'Initializing novel vault…')
+                : tr('创建空白作品并开始构思', 'Create Blank Novel & Start Outlining')}
             </button>
           </form>
 
@@ -310,7 +324,7 @@ const WorkbenchShell: React.FC = () => {
             style={{ borderColor: 'var(--border-ink)' }}
           >
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              想先看看多分支与画布怎么玩？
+              {tr('想先看看多分支与画布怎么玩？', 'Want to explore branching & canvas first?')}
             </span>
             <button
               type="button"
@@ -329,7 +343,7 @@ const WorkbenchShell: React.FC = () => {
                 border: '1px solid var(--border-ink)',
               }}
             >
-              体验演示作品
+              {tr('体验演示作品', 'Try Demo Novel')}
             </button>
           </div>
         </div>
@@ -408,18 +422,18 @@ const WorkbenchShell: React.FC = () => {
     },
     {
       id: 'cmd-new-unassigned-scene',
-      label: '新建待安排场景（进游离池）',
-      hint: '场景库',
+      label: tr('新建待安排场景（进游离池）', 'New Unassigned Scene'),
+      hint: tr('场景库', 'Scenes'),
       icon: Plus,
       run: () => {
         openScenesView('list');
-        addPlotCard({ actId: '', trackId: '', title: '新待安排场景' });
+        addPlotCard({ actId: '', trackId: '', title: tr('新待安排场景', 'New Unassigned Scene') });
       },
     },
     {
       id: 'cmd-new-scene',
-      label: '新建场景卡',
-      hint: '场景线',
+      label: tr('新建场景卡', 'New Scene Card'),
+      hint: tr('场景线', 'Matrix'),
       icon: Layers,
       run: () => {
         openScenesView('timeline');
@@ -428,8 +442,8 @@ const WorkbenchShell: React.FC = () => {
     },
     {
       id: 'cmd-new-chap',
-      label: '新建章节',
-      hint: '章节编排',
+      label: tr('新建章节', 'New Chapter'),
+      hint: tr('章节编排', 'Chapters'),
       icon: BookMarked,
       run: () => {
         setViewMode('chapters');
@@ -438,8 +452,8 @@ const WorkbenchShell: React.FC = () => {
     },
     {
       id: 'cmd-new-char',
-      label: '新建角色',
-      hint: '角色关系',
+      label: tr('新建角色', 'New Character'),
+      hint: tr('角色关系', 'Characters'),
       icon: Users,
       run: () => {
         setViewMode('characters');
@@ -448,8 +462,8 @@ const WorkbenchShell: React.FC = () => {
     },
     {
       id: 'cmd-new-world',
-      label: '新建设定词条',
-      hint: '设定地图',
+      label: tr('新建设定词条', 'New World Entry'),
+      hint: tr('设定地图', 'World'),
       icon: BookOpen,
       run: () => {
         setViewMode('world');
@@ -458,8 +472,8 @@ const WorkbenchShell: React.FC = () => {
     },
     {
       id: 'cmd-new-fore',
-      label: '新建伏笔 / 坑位',
-      hint: '伏笔坑位',
+      label: tr('新建伏笔 / 坑位', 'New Foreshadowing Thread'),
+      hint: tr('伏笔坑位', 'Threads'),
       icon: Flag,
       run: () => {
         setViewMode('foreshadowing');
@@ -467,29 +481,54 @@ const WorkbenchShell: React.FC = () => {
       },
     },
     {
+      id: 'cmd-export-bible',
+      label: tr('导出整书设定集 & 写前未填坑复盘', 'Export Story Bible & Pre-Writing Checklist'),
+      hint: 'Markdown',
+      icon: Download,
+      run: () => {
+        const md = generateStoryBibleMarkdown(data, repo.currentBranch, locale);
+        const filename = isEn
+          ? `${data.meta.title || 'Novel'}-StoryBible.md`
+          : `${data.meta.title || '未命名作品'}-设定集与写前复盘.md`;
+        void repoClient
+          .exportMarkdown(repo.projectPath, md, filename)
+          .then((savedPath) => {
+            notify(
+              savedPath
+                ? tr(`已导出整书设定集：${savedPath}`, `Exported Story Bible: ${savedPath}`)
+                : tr('已导出整书设定集 Markdown', 'Exported Story Bible Markdown'),
+              'success'
+            );
+          })
+          .catch(() => notify(tr('导出失败', 'Export failed'), 'error'));
+      },
+    },
+    {
       id: 'cmd-commit',
-      label: '提交剧情快照（Git Commit）',
+      label: tr('提交剧情快照（Git Commit）', 'Commit Story Snapshot'),
       hint: 'Ctrl+S',
       icon: GitCommitHorizontal,
       run: () => setCommitModalOpen(true),
     },
     {
       id: 'cmd-vault',
-      label: '切换 / 管理本地作品库（Vault）',
-      hint: '作品库',
+      label: tr('切换 / 管理本地作品库（Vault）', 'Switch / Manage Novels'),
+      hint: tr('作品库', 'Novels'),
       icon: FolderKanban,
       run: () => setVaultModalOpen(true),
     },
     {
       id: 'cmd-sidebar',
-      label: collapsed ? '展开左侧工作区栏' : '收起左侧工作区栏',
+      label: collapsed
+        ? tr('展开左侧工作区栏', 'Expand Sidebar')
+        : tr('收起左侧工作区栏', 'Collapse Sidebar'),
       hint: 'Ctrl+\\',
       icon: collapsed ? PanelLeftOpen : PanelLeftClose,
       run: () => toggleSidebar(),
     },
     {
       id: 'cmd-settings',
-      label: '打开设置中心',
+      label: tr('打开设置中心', 'Open Settings'),
       hint: 'Ctrl+,',
       icon: Settings,
       run: () => setSettingsOpen(true),
@@ -535,20 +574,9 @@ const WorkbenchShell: React.FC = () => {
                   const Icon = item.icon;
                   const active = viewMode === item.id;
                   const badge = getBadgeCount(item.id);
-                  const shortLabel =
-                    item.id === 'inspirations'
-                      ? '灵感素材'
-                      : item.id === 'chapters'
-                        ? '章节'
-                        : item.id === 'characters'
-                          ? '角色'
-                          : item.id === 'world'
-                            ? '设定'
-                            : item.id === 'foreshadowing'
-                              ? '伏笔'
-                              : item.id === 'branches'
-                                ? '分支'
-                                : item.label;
+                  const shortLabel = isEn ? item.shortEn : item.shortZh;
+                  const fullLabel = isEn ? item.enLabel : item.label;
+                  const fullDesc = isEn ? item.enDesc : item.desc;
                   return (
                     <button
                       key={item.id}
@@ -559,7 +587,7 @@ const WorkbenchShell: React.FC = () => {
                         color: active ? 'var(--accent-text)' : 'var(--text-muted)',
                         fontWeight: active ? 600 : 450,
                       }}
-                      title={`${item.label} — ${item.desc} (${item.shortcut})`}
+                      title={`${fullLabel} — ${fullDesc} (${item.shortcut})`}
                     >
                       <Icon
                         className="w-3.5 h-3.5 shrink-0"
@@ -689,10 +717,10 @@ const WorkbenchShell: React.FC = () => {
                   background: repo.isDirty ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
                   color: repo.isDirty ? '#fff' : 'var(--text-muted)',
                 }}
-                title="提交当前大纲快照 (Ctrl+S)"
+                title={tr('提交当前大纲快照 (Ctrl+S)', 'Commit outline snapshot (Ctrl+S)')}
               >
                 <GitCommitHorizontal className="w-3 h-3" />
-                <span>{repo.isDirty ? '提交' : '已同步'}</span>
+                <span>{repo.isDirty ? tr('提交', 'Commit') : tr('已同步', 'Synced')}</span>
               </button>
 
               <button
@@ -702,10 +730,10 @@ const WorkbenchShell: React.FC = () => {
                   background: 'var(--accent-amber-soft)',
                   color: 'var(--accent-amber)',
                 }}
-                title="随手记一条跨项目灵感 (Ctrl+Shift+N)"
+                title={tr('随手记一条跨项目灵感 (Ctrl+Shift+N)', 'Quick capture spark/material (Ctrl+Shift+N)')}
               >
                 <Sparkles className="w-3 h-3" />
-                <span className="hidden xl:inline">记灵感</span>
+                <span className="hidden xl:inline">{tr('记灵感', 'Spark')}</span>
               </button>
 
               <div className="w-px h-4 mx-0.5" style={{ background: 'var(--border-ink)' }} />
@@ -1509,7 +1537,10 @@ const WorkbenchShell: React.FC = () => {
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="输入关键词检索灵感、场景、角色、设定，或执行快捷命令…"
+                  placeholder={tr(
+                    '输入关键词检索灵感、场景、角色、设定，或执行快捷命令…',
+                    'Search materials, scenes, characters, world entries, or run commands…'
+                  )}
                   className="flex-1 bg-transparent text-sm outline-none border-0 !shadow-none"
                   autoFocus
                 />
@@ -1528,7 +1559,7 @@ const WorkbenchShell: React.FC = () => {
                       className="px-2 py-1 text-[10.5px] font-semibold"
                       style={{ color: 'var(--text-faint)' }}
                     >
-                      快捷命令
+                      {tr('快捷命令', 'Quick Commands')}
                     </div>
                     <div className="space-y-0.5">
                       {quickCommands.map((cmd) => {

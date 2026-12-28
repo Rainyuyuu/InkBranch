@@ -27,6 +27,7 @@ import {
   getCharacterStateUpToScene,
 } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { PlotStatus } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
@@ -47,6 +48,7 @@ const FORE_KIND_CN: Record<string, { text: string; color: string }> = {
 
 export const ChaptersView: React.FC = () => {
   const confirm = useConfirm();
+  const { tr } = useI18n();
   const {
     repo,
     inspector,
@@ -171,10 +173,13 @@ export const ChaptersView: React.FC = () => {
       >
         <div className="flex items-center gap-3 min-w-0">
           <h2 className="font-serif-editorial text-[15px] font-semibold tracking-tight shrink-0">
-            章节编排
+            {tr('章节编排', 'Chapters')}
           </h2>
           <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            把场景拖进章节拼成目录 · 一键复制整章细纲去外部写作软件码字
+            {tr(
+              '把场景拖进章节拼成目录 · 一键复制整章细纲去外部写作软件码字',
+              'Assemble scenes into chapters & copy writing briefs'
+            )}
           </span>
         </div>
 
@@ -194,7 +199,7 @@ export const ChaptersView: React.FC = () => {
               }}
             >
               <LayoutList className="w-3.5 h-3.5" />
-              场景组章
+              {tr('场景组章', 'Compose')}
             </button>
             <button
               onClick={() => setSubMode('write')}
@@ -204,10 +209,11 @@ export const ChaptersView: React.FC = () => {
                 color: subMode === 'write' ? 'var(--accent-indigo)' : 'var(--text-muted)',
                 boxShadow: subMode === 'write' ? 'var(--shadow-card)' : 'none',
               }}
-              title="可选：留存章节摘录或临时片段"
+              title={tr('可选：留存章节摘录或临时片段', 'Optional chapter excerpts or snippets')}
             >
               <PenTool className="w-3.5 h-3.5" />
-              摘录{totalDraftWords > 0 ? ` (${totalDraftWords})` : ''}
+              {tr('摘录', 'Excerpts')}
+              {totalDraftWords > 0 ? ` (${totalDraftWords})` : ''}
             </button>
           </div>
 
@@ -220,7 +226,7 @@ export const ChaptersView: React.FC = () => {
             }}
           >
             <Plus className="w-3.5 h-3.5" />
-            新建场景
+            {tr('新建场景', 'New Scene')}
           </button>
           <button
             onClick={() => {
@@ -231,7 +237,7 @@ export const ChaptersView: React.FC = () => {
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            新建章节
+            {tr('新建章节', 'New Chapter')}
           </button>
         </div>
       </header>

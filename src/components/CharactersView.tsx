@@ -21,12 +21,14 @@ import {
 } from '../lib/canvasTouch';
 import { getCharacterStateTimeline, getEntityPresenceByAct } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { Point2D } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 
 export const CharactersView: React.FC = () => {
   const confirm = useConfirm();
+  const { tr } = useI18n();
   const {
     repo,
     inspector,
@@ -290,7 +292,7 @@ export const CharactersView: React.FC = () => {
                 className="w-3.5 h-3.5"
                 style={{ color: mode === 'graph' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
-              关系网
+              {tr('关系网', 'Graph')}
             </button>
             <button
               onClick={() => setMode('cards')}
@@ -305,11 +307,14 @@ export const CharactersView: React.FC = () => {
                 className="w-3.5 h-3.5"
                 style={{ color: mode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
-              角色档案
+              {tr('角色档案', 'Profiles')}
             </button>
           </div>
           <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            拖拽编排关系 · 双击人物打开档案 · 点击连线改名与配色
+            {tr(
+              '拖拽编排关系 · 双击人物打开档案 · 点击连线改名与配色',
+              'Drag nodes & pinch-zoom · Double-tap to edit profile · Click line to style'
+            )}
           </span>
         </div>
 
@@ -329,7 +334,7 @@ export const CharactersView: React.FC = () => {
             }}
           >
             <Link2 className="w-3.5 h-3.5" />
-            新增关系
+            {tr('新增关系', 'Add Link')}
           </button>
 
           <button
@@ -338,7 +343,7 @@ export const CharactersView: React.FC = () => {
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            新建角色
+            {tr('新建角色', 'New Character')}
           </button>
         </div>
       </header>

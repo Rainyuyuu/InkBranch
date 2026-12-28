@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatSceneOutlineForWriting, isSceneUnassigned } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { PlotCard, PlotStatus, SceneSubView } from '../types/novel';
 import { useSceneContextMenu } from './ContextMenu';
 import { MentionRichText } from './MentionField';
@@ -489,6 +490,7 @@ const SceneLibraryList: React.FC = () => {
 };
 
 export const ScenesHubView: React.FC = () => {
+  const { tr } = useI18n();
   const { repo, sceneSubView, setSceneSubView, addPlotCard } = useNovel();
   const [poolDrawerOpen, setPoolDrawerOpen] = useState(true);
 
@@ -506,9 +508,9 @@ export const ScenesHubView: React.FC = () => {
     desc: string;
     icon: React.FC<{ className?: string; style?: React.CSSProperties }>;
   }[] = [
-    { id: 'list', label: '场景库', desc: '全部与待安排场景总表', icon: LayoutList },
-    { id: 'timeline', label: '场景线', desc: '按卷 × 故事线排顺序', icon: Layers },
-    { id: 'canvas', label: '画布', desc: '无边画布、因果连线与分组', icon: Network },
+    { id: 'list', label: tr('场景库', 'Library'), desc: tr('全部与待安排场景总表', 'All & unassigned scenes'), icon: LayoutList },
+    { id: 'timeline', label: tr('场景线', 'Matrix'), desc: tr('按卷 × 故事线排顺序', 'Arrange scenes on custom axes'), icon: Layers },
+    { id: 'canvas', label: tr('画布', 'Canvas'), desc: tr('无边画布、因果连线与分组', 'Freeform canvas, links & frames'), icon: Network },
   ];
 
   return (
@@ -550,7 +552,10 @@ export const ScenesHubView: React.FC = () => {
           </div>
 
           <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            共 {data.plotCards.length} 场 · 双击或点击卡片打开工作台
+            {tr(
+              `共 ${data.plotCards.length} 场 · 双击或点击卡片打开工作台`,
+              `${data.plotCards.length} scenes · Click or double-tap to open workbench`
+            )}
           </span>
         </div>
 
@@ -571,25 +576,27 @@ export const ScenesHubView: React.FC = () => {
                     : 'var(--border-ink)'
                 }`,
               }}
-              title="展开/收起待安排场景池，支持直接拖入时间线格子"
+              title={tr('展开/收起待安排场景池，支持直接拖入时间线格子', 'Toggle unassigned scene pool')}
             >
               <Inbox className="w-3.5 h-3.5" />
-              <span>待安排 {unassignedCount}</span>
+              <span>{tr(`待安排 ${unassignedCount}`, `Inbox ${unassignedCount}`)}</span>
             </button>
           )}
 
           <button
-            onClick={() => addPlotCard({ actId: '', trackId: '', title: '新待安排场景' })}
+            onClick={() =>
+              addPlotCard({ actId: '', trackId: '', title: tr('新待安排场景', 'New Unassigned Scene') })
+            }
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-ink)',
               color: 'var(--text-ink)',
             }}
-            title="先不选卷与线，直接新建待安排场景"
+            title={tr('先不选卷与线，直接新建待安排场景', 'Create an unassigned scene')}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">待安排</span>
+            <span className="hidden sm:inline">{tr('待安排', 'Inbox')}</span>
           </button>
 
           <button
@@ -598,7 +605,7 @@ export const ScenesHubView: React.FC = () => {
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>新建场景</span>
+            <span>{tr('新建场景', 'New Scene')}</span>
           </button>
         </div>
       </header>

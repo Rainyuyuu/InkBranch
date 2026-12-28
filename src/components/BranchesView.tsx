@@ -17,6 +17,7 @@ import {
 import { computeSemanticDiff } from '../lib/diffEngine';
 import { isRunningInObsidian } from '../lib/hostBridge';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { BranchEvaluation, GitCommit, NovelData } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { SelectiveMergeModal } from './SelectiveMergeModal';
@@ -95,6 +96,7 @@ function layoutDag(commits: GitCommit[]): {
 
 export const BranchesView: React.FC = () => {
   const confirm = useConfirm();
+  const { tr } = useI18n();
   const {
     repo,
     switchingBranch,
@@ -233,7 +235,7 @@ export const BranchesView: React.FC = () => {
         <div className="flex items-center gap-2.5 min-w-0">
           <GitBranch className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
           <h2 className="font-serif-editorial text-[15px] font-semibold tracking-tight shrink-0">
-            剧情分支与对比台
+            {tr('剧情分支与对比台', 'Story Branches & Diff')}
           </h2>
           <span
             className="hidden sm:inline font-mono-code text-[11px] px-2 py-0.5 rounded-md truncate"
@@ -243,14 +245,14 @@ export const BranchesView: React.FC = () => {
           </span>
           {repo.isDirty ? (
             <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-medium seal-badge shrink-0">
-              有未提交改动
+              {tr('有未提交改动', 'Uncommitted Changes')}
             </span>
           ) : (
             <span
               className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10.5px] shrink-0"
               style={{ background: 'var(--accent-sage-soft)', color: 'var(--accent-sage)' }}
             >
-              已同步
+              {tr('已同步', 'Synced')}
             </span>
           )}
         </div>
@@ -268,7 +270,7 @@ export const BranchesView: React.FC = () => {
               boxShadow: rightTab === 'diff' ? 'var(--shadow-card)' : 'none',
             }}
           >
-            结构化 Diff
+            {tr('结构化 Diff', 'Semantic Diff')}
           </button>
           <button
             onClick={() => setRightTab('notes')}
@@ -279,7 +281,7 @@ export const BranchesView: React.FC = () => {
               boxShadow: rightTab === 'notes' ? 'var(--shadow-card)' : 'none',
             }}
           >
-            备注
+            {tr('备注', 'Notes')}
           </button>
         </div>
       </header>

@@ -4,6 +4,8 @@ import {
   BookmarkCheck,
   CheckCircle2,
   CircleDashed,
+  ClipboardCheck,
+  Download,
   ExternalLink,
   Flag,
   Plus,
@@ -11,8 +13,15 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import {
+  computeForeshadowingStats,
+  generatePreWritingChecklistMarkdown,
+  generateStoryBibleMarkdown,
+} from '../lib/markdownExport';
+import { repoClient } from '../lib/repoClient';
 import { analyzeForeshadowing, getChronologicalScenes } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { ForeshadowingKind, ForeshadowingStatus } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { MentionTextarea } from './MentionField';
@@ -33,6 +42,7 @@ const THREAD_COLORS = ['#B84333', '#A87124', '#2B4C7E', '#436E5A', '#735D78', '#
 
 export const ForeshadowingView: React.FC = () => {
   const confirm = useConfirm();
+  const { locale, tr } = useI18n();
   const {
     repo,
     addForeshadowing,
@@ -43,6 +53,7 @@ export const ForeshadowingView: React.FC = () => {
     deleteForeshadowingMilestone,
     setInspector,
     setViewMode,
+    notify,
   } = useNovel();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -71,9 +82,49 @@ export const ForeshadowingView: React.FC = () => {
 
   if (!data) return null;
 
-  const openCount = threads.filter((t) => t.status === 'open').length;
-  const resolvedCount = threads.filter((t) => t.status === 'resolved').length;
-  const warningCount = threads.filter((t) => (analyzedMap.get(t.id)?.warnings.length ?? 0) > 0).length;
+  const stats = computeForeshadowingStats(data);
+  const openCount = stats.open;
+  const resolvedCount = stats.resolved;
+  const warningCount = stats.warningCount;
+
+  const handleCopyChecklist = () => {
+    const md = generatePreWritingChecklistMarkdown(data, repo?.currentBranch || 'main', locale);
+    void navigator.clipboard
+      .writeText(md)
+      .then(() => {
+        notify(
+          tr(
+            '已复制「写前未填坑速览 & 人物防掉线提醒」到剪贴板',
+            'Copied Pre-Writing Checklist & Character Reminders to clipboard'
+          ),
+          'success'
+        );
+      })
+      .catch(() => {
+        notify(tr('复制失败，请检查剪贴板权限', 'Copy failed — check clipboard permissions'), 'error');
+      });
+  };
+
+  const handleExportStoryBible = () => {
+    const md = generateStoryBibleMarkdown(data, repo?.currentBranch || 'main', locale);
+    const filename =
+      locale === 'en'
+        ? `${data.meta.title || 'Novel'}-StoryBible.md`
+        : `${data.meta.title || '未命名作品'}-设定集与写前复盘.md`;
+    void repoClient
+      .exportMarkdown(repo?.projectPath ?? null, md, filename)
+      .then((savedPath) => {
+        notify(
+          savedPath
+            ? tr(`已导出整书设定集与出场节奏复盘：${savedPath}`, `Exported Story Bible: ${savedPath}`)
+            : tr('已导出整书设定集 Markdown', 'Exported Story Bible Markdown'),
+          'success'
+        );
+      })
+      .catch(() => {
+        notify(tr('导出设定集失败', 'Failed to export Story Bible'), 'error');
+      });
+  };
 
   const q = search.trim().toLowerCase();
   const filteredThreads = threads.filter((t) => {
@@ -111,8 +162,23 @@ export const ForeshadowingView: React.FC = () => {
         <div className="flex items-center gap-3 min-w-0">
           <h2 className="font-serif-editorial font-semibold text-[15px] tracking-tight flex items-center gap-2 shrink-0">
             <Flag className="w-4 h-4" style={{ color: 'var(--accent-vermilion)' }} />
-            伏笔与坑位
+            {tr('伏笔与坑位', 'Foreshadowing')}
           </h2>
+          {stats.total - stats.dropped > 0 && (
+            <span
+              className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+              style={{
+                background: 'var(--accent-sage-soft)',
+                color: 'var(--accent-sage)',
+              }}
+              title={tr(
+                `有效伏笔 ${stats.total - stats.dropped} 条，已回收 ${stats.resolved} 条`,
+                `${stats.resolved} of ${stats.total - stats.dropped} active threads resolved`
+              )}
+            >
+              {tr(`回收率 ${stats.recoveryRate}%`, `Resolved ${stats.recoveryRate}%`)}
+            </span>
+          )}
           <div className="flex items-center gap-1 text-xs">
             <button
               onClick={() => setStatusFilter('all')}
@@ -123,7 +189,7 @@ export const ForeshadowingView: React.FC = () => {
                 fontWeight: statusFilter === 'all' ? 600 : 400,
               }}
             >
-              全部 {threads.length}
+              {tr(`全部 ${threads.length}`, `All ${threads.length}`)}
             </button>
             <button
               onClick={() => setStatusFilter('open')}
@@ -134,7 +200,7 @@ export const ForeshadowingView: React.FC = () => {
                 fontWeight: statusFilter === 'open' ? 600 : 400,
               }}
             >
-              待回收 {openCount}
+              {tr(`待回收 ${openCount}`, `Open ${openCount}`)}
             </button>
             <button
               onClick={() => setStatusFilter('resolved')}
@@ -145,7 +211,7 @@ export const ForeshadowingView: React.FC = () => {
                 fontWeight: statusFilter === 'resolved' ? 600 : 400,
               }}
             >
-              已回收 {resolvedCount}
+              {tr(`已回收 ${resolvedCount}`, `Resolved ${resolvedCount}`)}
             </button>
             {warningCount > 0 && (
               <button
@@ -157,25 +223,59 @@ export const ForeshadowingView: React.FC = () => {
                   fontWeight: statusFilter === 'warning' ? 600 : 500,
                 }}
               >
-                <AlertTriangle className="w-3 h-3" /> 异常 {warningCount}
+                <AlertTriangle className="w-3 h-3" /> {tr(`异常 ${warningCount}`, `Alerts ${warningCount}`)}
               </button>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
             style={{ background: 'var(--bg-subtle)' }}
           >
             <Search className="w-3.5 h-3.5" style={{ color: 'var(--text-faint)' }} />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索伏笔…"
-              className="bg-transparent outline-none w-36 text-xs border-0 !shadow-none"
+              placeholder={tr('搜索伏笔…', 'Search threads…')}
+              className="bg-transparent outline-none w-32 text-xs border-0 !shadow-none"
             />
           </div>
+          <button
+            type="button"
+            onClick={handleCopyChecklist}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-ink)',
+              color: 'var(--text-ink)',
+            }}
+            title={tr(
+              '一键复制「待回收伏笔 + 异常预警 + 人物掉线提醒」写前速览',
+              'Copy unresolved threads & character absence checklist'
+            )}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" style={{ color: 'var(--accent-sage)' }} />
+            <span className="hidden lg:inline">{tr('复制未填坑速览', 'Copy Checklist')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportStoryBible}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-ink)',
+              color: 'var(--text-ink)',
+            }}
+            title={tr(
+              '导出整书设定集 Markdown（含伏笔回收率、人物出场节奏矩阵、角色档案与世界观百科）',
+              'Export Story Bible Markdown (recovery rate, character pacing matrix, codex & threads)'
+            )}
+          >
+            <Download className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
+            <span className="hidden xl:inline">{tr('导出整书设定集', 'Export Story Bible')}</span>
+          </button>
           <button
             onClick={() => {
               const created = addForeshadowing();
@@ -184,7 +284,7 @@ export const ForeshadowingView: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer transition hover:opacity-95 shadow-xs"
             style={{ background: 'var(--accent-indigo)' }}
           >
-            <Plus className="w-3.5 h-3.5" /> 新建伏笔
+            <Plus className="w-3.5 h-3.5" /> {tr('新建伏笔', 'New Thread')}
           </button>
         </div>
       </header>

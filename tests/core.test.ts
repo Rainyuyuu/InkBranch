@@ -9,7 +9,14 @@ import {
   findCardAtWorldPoint,
 } from '../src/lib/canvasTouch';
 import { computeSemanticDiff } from '../src/lib/diffEngine';
+import { parseObsidianDropPayload } from '../src/lib/dropParser';
+import { resolveLocale } from '../src/lib/i18n';
 import { makeId } from '../src/lib/id';
+import {
+  computeForeshadowingStats,
+  generatePreWritingChecklistMarkdown,
+  generateStoryBibleMarkdown,
+} from '../src/lib/markdownExport';
 import {
   NOVEL_DATA_TOP_LEVEL_KEYS,
   validateAndNormalizeNovelData,
@@ -469,4 +476,96 @@ test('canvasTouch pinch-zoom anchoring and touch port-drag hit-testing work accu
     findCardAtWorldPoint({ x: 20, y: 20 }, cards, (c) => c.pos, 264, 148, 'c1'),
     null
   );
+});
+
+test('dropParser, Story Bible export, and i18n locale resolution work accurately', () => {
+  // 1. Obsidian drag-and-drop payload parsing
+  const dropped = parseObsidianDropPayload(
+    [
+      'obsidian://open?vault=MyNovel&file=%E8%B5%84%E6%96%99%2F%E6%98%8E%E4%BB%A3%E5%AE%98%E5%88%B6',
+      'obsidian://open?vault=MyNovel&file=assets%2Fharbor.png',
+      '![[refs/clocktower.webp]]',
+      '[[世界观/雾港法则|雾港法则]]',
+      'https://cdn.example.com/art/scene01.jpg',
+      'https://www.bilibili.com/video/BV1xx411c7mD',
+    ].join('\n')
+  );
+  assert.equal(dropped.length, 6);
+  assert.deepEqual(dropped[0], { kind: 'vault-note', path: '资料/明代官制.md', title: '明代官制' });
+  assert.deepEqual(dropped[1], { kind: 'vault-image', path: 'assets/harbor.png', title: 'harbor' });
+  assert.deepEqual(dropped[2], { kind: 'vault-image', path: 'refs/clocktower.webp', title: 'clocktower' });
+  assert.deepEqual(dropped[3], { kind: 'vault-note', path: '世界观/雾港法则.md', title: '雾港法则' });
+  assert.equal(dropped[4].kind, 'ext-image');
+  assert.equal(dropped[5].kind, 'web-link');
+
+  // 2. Foreshadowing recovery stats & Story Bible export (zh + en)
+  const novel = createSampleNovel('长夜行');
+  novel.acts.push(
+    { id: 'act-2', name: '第二卷', timeframe: '', order: 1, description: '' },
+    { id: 'act-3', name: '第三卷', timeframe: '', order: 2, description: '' }
+  );
+  novel.characters.push({
+    id: 'ch-1',
+    name: '林深',
+    alias: '修表人',
+    role: '主角',
+    color: '#2B4C7E',
+    archetype: '',
+    age: '',
+    faction: '钟楼',
+    summary: '主角简述',
+    motivation: '',
+    flaw: '',
+    arc: '',
+    fateInBranch: '终局留守主钟',
+    notes: '',
+    tags: [],
+    position: { x: 0, y: 0 },
+  });
+  novel.plotCards[0].characterIds = ['ch-1'];
+  novel.foreshadowings = [
+    {
+      id: 'f-1',
+      title: '停摆三秒的秘密',
+      summary: '主钟为何停摆',
+      status: 'open',
+      color: '#B84333',
+      authorNote: '第三卷回收',
+      milestones: [{ id: 'm-1', sceneId: novel.plotCards[0].id, kind: 'plant', note: '初次停摆' }],
+    },
+    {
+      id: 'f-2',
+      title: '怀表暗格',
+      summary: '夹层图纸',
+      status: 'resolved',
+      color: '#436E5A',
+      authorNote: '',
+      milestones: [
+        { id: 'm-2', sceneId: novel.plotCards[0].id, kind: 'plant', note: '发现暗格' },
+        { id: 'm-3', sceneId: novel.plotCards[0].id, kind: 'payoff', note: '解开图纸' },
+      ],
+    },
+  ];
+  const stats = computeForeshadowingStats(novel);
+  assert.equal(stats.recoveryRate, 50);
+  assert.equal(stats.open, 1);
+  assert.equal(stats.resolved, 1);
+
+  const zhChecklist = generatePreWritingChecklistMarkdown(novel, 'main', 'zh');
+  assert.ok(zhChecklist.includes('回收率：**50%**'));
+  assert.ok(zhChecklist.includes('停摆三秒的秘密'));
+  assert.ok(zhChecklist.includes('林深'));
+
+  const enBible = generateStoryBibleMarkdown(novel, 'main', 'en');
+  assert.ok(enBible.includes('Story Bible & Rhythm Review'));
+  assert.ok(enBible.includes('Character Appearance Rhythm'));
+  assert.ok(enBible.includes('50% (1/2)'));
+
+  // 3. i18n locale detection
+  assert.equal(resolveLocale('auto', 'zh-CN'), 'zh');
+  assert.equal(resolveLocale('auto', 'zh-TW'), 'zh');
+  assert.equal(resolveLocale('auto', 'en-US'), 'en');
+  assert.equal(resolveLocale('auto', 'ja-JP'), 'en');
+  assert.equal(resolveLocale('zh', 'en-US'), 'zh');
+  assert.equal(resolveLocale('en', 'zh-CN'), 'en');
 });

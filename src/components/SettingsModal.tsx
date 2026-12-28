@@ -5,6 +5,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  Globe,
   Keyboard,
   Palette,
   RotateCcw,
@@ -14,12 +15,14 @@ import {
 } from 'lucide-react';
 import { useConfirm } from './ConfirmDialog';
 import { isRunningInObsidian } from '../lib/hostBridge';
+import type { LanguagePref } from '../lib/i18n';
 import { repoClient } from '../lib/repoClient';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import {
   ACCENT_SWATCHES,
   THEME_PRESETS,
+  useI18n,
   useSettings,
   type FontStyle,
   type RadiusStyle,
@@ -28,12 +31,17 @@ import {
 } from '../store/SettingsContext';
 import type { NovelData, SceneSubView, ViewMode } from '../types/novel';
 
-const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: string }> }[] = [
-  { id: 'appearance', label: '外观与主题', icon: Palette },
-  { id: 'novel', label: '当前作品信息', icon: BookText },
-  { id: 'editor', label: '编辑与习惯', icon: SlidersHorizontal },
-  { id: 'data', label: '本地数据与 Git', icon: Database },
-  { id: 'shortcuts', label: '快捷键与关于', icon: Keyboard },
+const TABS: {
+  id: SettingsTab;
+  label: string;
+  enLabel: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  { id: 'appearance', label: '外观与语言', enLabel: 'Appearance & Language', icon: Palette },
+  { id: 'novel', label: '当前作品信息', enLabel: 'Novel Metadata', icon: BookText },
+  { id: 'editor', label: '编辑与习惯', enLabel: 'Preferences', icon: SlidersHorizontal },
+  { id: 'data', label: '本地数据与 Git', enLabel: 'Data & Versioning', icon: Database },
+  { id: 'shortcuts', label: '快捷键与关于', enLabel: 'Shortcuts & About', icon: Keyboard },
 ];
 
 const SHORTCUTS: { keys: string[]; desc: string }[] = [
@@ -57,6 +65,7 @@ const SHORTCUTS: { keys: string[]; desc: string }[] = [
 
 export const SettingsModal: React.FC = () => {
   const confirm = useConfirm();
+  const { isEn, tr } = useI18n();
   const {
     settings,
     updateSettings,
@@ -156,7 +165,9 @@ export const SettingsModal: React.FC = () => {
           style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
         >
           <div className="px-2.5 pt-1 pb-2.5 flex items-center justify-between">
-            <span className="font-serif-editorial font-bold text-sm tracking-wide">设置</span>
+            <span className="font-serif-editorial font-bold text-sm tracking-wide">
+              {tr('设置', 'Settings')}
+            </span>
             <kbd className="font-mono-code text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-subtle)', color: 'var(--text-faint)' }}>
               Ctrl+,
             </kbd>
@@ -176,7 +187,7 @@ export const SettingsModal: React.FC = () => {
                 }}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{tab.label}</span>
+                <span>{isEn ? tab.enLabel : tab.label}</span>
               </button>
             );
           })}
@@ -185,14 +196,14 @@ export const SettingsModal: React.FC = () => {
             <button
               onClick={() => {
                 void confirm({
-                  title: '恢复默认设置',
-                  message: '确定恢复所有外观与偏好为默认设置？',
-                  confirmText: '恢复默认',
+                  title: tr('恢复默认设置', 'Reset Settings'),
+                  message: tr('确定恢复所有外观与偏好为默认设置？', 'Reset all appearance and preferences to defaults?'),
+                  confirmText: tr('恢复默认', 'Reset'),
                   danger: true,
                 }).then((ok) => {
                   if (ok) {
                     resetSettings();
-                    notify('已恢复默认设置', 'info');
+                    notify(tr('已恢复默认设置', 'Settings reset to defaults'), 'info');
                   }
                 });
               }}
@@ -200,7 +211,7 @@ export const SettingsModal: React.FC = () => {
               style={{ color: 'var(--text-muted)' }}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              恢复默认设置
+              {tr('恢复默认设置', 'Reset Defaults')}
             </button>
           </div>
         </aside>
@@ -212,21 +223,68 @@ export const SettingsModal: React.FC = () => {
             style={{ borderColor: 'var(--border-ink)' }}
           >
             <h2 className="font-serif-editorial font-semibold text-base">
-              {TABS.find((t) => t.id === activeTab)?.label}
+              {(() => {
+                const found = TABS.find((t) => t.id === activeTab);
+                return found ? (isEn ? found.enLabel : found.label) : '';
+              })()}
             </h2>
             <button
               onClick={() => setSettingsOpen(false)}
               className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
-              title="关闭设置 (Esc)"
+              title={tr('关闭设置 (Esc)', 'Close Settings (Esc)')}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-6 space-y-6 text-xs">
-            {/* TAB 1: APPEARANCE */}
+            {/* TAB 1: APPEARANCE & LANGUAGE */}
             {activeTab === 'appearance' && (
               <>
+                {/* Bilingual Language Switcher */}
+                <section className="space-y-2.5">
+                  <div>
+                    <div className="font-semibold text-sm flex items-center gap-1.5">
+                      <Globe className="w-4 h-4" style={{ color: 'var(--accent-indigo)' }} />
+                      {tr('界面语言 / Language', 'Interface Language / 界面语言')}
+                    </div>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                      {tr(
+                        '默认自动跟随 Obsidian / 系统语言，也可手动切换中文或 English',
+                        'Automatically follows Obsidian / OS language by default, or pick Chinese / English manually'
+                      )}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'auto', label: tr('跟随系统 (Auto)', 'Auto (Follow Obsidian)') },
+                        { id: 'zh', label: '简体中文' },
+                        { id: 'en', label: 'English' },
+                      ] as { id: LanguagePref; label: string }[]
+                    ).map((opt) => {
+                      const active = (settings.language || 'auto') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateSettings({ language: opt.id })}
+                          className="px-3 py-2 rounded-xl text-xs font-medium cursor-pointer transition text-center"
+                          style={{
+                            background: active ? 'var(--accent-indigo-soft)' : 'var(--bg-surface)',
+                            color: active ? 'var(--accent-indigo)' : 'var(--text-ink)',
+                            border: active
+                              ? '1.5px solid var(--accent-indigo)'
+                              : '1px solid var(--border-ink)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 <section className="space-y-2.5">
                   <div>
                     <div className="font-semibold text-sm">主题风格</div>

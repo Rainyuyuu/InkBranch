@@ -1,5 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getObsidianHost } from '../lib/hostBridge';
+import {
+  createTranslator,
+  resolveLocale,
+  type LanguagePref,
+  type Locale,
+} from '../lib/i18n';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import type { SceneSubView, ViewMode } from '../types/novel';
 
@@ -9,6 +15,7 @@ export type RadiusStyle = 'sharp' | 'normal' | 'round';
 export type TimelineDensity = 'line' | 'compact' | 'full';
 
 export interface AppSettings {
+  language: LanguagePref;
   themePreset: ThemePreset;
   accentColor: string;
   fontStyle: FontStyle;
@@ -26,6 +33,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  language: 'auto',
   themePreset: 'modern-light',
   accentColor: '#2B4C7E',
   fontStyle: 'editorial',
@@ -159,6 +167,9 @@ interface SettingsContextValue {
   cycleLightDark: () => void;
   toggleSidebar: () => void;
   isDark: boolean;
+  locale: Locale;
+  isEn: boolean;
+  tr: (zh: string, en: string) => string;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -182,6 +193,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     settings.themePreset === 'obsidian-native'
       ? obsDarkNow
       : settings.themePreset === 'study-dark' || settings.themePreset === 'obsidian-dark';
+
+  const locale = useMemo(() => resolveLocale(settings.language), [settings.language]);
+  const tr = useMemo(() => createTranslator(locale), [locale]);
+  const isEn = locale === 'en';
 
   // 在 Obsidian 宿主中：绝不污染全局 html 样式，实时监听 Obsidian 主题明暗变化
   useEffect(() => {
@@ -275,6 +290,9 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         cycleLightDark,
         toggleSidebar,
         isDark,
+        locale,
+        isEn,
+        tr,
       }}
     >
       {children}
@@ -286,4 +304,9 @@ export function useSettings(): SettingsContextValue {
   const ctx = useContext(SettingsContext);
   if (!ctx) throw new Error('useSettings must be used within SettingsProvider');
   return ctx;
+}
+
+export function useI18n() {
+  const { locale, isEn, tr } = useSettings();
+  return { locale, isEn, tr };
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -22,17 +22,22 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
+import { parseObsidianDropPayload } from '../lib/dropParser';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import {
   detectLinkPlatform,
   getInspirationKind,
   isExternalImageUrl,
   type InspirationItem,
   type InspirationKind,
+  type InspirationLink,
+  type VaultNoteRef,
 } from '../types/inspiration';
 import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
@@ -46,20 +51,24 @@ type ViewLayout = 'cards' | 'moodboard';
 
 export const InspirationsView: React.FC = () => {
   const confirm = useConfirm();
+  const { tr } = useI18n();
   const {
     items,
     storageDir,
     materialsDir,
     openQuickCapture,
+    addInspiration,
     updateInspiration,
     deleteInspiration,
     togglePin,
     toggleArchive,
     recordAdoption,
+    uploadImage,
     scanOrphanMedia,
     removeOrphanMedia,
     resolveMediaUrl,
     openExternalLink,
+    listVaultMarkdownNotes,
     openVaultNote,
     revealFolder,
   } = useInspirations();
@@ -90,6 +99,9 @@ export const InspirationsView: React.FC = () => {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [dropCardId, setDropCardId] = useState<string | null>(null);
+  const dragDepthRef = useRef(0);
   const { openContextMenu } = useContextMenu();
 
   const currentBookTitle = repo?.data.meta.title || '当前作品';
@@ -379,8 +391,180 @@ export const InspirationsView: React.FC = () => {
     );
   }, [repo?.data.plotCards, appendSceneSearch]);
 
+  const handleDropIntoLibrary = async (e: React.DragEvent, targetItem?: InspirationItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+    setDropCardId(null);
+
+    const addedImages: string[] = [];
+    const addedNotes: VaultNoteRef[] = [];
+    const addedLinks: InspirationLink[] = [];
+    let inferredTitle = '';
+
+    // 1. Dropped local image files from OS file explorer
+    const fileList = Array.from(e.dataTransfer.files ?? []).filter((f) =>
+      f.type.startsWith('image/')
+    );
+    if (fileList.length > 0) {
+      for (const file of fileList) {
+        const ref = await uploadImage(file, 'material');
+        if (ref) addedImages.push(ref);
+      }
+      if (!inferredTitle) {
+        inferredTitle =
+          fileList.length === 1
+            ? fileList[0].name.replace(/\.[a-zA-Z0-9]+$/, '')
+            : tr(`图集素材（${fileList.length} 张）`, `Image Set (${fileList.length})`);
+      }
+    }
+
+    // 2. Dropped Obsidian File Explorer note/image URIs, wikilinks, or web URLs
+    const rawText =
+      e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list') || '';
+    const parsed = parseObsidianDropPayload(rawText);
+    if (parsed.length > 0) {
+      const vaultNotesList = listVaultMarkdownNotes();
+      for (const entry of parsed) {
+        if (entry.kind === 'vault-image') {
+          const ref = `vault:${entry.path}`;
+          if (!addedImages.includes(ref)) addedImages.push(ref);
+          if (!inferredTitle) inferredTitle = entry.title;
+        } else if (entry.kind === 'ext-image') {
+          if (!addedImages.includes(entry.url)) addedImages.push(entry.url);
+          if (!inferredTitle) inferredTitle = entry.title;
+        } else if (entry.kind === 'vault-note') {
+          const matched =
+            vaultNotesList.find((n) => n.path.toLowerCase() === entry.path.toLowerCase()) ??
+            vaultNotesList.find((n) => n.basename.toLowerCase() === entry.title.toLowerCase());
+          const finalPath = matched?.path ?? entry.path;
+          const finalTitle = matched?.basename ?? entry.title;
+          if (!addedNotes.some((n) => n.path === finalPath)) {
+            addedNotes.push({
+              id: `vn-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+              path: finalPath,
+              title: finalTitle,
+            });
+          }
+          if (!inferredTitle) inferredTitle = finalTitle;
+        } else if (entry.kind === 'web-link') {
+          if (!addedLinks.some((l) => l.url === entry.url)) {
+            addedLinks.push({
+              id: `lnk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+              url: entry.url,
+              title: detectLinkPlatform(entry.url),
+            });
+          }
+          if (!inferredTitle) inferredTitle = entry.title;
+        }
+      }
+    }
+
+    if (addedImages.length === 0 && addedNotes.length === 0 && addedLinks.length === 0) {
+      return;
+    }
+
+    if (targetItem) {
+      const mergedImages = [
+        ...targetItem.images,
+        ...addedImages.filter((img) => !targetItem.images.includes(img)),
+      ];
+      const existingNotes = targetItem.vaultNotes ?? [];
+      const mergedNotes = [
+        ...existingNotes,
+        ...addedNotes.filter((n) => !existingNotes.some((ex) => ex.path === n.path)),
+      ];
+      const mergedLinks = [
+        ...targetItem.links,
+        ...addedLinks.filter((l) => !targetItem.links.some((ex) => ex.url === l.url)),
+      ];
+      updateInspiration(targetItem.id, {
+        images: mergedImages,
+        vaultNotes: mergedNotes,
+        links: mergedLinks,
+      });
+      notify(
+        tr(
+          `已拖入追加到「${targetItem.title || '该条目'}」`,
+          `Dropped attachments into "${targetItem.title || 'item'}"`
+        ),
+        'success'
+      );
+      return;
+    }
+
+    addInspiration({
+      kind: 'material',
+      title: inferredTitle || tr('拖入素材', 'Dropped Material'),
+      content: '',
+      tags: [],
+      images: addedImages,
+      vaultNotes: addedNotes,
+      links: addedLinks,
+      bookScope: scope === 'current-book' ? currentBookTitle : '',
+    });
+    notify(
+      tr(
+        `已自动存入参考素材「${inferredTitle || '拖入素材'}」`,
+        `Saved dropped material "${inferredTitle || 'Dropped Material'}"`
+      ),
+      'success'
+    );
+  };
+
   return (
-    <div className="flex flex-col h-full overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
+    <div
+      className="flex flex-col h-full overflow-hidden relative"
+      style={{ background: 'var(--bg-canvas)' }}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setIsDraggingOver(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) {
+          setIsDraggingOver(false);
+          setDropCardId(null);
+        }
+      }}
+      onDrop={(e) => {
+        void handleDropIntoLibrary(e);
+      }}
+    >
+      {/* Drag & Drop Frosted Overlay */}
+      {isDraggingOver && !dropCardId && (
+        <div
+          className="pointer-events-none absolute inset-3 z-40 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 backdrop-blur-[2px]"
+          style={{
+            borderColor: 'var(--accent-sage)',
+            background: 'color-mix(in srgb, var(--bg-elevated) 86%, transparent)',
+          }}
+        >
+          <div
+            className="w-11 h-11 rounded-2xl flex items-center justify-center"
+            style={{ background: 'var(--accent-sage-soft)', color: 'var(--accent-sage)' }}
+          >
+            <Upload className="w-5 h-5" />
+          </div>
+          <div className="text-sm font-semibold" style={{ color: 'var(--text-ink)' }}>
+            {tr('松手即可存入「参考素材」', 'Drop to save as Reference Material')}
+          </div>
+          <div className="text-xs text-center px-6" style={{ color: 'var(--text-muted)' }}>
+            {tr(
+              '支持系统多张图片、外链图、或直接从 Obsidian 左侧文件树拖入 .md 笔记 / 库内图片（拖到某张卡片上可直接追加）',
+              'Supports local images, image URLs, or dragging Markdown notes / images from Obsidian File Explorer (drop onto a card to append)'
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Single-Row 48px Header */}
       <header
         className="h-12 px-5 border-b flex items-center justify-between gap-3 shrink-0"
@@ -388,7 +572,7 @@ export const InspirationsView: React.FC = () => {
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <h2 className="font-serif-editorial text-[15px] font-semibold tracking-tight shrink-0">
-            灵感素材库
+            {tr('灵感素材库', 'Inspirations & Materials')}
           </h2>
           {/* Kind Segmented Switch */}
           <div
@@ -397,9 +581,9 @@ export const InspirationsView: React.FC = () => {
           >
             {(
               [
-                { id: 'all', label: `全部 ${activeCount}` },
-                { id: 'inspiration', label: `灵感 ${inspCount}` },
-                { id: 'material', label: `素材 ${matCount}` },
+                { id: 'all', label: tr(`全部 ${activeCount}`, `All ${activeCount}`) },
+                { id: 'inspiration', label: tr(`灵感 ${inspCount}`, `Sparks ${inspCount}`) },
+                { id: 'material', label: tr(`素材 ${matCount}`, `Materials ${matCount}`) },
               ] as const
             ).map((tab) => {
               const active = kindFilter === tab.id;
@@ -439,10 +623,10 @@ export const InspirationsView: React.FC = () => {
                 color: layout === 'cards' ? 'var(--text-ink)' : 'var(--text-muted)',
                 fontWeight: layout === 'cards' ? 600 : 400,
               }}
-              title="卡片流视图"
+              title={tr('卡片流视图', 'Card Grid View')}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">卡片</span>
+              <span className="hidden sm:inline">{tr('卡片', 'Cards')}</span>
             </button>
             <button
               type="button"
@@ -453,10 +637,10 @@ export const InspirationsView: React.FC = () => {
                 color: layout === 'moodboard' ? 'var(--text-ink)' : 'var(--text-muted)',
                 fontWeight: layout === 'moodboard' ? 600 : 400,
               }}
-              title="参考图情绪板视图"
+              title={tr('参考图情绪板视图', 'Visual Moodboard')}
             >
               <ImageIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">图墙</span>
+              <span className="hidden sm:inline">{tr('图墙', 'Moodboard')}</span>
             </button>
           </div>
 
@@ -474,11 +658,14 @@ export const InspirationsView: React.FC = () => {
                   border: '1px solid var(--border-ink)',
                   color: 'var(--text-muted)',
                 }}
-                title="扫描并清理素材与灵感目录中未被引用的孤儿图片"
+                title={tr(
+                  '扫描并清理素材与灵感目录中未被引用的孤儿图片',
+                  'Scan and remove unused orphan images from media folders'
+                )}
               >
                 <Eraser className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">
-                  {cleaningOrphans ? '扫描中…' : '清理孤儿图'}
+                  {cleaningOrphans ? tr('扫描中…', 'Scanning…') : tr('清理孤儿图', 'Clean Orphans')}
                 </span>
               </button>
 
@@ -515,7 +702,7 @@ export const InspirationsView: React.FC = () => {
             }}
           >
             <Plus className="w-3.5 h-3.5" />
-            存素材
+            {tr('存素材', 'Material')}
           </button>
 
           <button
@@ -529,7 +716,7 @@ export const InspirationsView: React.FC = () => {
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            记灵感
+            {tr('记灵感', 'Spark')}
           </button>
         </div>
       </header>
@@ -785,6 +972,18 @@ export const InspirationsView: React.FC = () => {
               return (
                 <article
                   key={item.id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (dropCardId !== item.id) setDropCardId(item.id);
+                  }}
+                  onDragLeave={(e) => {
+                    e.stopPropagation();
+                    if (dropCardId === item.id) setDropCardId(null);
+                  }}
+                  onDrop={(e) => {
+                    void handleDropIntoLibrary(e, item);
+                  }}
                   onContextMenu={(e) =>
                     openContextMenu(
                       e,
@@ -875,9 +1074,16 @@ export const InspirationsView: React.FC = () => {
                           : '灵感碎片'
                     )
                   }
-                  className="paper-card rounded-2xl p-4 flex flex-col gap-3 relative"
+                  className="paper-card rounded-2xl p-4 flex flex-col gap-3 relative transition"
                   style={{
-                    borderColor: item.pinned ? 'var(--accent-amber)' : 'var(--border-ink)',
+                    borderColor:
+                      dropCardId === item.id
+                        ? 'var(--accent-sage)'
+                        : item.pinned
+                          ? 'var(--accent-amber)'
+                          : 'var(--border-ink)',
+                    boxShadow:
+                      dropCardId === item.id ? '0 0 0 3px var(--accent-sage-soft)' : undefined,
                   }}
                 >
                   {/* Card Top Meta */}

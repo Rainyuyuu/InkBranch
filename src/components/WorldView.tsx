@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getEntityPresenceByAct } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { MapPin } from '../types/novel';
 import { MentionRichText } from './MentionField';
 
@@ -21,6 +22,7 @@ const CAT_COLORS = ['#2B4C7E', '#B84333', '#436E5A', '#A87124', '#735D78', '#2E6
 const PIN_COLORS = ['#B84333', '#2B4C7E', '#436E5A', '#A87124', '#735D78'];
 
 export const WorldView: React.FC = () => {
+  const { tr } = useI18n();
   const {
     repo,
     inspector,
@@ -158,7 +160,7 @@ export const WorldView: React.FC = () => {
                 className="w-3.5 h-3.5"
                 style={{ color: subMode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
-              设定百科
+              {tr('设定百科', 'Codex')}
             </button>
             <button
               onClick={() => setSubMode('map')}
@@ -173,11 +175,14 @@ export const WorldView: React.FC = () => {
                 className="w-3.5 h-3.5"
                 style={{ color: subMode === 'map' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
-              交互地图 ({mapEntries.length})
+              {tr(`交互地图 (${mapEntries.length})`, `Maps (${mapEntries.length})`)}
             </button>
           </div>
           <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            完全自定义分类与属性 · 跨卷出场热力分布 · 支持地图自由钉点
+            {tr(
+              '完全自定义分类与属性 · 跨卷出场热力分布 · 支持地图自由钉点',
+              'Custom categories & attributes · Presence heatmap · Interactive map pins'
+            )}
           </span>
         </div>
 
@@ -191,7 +196,7 @@ export const WorldView: React.FC = () => {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="检索设定词条…"
+                placeholder={tr('检索设定词条…', 'Search world entries…')}
                 className="w-full bg-transparent text-xs outline-none border-0 !shadow-none"
                 style={{ color: 'var(--text-ink)' }}
               />
@@ -204,7 +209,7 @@ export const WorldView: React.FC = () => {
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            新建设定
+            {tr('新建设定', 'New Entry')}
           </button>
         </div>
       </header>

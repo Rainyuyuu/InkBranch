@@ -14,15 +14,14 @@
 - **Chapter Assembly & Split-Pane Prose Writing (章节编排与分屏写正文)**
   - Compose chapters from scenes, track word targets, copy clean writing briefs, and click **分屏写正文 (Write in Split Pane)** to create or open the linked Markdown manuscript right beside your outline inside Obsidian.
 - **Global Inspiration & Materials Library (跨作品灵感素材库)**
-  - Capture quick inspiration snippets alongside structured reference materials (research excerpts, linked Obsidian Markdown notes that open in split pane, reference image moodboards, and web/video links), and attach them directly to any scene.
+  - Capture quick inspiration snippets alongside structured reference materials (dedicated materials folder, external image URLs, drag-and-drop images & Obsidian Vault notes, orphan media cleanup, visual moodboards, and one-click adoption with image carry-over).
 - **Characters, Relationships, Worldbuilding & Foreshadowing (角色、设定与伏笔追踪)**
-  - Interactive character relationship graph with per-branch character fate tracking.
-  - Wiki-linkable worldbuilding codex (`[[Entry]]`) and open/resolved foreshadowing tracker.
+  - Touch & pinch-zoom interactive character relationship graph, wiki-linkable worldbuilding codex (`[[Entry]]`), foreshadowing recovery rate tracking, and one-click Story Bible & Pre-Writing Checklist Markdown export.
 - **Pure-JS Multi-Branch Story Versioning & Diffing (纯 JS 类 Git 剧情分支与语义对比)**
   - Visual commit DAG, instant branch switching, structured semantic diff across branches, side-by-side notes (备注), and lossless 3-way selective merge.
   - Stores immutable JSON snapshots under `<Vault>/InkBranch/<Book>/commits/<hash>.json` instead of a `.git/` directory—safe for mobile and third-party sync plugins (Nutstore Sync, Remotely Save, iCloud, Obsidian Sync).
-- **Native Theme Harmony (自动适配 Obsidian 主题)**
-  - Inherits your active Obsidian theme, fonts, radii, and light/dark mode automatically with strict CSS scoping (`.inkbranch-obsidian-root`), plus optional built-in paper/dark themes.
+- **Native Theme Harmony & Bilingual UI (自动适配主题与中英双语)**
+  - Inherits your active Obsidian theme, fonts, radii, and light/dark mode automatically with strict CSS scoping (`.inkbranch-obsidian-root`), plus automatic/manual Chinese & English UI switching.
 
 ---
 
@@ -33,14 +32,14 @@ All data is stored **100% locally inside your Obsidian Vault** as readable JSON 
 ```text
 <Vault>/
 ├── InkBranch/
-│   ├── inspirations/          # Global inspiration items & attached media
+│   ├── inspirations/          # Global inspiration items & attached clips
+│   ├── materials/             # Dedicated folder for reference material images (configurable)
 │   └── <Book Title>/
 │       ├── meta.json          # Branches, commit DAG metadata & notes
 │       ├── working.json       # Current editable outline state
 │       ├── commits/<hash>.json # Immutable commit snapshots (sync-friendly)
 │       ├── assets/            # Book-scoped images
 │       └── OUTLINE.md         # Human-readable exported Markdown outline
-└── 小说正文/<Book Title>/      # Linked Markdown prose drafts (configurable)
 ```
 
 - **Zero telemetry, zero ads, zero external network requests.**
@@ -50,7 +49,7 @@ All data is stored **100% locally inside your Obsidian Vault** as readable JSON 
 
 ## Installation / 安装方式
 
-### From Obsidian Community Plugins (Once Approved)
+### From Obsidian Community Plugins
 1. Open **Settings → Community plugins → Browse**.
 2. Search for **InkBranch** and click **Install**, then **Enable**.
 
@@ -73,6 +72,10 @@ npm test                  # Run unit tests (VaultMiniGit, semanticMerge, diff, b
 npm run build:obsidian    # Build main.js, styles.css, manifest.json -> release/obsidian-inkbranch/
 npm run check:obsidian    # Run Obsidian Community Plugin store compliance audit
 ```
+
+## Credits
+
+Built with [Google Antigravity](https://antigravity.google).
 
 ## License
 
