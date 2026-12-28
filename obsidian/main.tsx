@@ -274,6 +274,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
         miniGit.createProject(dirPath, initialData, initialEvaluations),
       createProjectInParent: (parentDir, folderName, initialData) =>
         miniGit.createProjectInParent(parentDir || miniGit.getRootFolder(), folderName, initialData),
+      renameProject: (dirPath, newTitle) => miniGit.renameProject(dirPath, newTitle),
       getRepoState: (dirPath) => miniGit.getRepoState(dirPath),
       saveWorkingData: (dirPath, data) => miniGit.saveWorkingData(dirPath, data),
       saveEvaluations: (dirPath, evaluations) => miniGit.saveEvaluations(dirPath, evaluations),

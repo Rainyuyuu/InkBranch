@@ -161,6 +161,7 @@ interface NovelContextValue {
   vaultModalOpen: boolean;
   setVaultModalOpen: (open: boolean) => void;
   switchVault: (dirPath: string) => Promise<boolean>;
+  renameVault: (dirPath: string, newTitle: string) => Promise<boolean>;
   openDemoVault: () => Promise<boolean>;
   removeVaultFromList: (dirPath: string) => void;
   revealVaultFolder: (dirPath: string) => Promise<void>;
@@ -1692,6 +1693,59 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
+  const renameVault = useCallback(
+    async (dirPath: string, newTitle: string): Promise<boolean> => {
+      const clean = newTitle.trim();
+      if (!clean) return false;
+      await waitPendingCheckout();
+      await flushPendingSave();
+      try {
+        const res = await repoClient.renameProject(dirPath, clean);
+        const oldLower = dirPath.toLowerCase();
+        if (res) {
+          setVaults((prev) => {
+            const next = prev.map((v) =>
+              v.path.toLowerCase() === oldLower
+                ? { ...v, path: res.newPath, name: clean, lastOpenedAt: new Date().toISOString() }
+                : v
+            );
+            saveVaultsList(next);
+            return next;
+          });
+          if ((repoRef.current?.projectPath ?? '').toLowerCase() === oldLower) {
+            putRefCache(res.newPath, res.snapshot.headHash, res.snapshot.headData);
+            setRepo(res.snapshot);
+            setSaveStatus('saved');
+            setSaveError(null);
+          }
+          notify(`已重命名作品为《${clean}》`, 'success');
+          return true;
+        }
+        // Fallback when running in browser preview without host filesystem
+        if ((repoRef.current?.projectPath ?? '').toLowerCase() === oldLower) {
+          updateNovel((d) => ({ ...d, meta: { ...d.meta, title: clean } }));
+          setVaults((prev) => {
+            const next = prev.map((v) =>
+              v.path.toLowerCase() === oldLower ? { ...v, name: clean } : v
+            );
+            saveVaultsList(next);
+            return next;
+          });
+          notify(`已重命名作品为《${clean}》`, 'success');
+          return true;
+        }
+        return false;
+      } catch (err) {
+        notify(
+          `重命名失败：${err instanceof Error ? err.message : String(err)}`,
+          'error'
+        );
+        return false;
+      }
+    },
+    [flushPendingSave, notify, putRefCache, updateNovel, waitPendingCheckout]
+  );
+
   const revealVaultFolder = useCallback(async (dirPath: string) => {
     await repoClient.revealFolder(dirPath);
   }, []);
@@ -1807,6 +1861,7 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         vaultModalOpen,
         setVaultModalOpen,
         switchVault,
+        renameVault,
         openDemoVault,
         removeVaultFromList,
         revealVaultFolder,

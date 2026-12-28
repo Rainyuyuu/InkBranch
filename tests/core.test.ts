@@ -237,6 +237,28 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
     async remove(p) {
       files.delete(p);
     },
+    async rename(oldP, newP) {
+      const oldPrefix = `${oldP}/`;
+      const newPrefix = `${newP}/`;
+      for (const [k, v] of Array.from(files.entries())) {
+        if (k === oldP) {
+          files.delete(k);
+          files.set(newP, v);
+        } else if (k.startsWith(oldPrefix)) {
+          files.delete(k);
+          files.set(newPrefix + k.slice(oldPrefix.length), v);
+        }
+      }
+      for (const d of Array.from(dirs)) {
+        if (d === oldP) {
+          dirs.delete(d);
+          dirs.add(newP);
+        } else if (d.startsWith(oldPrefix)) {
+          dirs.delete(d);
+          dirs.add(newPrefix + d.slice(oldPrefix.length));
+        }
+      }
+    },
     getResourcePath(p) {
       return `app://local/${p}`;
     },
@@ -437,6 +459,14 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
   assert.equal(await adapter.exists(matRef.slice('vault:'.length)), true);
   assert.equal(await adapter.exists(orphanRef.slice('vault:'.length)), false);
   assert.equal(await adapter.exists('InkBranch/materials/notes.md'), true);
+
+  // Rename book project & folder
+  const renamed = await miniGit.renameProject(bookDir, '潮汐新篇');
+  assert.equal(renamed.newPath, 'InkBranch/潮汐新篇');
+  assert.equal(renamed.snapshot.projectName, '潮汐新篇');
+  assert.equal(renamed.snapshot.data.meta.title, '潮汐新篇');
+  assert.equal(await adapter.exists('InkBranch/潮汐新篇/meta.json'), true);
+  assert.equal(await adapter.exists(`${bookDir}/meta.json`), false);
 });
 
 test('canvasTouch pinch-zoom anchoring and touch port-drag hit-testing work accurately', () => {

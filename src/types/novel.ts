@@ -284,6 +284,10 @@ export interface InkBranchElectronAPI {
     folderName: string,
     initialData: NovelData
   ) => Promise<RepoSnapshot>;
+  renameProject?: (
+    dirPath: string,
+    newTitle: string
+  ) => Promise<{ newPath: string; snapshot: RepoSnapshot }>;
   getRepoState: (dirPath: string) => Promise<RepoSnapshot>;
   saveWorkingData: (dirPath: string, data: NovelData) => Promise<{ isDirty: boolean }>;
   saveEvaluations: (dirPath: string, evaluations: EvaluationMap) => Promise<void>;

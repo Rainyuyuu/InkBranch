@@ -18,6 +18,7 @@ declare module 'obsidian' {
     mkdir(normalizedPath: string): Promise<void>;
     list(normalizedPath: string): Promise<{ files: string[]; folders: string[] }>;
     remove(normalizedPath: string): Promise<void>;
+    rename(normalizedPath: string, normalizedNewPath: string): Promise<void>;
     getResourcePath(normalizedPath: string): string;
   }
 

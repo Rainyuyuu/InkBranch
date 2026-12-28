@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
+  Check,
   ExternalLink,
   Feather,
   FolderOpen,
   FolderPlus,
+  Pencil,
   Search,
   Sparkles,
   Trash2,
@@ -12,14 +14,17 @@ import {
 } from 'lucide-react';
 import { getObsidianHost, isRunningInObsidian } from '../lib/hostBridge';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 
 export const VaultSwitcherModal: React.FC = () => {
+  const { tr } = useI18n();
   const {
     repo,
     vaults,
     vaultModalOpen,
     setVaultModalOpen,
     switchVault,
+    renameVault,
     openLocalProject,
     createVaultInParent,
     createNewProject,
@@ -34,6 +39,8 @@ export const VaultSwitcherModal: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [parentDir, setParentDir] = useState('');
   const [busy, setBusy] = useState(false);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const filteredVaults = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -48,6 +55,7 @@ export const VaultSwitcherModal: React.FC = () => {
   const currentPathLower = (repo.projectPath ?? '').toLowerCase();
 
   const handleSelectVault = async (dirPath: string) => {
+    if (renamingPath) return;
     if (dirPath.toLowerCase() === currentPathLower) {
       setVaultModalOpen(false);
       return;
@@ -56,6 +64,26 @@ export const VaultSwitcherModal: React.FC = () => {
     const ok = await switchVault(dirPath);
     setBusy(false);
     if (ok) setVaultModalOpen(false);
+  };
+
+  const startRename = (e: React.MouseEvent, dirPath: string, currentName: string) => {
+    e.stopPropagation();
+    setRenamingPath(dirPath);
+    setRenameDraft(currentName);
+  };
+
+  const commitRename = async (dirPath: string, originalName: string) => {
+    const next = renameDraft.trim();
+    if (!next || next === originalName) {
+      setRenamingPath(null);
+      return;
+    }
+    setBusy(true);
+    const ok = await renameVault(dirPath, next);
+    setBusy(false);
+    if (ok) {
+      setRenamingPath(null);
+    }
   };
 
   const handleOpenFolder = async () => {
@@ -162,10 +190,13 @@ export const VaultSwitcherModal: React.FC = () => {
             ) : (
               filteredVaults.map((v) => {
                 const isCurrent = v.path.toLowerCase() === currentPathLower;
+                const isRenaming = renamingPath === v.path;
                 return (
                   <div
                     key={v.path}
-                    onClick={() => { void handleSelectVault(v.path); }}
+                    onClick={() => {
+                      if (!isRenaming) void handleSelectVault(v.path);
+                    }}
                     className="group rounded-xl px-3 py-2.5 cursor-pointer transition relative"
                     style={{
                       background: isCurrent ? 'var(--accent-indigo-soft)' : 'transparent',
@@ -174,54 +205,113 @@ export const VaultSwitcherModal: React.FC = () => {
                         : '1px solid transparent',
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{
-                            background: isCurrent ? 'var(--accent-indigo)' : 'var(--border-strong)',
+                    {isRenaming ? (
+                      <form
+                        onClick={(e) => e.stopPropagation()}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void commitRename(v.path, v.name);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setRenamingPath(null);
+                            }
                           }}
+                          placeholder={tr('输入新作品名称…', 'New novel title…')}
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg text-xs font-serif-editorial font-semibold outline-none"
+                          style={{
+                            background: 'var(--bg-elevated)',
+                            border: '1px solid var(--accent-indigo)',
+                            color: 'var(--text-ink)',
+                          }}
+                          autoFocus
                         />
-                        <span className="font-serif-editorial font-semibold text-sm truncate">
-                          {v.name}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        {isCurrent && (
+                        <button
+                          type="submit"
+                          disabled={busy || !renameDraft.trim()}
+                          className="p-1.5 rounded-lg text-white cursor-pointer disabled:opacity-45 shrink-0"
+                          style={{ background: 'var(--accent-indigo)' }}
+                          title={tr('确认重命名', 'Confirm rename')}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenamingPath(null)}
+                          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                          style={{ color: 'var(--text-muted)' }}
+                          title={tr('取消', 'Cancel')}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className="text-[10px] px-1.5 py-0.5 rounded font-medium"
-                            style={{ background: 'var(--accent-indigo)', color: '#fff' }}
-                          >
-                            当前
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              background: isCurrent ? 'var(--accent-indigo)' : 'var(--border-strong)',
+                            }}
+                          />
+                          <span className="font-serif-editorial font-semibold text-sm truncate">
+                            {v.name}
                           </span>
-                        )}
-                        {repo.isElectron && (
+                        </div>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {isCurrent && (
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                              style={{ background: 'var(--accent-indigo)', color: '#fff' }}
+                            >
+                              {tr('当前', 'Active')}
+                            </span>
+                          )}
                           <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void revealVaultFolder(v.path);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition"
-                            title="在资源管理器中打开目录"
+                            type="button"
+                            disabled={busy}
+                            onClick={(e) => startRename(e, v.path, v.name)}
+                            className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                            title={tr('重命名作品（同步修改目录名与书名）', 'Rename novel & folder')}
                           >
-                            <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                            <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
                           </button>
-                        )}
-                        {!isCurrent && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeVaultFromList(v.path);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer transition"
-                            title="仅从列表移除（不会删除本地文件）"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                          {repo.isElectron && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void revealVaultFolder(v.path);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                              title={tr('在资源管理器中打开目录', 'Reveal folder')}
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                            </button>
+                          )}
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeVaultFromList(v.path);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer transition"
+                              title={tr('仅从列表移除（不会删除本地文件）', 'Remove from list only')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div
                       className="text-[10.5px] font-mono-code truncate mt-1 pl-4"

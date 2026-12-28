@@ -21,6 +21,7 @@ export interface VaultAdapterLike {
   mkdir(normalizedPath: string): Promise<void>;
   list(normalizedPath: string): Promise<{ files: string[]; folders: string[] }>;
   remove(normalizedPath: string): Promise<void>;
+  rename?(normalizedPath: string, normalizedNewPath: string): Promise<void>;
   getResourcePath(normalizedPath: string): string;
 }
 
@@ -552,6 +553,58 @@ export class VaultMiniGit {
         await this.writeWorking(normDir, headData);
       }
       return this.buildSnapshot(normDir, meta);
+    });
+  }
+
+  /**
+   * 重命名作品库：同步重命名 Vault 目录，并更新 working.json 的 meta.title 与 OUTLINE.md
+   */
+  renameProject(
+    bookDir: string,
+    newTitle: string
+  ): Promise<{ newPath: string; snapshot: RepoSnapshot }> {
+    return this.withBookLock(bookDir, async () => {
+      const cleanTitle = newTitle.trim();
+      if (!cleanTitle) {
+        throw new Error('作品名称不能为空');
+      }
+      const oldDir = normalizeVaultPath(bookDir);
+      if (!(await this.adapter.exists(joinVaultPath(oldDir, META_FILE)))) {
+        throw new Error(`未找到作品库：${oldDir}`);
+      }
+
+      const slashIdx = oldDir.lastIndexOf('/');
+      const parentDir = slashIdx >= 0 ? oldDir.slice(0, slashIdx) : '';
+      const safeFolder = sanitizeFolderSegment(cleanTitle);
+      const targetDir = joinVaultPath(parentDir, safeFolder);
+
+      let finalDir = oldDir;
+      if (targetDir !== oldDir) {
+        if (await this.adapter.exists(targetDir)) {
+          throw new Error(`目录「${targetDir}」已存在，请换一个作品名称`);
+        }
+        if (!this.adapter.rename) {
+          throw new Error('当前环境不支持重命名目录');
+        }
+        await this.adapter.rename(oldDir, targetDir);
+        finalDir = targetDir;
+      }
+
+      const meta = await this.readMeta(finalDir);
+      const working = await this.readWorking(finalDir);
+      const updatedData: NovelData = {
+        ...working,
+        meta: {
+          ...working.meta,
+          title: cleanTitle,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      await this.writeWorking(finalDir, updatedData);
+      await this.writeOutline(finalDir, updatedData, meta.currentBranch);
+
+      const snapshot = await this.buildSnapshot(finalDir, meta, updatedData);
+      return { newPath: finalDir, snapshot };
     });
   }
 

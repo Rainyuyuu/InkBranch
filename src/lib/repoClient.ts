@@ -164,6 +164,22 @@ export const repoClient = {
     return virtualGit.saveWorkingData(data);
   },
 
+  async renameProject(
+    dirPath: string,
+    newTitle: string
+  ): Promise<{ newPath: string; snapshot: RepoSnapshot } | null> {
+    const api = detectBackend();
+    if (api?.renameProject) {
+      const res = await api.renameProject(dirPath, newTitle);
+      const last = loadVaultStorage(LAST_PROJECT_KEY);
+      if (last && last.toLowerCase() === dirPath.toLowerCase()) {
+        saveVaultStorage(LAST_PROJECT_KEY, res.newPath);
+      }
+      return res;
+    }
+    return null;
+  },
+
   async saveEvaluations(projectPath: string | null, evaluations: EvaluationMap): Promise<void> {
     const api = detectBackend();
     if (api && projectPath) {
