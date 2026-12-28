@@ -135,6 +135,30 @@ if (/window\.inkbranch(API|Inspirations|Obsidian)\s*=/.test(mainTsx)) {
   pass('obsidian/main.tsx 未污染全局 window 属性');
 }
 
+// Guard against stray direct window.inkbranch* reads outside src/lib/hostBridge.ts
+const strayWindowReads = [];
+function scanWindowReads(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) scanWindowReads(full);
+    else if (/\.(ts|tsx)$/.test(entry.name)) {
+      const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+      if (rel === 'src/lib/hostBridge.ts') continue;
+      const content = fs.readFileSync(full, 'utf8');
+      if (/window\.inkbranch(API|Inspirations|Obsidian)\b/.test(content)) {
+        strayWindowReads.push(rel);
+      }
+    }
+  }
+}
+scanWindowReads(path.join(ROOT, 'src'));
+scanWindowReads(path.join(ROOT, 'obsidian'));
+if (strayWindowReads.length > 0) {
+  fail(`存在绕过 hostBridge 直接读取 window.inkbranch* 的文件：${strayWindowReads.join(', ')}`);
+} else {
+  pass('全部组件统一通过 hostBridge 检测 Obsidian 宿主（无漏网 window.inkbranch*）');
+}
+
 if (/\.style\./.test(mainTsx)) {
   fail('obsidian/main.tsx 含有内联 .style.* 操作，请改用 CSS 类');
 } else {

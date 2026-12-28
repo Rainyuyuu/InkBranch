@@ -42,6 +42,7 @@ import { SceneWorkbenchModal } from './components/SceneWorkbenchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 import { WorldView } from './components/WorldView';
+import { isRunningInObsidian } from './lib/hostBridge';
 import { isSceneUnassigned } from './lib/storyAnalytics';
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
 import { NovelProvider, useNovel } from './store/NovelContext';
@@ -129,7 +130,7 @@ const WorkbenchShell: React.FC = () => {
   const [isCompact, setIsCompact] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
 
-  const isObsidian = Boolean(window.inkbranchObsidian);
+  const isObsidian = isRunningInObsidian();
   const collapsed = !isCompact && settings.sidebarCollapsed;
 
   // 自适应检测容器宽度（Obsidian 下 < 880px 切精简抽屉，独立桌面版 < 768px 切精简抽屉）
