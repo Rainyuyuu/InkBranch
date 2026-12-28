@@ -83,7 +83,8 @@ export interface Character {
   alias: string;
   role: string; // Fully custom author-defined role/label
   color: string;
-  avatar?: string; // Local relative path (assets/...) or data URL
+  avatar?: string; // Local relative path (assets/... / vault:... / media/...) or URL
+  images?: string[]; // 角色参考图 / 立绘 / 氛围图
   archetype: string;
   age: string;
   faction: string;
@@ -300,10 +301,20 @@ export interface InkBranchElectronAPI {
 }
 
 export interface InkBranchInspirationBridge {
-  load: () => Promise<{ storageDir: string | null; items: unknown[] }>;
+  load: () => Promise<{ storageDir: string | null; materialsDir?: string | null; items: unknown[] }>;
   save: (items: unknown[]) => Promise<string | null>;
-  saveMedia: (fileName: string, dataBase64: string) => Promise<string>;
+  saveMedia: (
+    fileName: string,
+    dataBase64: string,
+    kind?: 'inspiration' | 'material'
+  ) => Promise<string>;
   resolveMediaUrl: (ref?: string) => string;
+  getMaterialsDir?: () => string;
+  cleanupUnusedMedia?: (candidateRefs: string[], currentItems: unknown[]) => Promise<string[]>;
+  scanOrphanMedia?: (
+    currentItems: unknown[]
+  ) => Promise<{ path: string; name: string; folder: 'materials' | 'inspirations' }[]>;
+  removeOrphanMedia?: (paths: string[], currentItems: unknown[]) => Promise<string[]>;
   revealFolder: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;
 }

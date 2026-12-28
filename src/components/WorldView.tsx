@@ -605,7 +605,12 @@ export const WorldView: React.FC = () => {
 
                       {coverUrl && (
                         <div className="rounded-lg overflow-hidden border h-28" style={{ borderColor: 'var(--border-ink)' }}>
-                          <img src={coverUrl} alt={entry.title} className="w-full h-full object-cover" />
+                          <img
+                            src={coverUrl}
+                            alt={entry.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                       )}
 

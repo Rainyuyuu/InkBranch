@@ -3,6 +3,7 @@ import {
   Archive,
   ExternalLink,
   FileText,
+  Globe,
   ImagePlus,
   Link2,
   Pin,
@@ -19,12 +20,14 @@ import { useNovel } from '../store/NovelContext';
 import {
   detectLinkPlatform,
   getInspirationKind,
+  isExternalImageUrl,
   normalizeUrl,
   type InspirationItem,
   type InspirationKind,
   type InspirationLink,
   type VaultNoteRef,
 } from '../types/inspiration';
+import { SmartImage } from './SmartImage';
 
 interface QuickInspirationModalProps {
   editingItem?: InspirationItem | null;
@@ -43,10 +46,12 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
     addInspiration,
     updateInspiration,
     uploadImage,
+    cleanupUnusedMedia,
     resolveMediaUrl,
     openExternalLink,
     listVaultMarkdownNotes,
     openVaultNote,
+    materialsDir,
   } = useInspirations();
   const { repo, notify } = useNovel();
 
@@ -68,6 +73,8 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
   const [linkTitle, setLinkTitle] = useState('');
   const [linkNote, setLinkNote] = useState('');
   const [showLinkForm, setShowLinkForm] = useState(false);
+  const [showExtImgForm, setShowExtImgForm] = useState(false);
+  const [extImgUrl, setExtImgUrl] = useState('');
   const [showNotePicker, setShowNotePicker] = useState(false);
   const [noteQuery, setNoteQuery] = useState('');
   const [vaultNoteCandidates, setVaultNoteCandidates] = useState<
@@ -77,6 +84,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const sessionUploadsRef = useRef<string[]>([]);
 
   const existingTags = useMemo(() => {
     const set = new Set<string>();
@@ -110,6 +118,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       setLinks([...editingItem.links]);
       setVaultNotes([...(editingItem.vaultNotes ?? [])]);
       setShowLinkForm(false);
+      setShowExtImgForm(false);
       setShowNotePicker(false);
     } else {
       setKind(quickSeed?.kind === 'material' ? 'material' : 'inspiration');
@@ -122,12 +131,15 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       setLinks([]);
       setVaultNotes([]);
       setShowLinkForm(false);
+      setShowExtImgForm(false);
       setShowNotePicker(false);
     }
+    sessionUploadsRef.current = [];
     setTagInput('');
     setLinkUrl('');
     setLinkTitle('');
     setLinkNote('');
+    setExtImgUrl('');
     setNoteQuery('');
     if (inObsidian) {
       setVaultNoteCandidates(listVaultMarkdownNotes());
@@ -140,7 +152,14 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
   const currentBookTitle = repo?.data.meta.title || '';
   const isMaterial = kind === 'material';
 
-  const handleClose = () => {
+  const handleClose = (saved = false) => {
+    if (!saved && sessionUploadsRef.current.length > 0) {
+      const orphanedUploads = [...sessionUploadsRef.current];
+      sessionUploadsRef.current = [];
+      void cleanupUnusedMedia(orphanedUploads);
+    } else {
+      sessionUploadsRef.current = [];
+    }
     if (isEditMode && onCloseEdit) {
       onCloseEdit();
     } else {
@@ -163,14 +182,28 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
     setUploading(true);
     try {
       for (const file of arr) {
-        const saved = await uploadImage(file);
+        const saved = await uploadImage(file, kind);
         if (saved) {
+          sessionUploadsRef.current.push(saved);
           setImages((prev) => [...prev, saved]);
         }
       }
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleAddExternalImage = () => {
+    const normalized = normalizeUrl(extImgUrl);
+    if (!normalized || !isExternalImageUrl(normalized)) {
+      notify('请输入有效的 http:// 或 https:// 图片直链', 'info');
+      return;
+    }
+    if (!images.includes(normalized)) {
+      setImages((prev) => [...prev, normalized]);
+    }
+    setExtImgUrl('');
+    setShowExtImgForm(false);
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
@@ -240,15 +273,31 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       }
     }
 
+    let finalImages = images;
+    if (extImgUrl.trim()) {
+      const normalizedImg = normalizeUrl(extImgUrl);
+      if (normalizedImg && isExternalImageUrl(normalizedImg) && !images.includes(normalizedImg)) {
+        finalImages = [...images, normalizedImg];
+      }
+    }
+
     if (
       !content.trim() &&
       !title.trim() &&
-      images.length === 0 &&
+      finalImages.length === 0 &&
       finalLinks.length === 0 &&
       vaultNotes.length === 0
     ) {
       notify('写一句内容、关联库内笔记、贴一张图或加一个链接再保存吧', 'info');
       return;
+    }
+
+    // 清理本次弹窗中刚上传但又被手动移出列表的临时图片
+    const droppedSessionUploads = sessionUploadsRef.current.filter(
+      (ref) => !finalImages.includes(ref)
+    );
+    if (droppedSessionUploads.length > 0) {
+      void cleanupUnusedMedia(droppedSessionUploads);
     }
 
     if (editingItem) {
@@ -259,7 +308,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
         tags: finalTags,
         bookScope: bookScope.trim(),
         pinned,
-        images,
+        images: finalImages,
         links: finalLinks,
         vaultNotes,
       });
@@ -272,13 +321,13 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
         tags: finalTags,
         bookScope: bookScope.trim(),
         pinned,
-        images,
+        images: finalImages,
         links: finalLinks,
         vaultNotes,
       });
       notify(isMaterial ? '已存入灵感素材库（参考素材）' : '已存入灵感素材库（灵感碎片）', 'success');
     }
-    handleClose();
+    handleClose(true);
   };
 
   const inputStyle: React.CSSProperties = {
@@ -291,7 +340,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onClick={handleClose}
+      onClick={() => handleClose(false)}
     >
       <form
         onSubmit={handleSubmit}
@@ -379,7 +428,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => handleClose(false)}
               className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -461,27 +510,39 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
           {/* Attached Images */}
           {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {images.map((img, idx) => (
-                <div
-                  key={`${img}-${idx}`}
-                  className="relative group w-20 h-20 rounded-xl overflow-hidden border"
-                  style={{ borderColor: 'var(--border-ink)' }}
-                >
-                  <img
-                    src={resolveMediaUrl(img)}
-                    alt="参考附图"
-                    className="w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
-                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/65 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                    title="移除图片"
+              {images.map((img, idx) => {
+                const external = isExternalImageUrl(img);
+                return (
+                  <div
+                    key={`${img}-${idx}`}
+                    className="relative group w-20 h-20 rounded-xl overflow-hidden border"
+                    style={{ borderColor: 'var(--border-ink)' }}
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
+                    <SmartImage
+                      src={resolveMediaUrl(img)}
+                      alt="参考附图"
+                      compact
+                      className="w-full h-full object-cover"
+                    />
+                    {external && (
+                      <span
+                        className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[9px] font-medium bg-black/65 text-white"
+                        title={img}
+                      >
+                        外链
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/65 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                      title="移除图片"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -553,9 +614,33 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                 border: '1px solid var(--border-ink)',
                 color: 'var(--text-ink)',
               }}
+              title={
+                isMaterial && materialsDir
+                  ? `图片将保存至专用素材文件夹：${materialsDir}`
+                  : '上传或粘贴本地参考图片'
+              }
             >
               <ImagePlus className="w-3.5 h-3.5" />
-              {uploading ? '正在保存图片…' : '添加参考图'}
+              {uploading ? '正在保存图片…' : '本地参考图'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowExtImgForm((v) => !v);
+                setShowLinkForm(false);
+                setShowNotePicker(false);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
+              style={{
+                background: showExtImgForm ? 'var(--accent-amber-soft)' : 'var(--bg-subtle)',
+                border: `1px solid ${showExtImgForm ? 'var(--accent-amber)' : 'var(--border-ink)'}`,
+                color: showExtImgForm ? 'var(--accent-amber)' : 'var(--text-ink)',
+              }}
+              title="粘贴网络图片直链，不占本地同步空间"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              外链图片
             </button>
 
             {inObsidian && (
@@ -565,6 +650,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
                   setVaultNoteCandidates(listVaultMarkdownNotes());
                   setShowNotePicker((v) => !v);
                   setShowLinkForm(false);
+                  setShowExtImgForm(false);
                 }}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
                 style={{
@@ -583,6 +669,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
               onClick={() => {
                 setShowLinkForm((v) => !v);
                 setShowNotePicker(false);
+                setShowExtImgForm(false);
               }}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
               style={{
@@ -592,9 +679,49 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
               }}
             >
               <Link2 className="w-3.5 h-3.5" />
-              添加视频 / 网页链接
+              网页 / 视频链接
             </button>
           </div>
+
+          {/* Inline External Image URL Adder */}
+          {showExtImgForm && (
+            <div
+              className="p-3 rounded-xl space-y-2"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-ink)',
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  value={extImgUrl}
+                  onChange={(e) => setExtImgUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleAddExternalImage();
+                    }
+                  }}
+                  placeholder="粘贴图片直链（https://...jpg / png / webp），不占用仓库同步空间"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg text-xs outline-none"
+                  style={inputStyle}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={handleAddExternalImage}
+                  className="px-3 py-1.5 rounded-lg text-xs text-white cursor-pointer shrink-0"
+                  style={{ background: 'var(--accent-amber)' }}
+                >
+                  加入图片
+                </button>
+              </div>
+              <div className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                外链图会直接渲染在卡片与图墙中（已自动配置无来源头以减少图床防盗链），不会下载到本地。
+              </div>
+            </div>
+          )}
 
           {/* Inline Obsidian Vault Note Picker */}
           {showNotePicker && inObsidian && (
@@ -818,7 +945,7 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => handleClose(false)}
               className="px-3.5 py-1.5 rounded-xl text-xs cursor-pointer"
               style={{ background: 'var(--bg-subtle)' }}
             >

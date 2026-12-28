@@ -923,6 +923,8 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         alias: partial?.alias ?? '',
         role: partial?.role ?? '',
         color: partial?.color ?? CHAR_COLORS[idx % CHAR_COLORS.length],
+        avatar: partial?.avatar,
+        images: partial?.images ?? [],
         archetype: partial?.archetype ?? '',
         age: partial?.age ?? '',
         faction: partial?.faction ?? '',
@@ -1032,6 +1034,9 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         details: partial?.details ?? '',
         attributes: partial?.attributes ?? [],
         tags: partial?.tags ?? [],
+        images: partial?.images ?? [],
+        mapImage: partial?.mapImage,
+        mapPins: partial?.mapPins,
       };
       updateNovel((d) => ({ ...d, worldEntries: [...d.worldEntries, entry] }));
       setInspector({ kind: 'world', id: entry.id });

@@ -410,6 +410,7 @@ export const CharactersView: React.FC = () => {
                         <img
                           src={resolveAssetUrl(ch.avatar)}
                           alt={ch.name}
+                          referrerPolicy="no-referrer"
                           className="w-9 h-9 rounded-full object-cover shrink-0 border"
                           style={{ borderColor: ch.color }}
                         />
@@ -609,6 +610,7 @@ export const CharactersView: React.FC = () => {
                         <img
                           src={avatarUrl}
                           alt={ch.name}
+                          referrerPolicy="no-referrer"
                           className="w-11 h-11 rounded-full object-cover shrink-0 border-2"
                           style={{ borderColor: ch.color }}
                         />

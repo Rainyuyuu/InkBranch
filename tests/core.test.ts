@@ -309,15 +309,46 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
   assert.equal(books.length, 1);
   assert.equal(books[0].name, '云端长篇');
 
-  const vaultInsp = new VaultInspirations(adapter, 'InkBranch');
-  await vaultInsp.save([
+  const vaultInsp = new VaultInspirations(adapter, 'InkBranch', 'InkBranch/materials');
+  const matRef = await vaultInsp.saveMedia(
+    'ref-harbor.png',
+    'data:image/png;base64,iVBORw0KGgo=',
+    'material'
+  );
+  assert.ok(matRef.startsWith('vault:InkBranch/materials/'));
+  assert.ok(vaultInsp.resolveMediaUrl(matRef).startsWith('app://local/InkBranch/materials/'));
+  assert.ok(miniGit.resolveAssetUrl(bookDir, matRef).startsWith('app://local/InkBranch/materials/'));
+
+  const inspRef = await vaultInsp.saveMedia(
+    'clip-note.png',
+    'data:image/png;base64,iVBORw0KGgo=',
+    'inspiration'
+  );
+  assert.ok(inspRef.startsWith('media/'));
+  assert.ok(
+    miniGit.resolveAssetUrl(bookDir, inspRef).startsWith('app://local/InkBranch/inspirations/media/')
+  );
+
+  const extUrl = 'https://example.com/moodboard/rainy-port.jpg';
+  assert.equal(vaultInsp.resolveMediaUrl(extUrl), extUrl);
+  assert.equal(miniGit.resolveAssetUrl(bookDir, extUrl), extUrl);
+
+  const orphanRef = await vaultInsp.saveMedia(
+    'unused-temp.png',
+    'data:image/png;base64,iVBORw0KGgo=',
+    'material'
+  );
+  // Put a non-image note in materials folder to ensure orphan scan never touches notes
+  await adapter.write('InkBranch/materials/notes.md', '# 资料索引');
+
+  const initialItems = [
     {
       id: 'i-obs-1',
-      kind: 'inspiration',
+      kind: 'inspiration' as const,
       title: '手机灵感',
       content: '地铁上想到的一句台词',
       tags: ['台词'],
-      images: [],
+      images: [inspRef],
       links: [],
       vaultNotes: [],
       bookScope: '',
@@ -329,11 +360,11 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
     },
     {
       id: 'm-obs-2',
-      kind: 'material',
+      kind: 'material' as const,
       title: '明代官制考据',
       content: '六部与锦衣卫职权速查',
       tags: ['考据'],
-      images: [],
+      images: [matRef, extUrl],
       links: [],
       vaultNotes: [{ id: 'vn-1', path: '资料/明代官制.md', title: '明代官制' }],
       bookScope: '云端长篇',
@@ -343,10 +374,55 @@ test('Obsidian VaultMiniGit & VaultInspirations: pure-JS immutable commits, LCA 
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },
-  ]);
+  ];
+  await vaultInsp.save(initialItems);
   const loadedInsp = await vaultInsp.load();
   assert.equal(loadedInsp.items.length, 2);
+  assert.equal(loadedInsp.materialsDir, 'InkBranch/materials');
   assert.equal(loadedInsp.items[0].title, '手机灵感');
   assert.equal(loadedInsp.items[1].kind, 'material');
   assert.equal(loadedInsp.items[1].vaultNotes?.[0]?.path, '资料/明代官制.md');
+
+  // Adopt matRef into the novel's first scene, character, and world entry
+  const snapForAdopt = await miniGit.getRepoState(bookDir);
+  const adoptedNovel = clone(snapForAdopt.data);
+  adoptedNovel.plotCards[0].images = [matRef, extUrl];
+  adoptedNovel.characters.push({
+    id: 'char-mat-1',
+    name: '测试角色',
+    alias: '',
+    role: '',
+    color: '#2B4C7E',
+    avatar: matRef,
+    images: [extUrl],
+    archetype: '',
+    age: '',
+    faction: '',
+    summary: '',
+    motivation: '',
+    flaw: '',
+    arc: '',
+    fateInBranch: '',
+    notes: '',
+    tags: [],
+    position: { x: 0, y: 0 },
+  });
+  await miniGit.saveWorkingData(bookDir, adoptedNovel);
+
+  const bookRefs = await miniGit.collectAllBookMediaRefs();
+  assert.ok(bookRefs.includes(matRef));
+
+  // Scan orphans: only unused-temp.png should be flagged (not notes.md, not inspRef, not matRef)
+  const orphans = await vaultInsp.scanOrphanMedia(initialItems, bookRefs);
+  assert.equal(orphans.length, 1);
+  assert.equal(orphans[0].path, orphanRef.slice('vault:'.length));
+
+  // Even if material item is deleted from inspirations, matRef is STILL protected because a book uses it
+  const remainingAfterDelete = [initialItems[0]];
+  const deletedOnRemove = await vaultInsp.cleanupUnusedRefs([matRef, orphanRef], remainingAfterDelete, bookRefs);
+  assert.equal(deletedOnRemove.length, 1);
+  assert.equal(deletedOnRemove[0], orphanRef.slice('vault:'.length));
+  assert.equal(await adapter.exists(matRef.slice('vault:'.length)), true);
+  assert.equal(await adapter.exists(orphanRef.slice('vault:'.length)), false);
+  assert.equal(await adapter.exists('InkBranch/materials/notes.md'), true);
 });

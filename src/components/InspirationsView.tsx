@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  Eraser,
   ExternalLink,
   FileText,
   Flag,
@@ -29,12 +30,14 @@ import { useNovel } from '../store/NovelContext';
 import {
   detectLinkPlatform,
   getInspirationKind,
+  isExternalImageUrl,
   type InspirationItem,
   type InspirationKind,
 } from '../types/inspiration';
 import { useConfirm } from './ConfirmDialog';
 import { useContextMenu } from './ContextMenu';
 import { QuickInspirationModal } from './QuickInspirationModal';
+import { SmartImage } from './SmartImage';
 
 type ScopeFilter = 'active' | 'general' | 'current-book' | 'archived' | 'all';
 type KindFilter = 'all' | InspirationKind;
@@ -46,12 +49,15 @@ export const InspirationsView: React.FC = () => {
   const {
     items,
     storageDir,
+    materialsDir,
     openQuickCapture,
     updateInspiration,
     deleteInspiration,
     togglePin,
     toggleArchive,
     recordAdoption,
+    scanOrphanMedia,
+    removeOrphanMedia,
     resolveMediaUrl,
     openExternalLink,
     openVaultNote,
@@ -83,6 +89,7 @@ export const InspirationsView: React.FC = () => {
   const [appendSceneSearch, setAppendSceneSearch] = useState('');
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [cleaningOrphans, setCleaningOrphans] = useState(false);
   const { openContextMenu } = useContextMenu();
 
   const currentBookTitle = repo?.data.meta.title || '当前作品';
@@ -194,6 +201,7 @@ export const InspirationsView: React.FC = () => {
       actId: '',
       trackId: '',
       tags: [...item.tags],
+      images: [...item.images],
       links: item.links.map((l) => ({ ...l })),
     });
     if (created) {
@@ -206,7 +214,8 @@ export const InspirationsView: React.FC = () => {
       });
       setAdoptMenuId(null);
       openScenesView('list');
-      notify(`已转为待安排场景「${created.title}」并打开工作台`, 'success');
+      const imgTip = item.images.length > 0 ? `（含 ${item.images.length} 张参考图）` : '';
+      notify(`已转为待安排场景「${created.title}」${imgTip}并打开工作台`, 'success');
     }
   };
 
@@ -228,9 +237,15 @@ export const InspirationsView: React.FC = () => {
       ...existingLinks,
       ...item.links.filter((l) => !existingLinks.some((ex) => ex.url === l.url)),
     ];
+    const existingImages = scene.images ?? [];
+    const mergedImages = [
+      ...existingImages,
+      ...item.images.filter((img) => !existingImages.includes(img)),
+    ];
     updatePlotCard(scene.id, {
       notes: nextNotes,
       links: mergedLinks,
+      images: mergedImages,
     });
     recordAdoption(item.id, {
       projectName: currentBookTitle,
@@ -242,7 +257,9 @@ export const InspirationsView: React.FC = () => {
     setAppendTargetItem(null);
     setAppendSceneSearch('');
     setInspector({ kind: 'plot', id: scene.id });
-    notify(`已追加至场景「${scene.title}」的备注与参考链接`, 'success');
+    const addedImgCount = mergedImages.length - existingImages.length;
+    const imgTip = addedImgCount > 0 ? `及 ${addedImgCount} 张图片` : '';
+    notify(`已追加至场景「${scene.title}」的备注、链接${imgTip}`, 'success');
   };
 
   const adoptAsWorld = (item: InspirationItem) => {
@@ -254,6 +271,7 @@ export const InspirationsView: React.FC = () => {
       summary: item.content.slice(0, 140),
       details,
       tags: [...item.tags],
+      images: [...item.images],
     });
     if (created) {
       recordAdoption(item.id, {
@@ -265,17 +283,22 @@ export const InspirationsView: React.FC = () => {
       });
       setAdoptMenuId(null);
       setViewMode('world');
-      notify(`已转为设定词条「${created.title}」`, 'success');
+      const imgTip = item.images.length > 0 ? `（含 ${item.images.length} 张配图）` : '';
+      notify(`已转为设定词条「${created.title}」${imgTip}`, 'success');
     }
   };
 
   const adoptAsCharacter = (item: InspirationItem) => {
     const name = item.title || '新角色';
+    const noteRefs = (item.vaultNotes ?? []).map((n) => `参考笔记：[[${n.path}]]`).join('\n');
+    const notes = [item.content, noteRefs].filter(Boolean).join('\n\n');
     const created = addCharacter({
       name,
       summary: item.content.slice(0, 160),
-      notes: item.content,
+      notes,
       tags: [...item.tags],
+      avatar: item.images[0] || undefined,
+      images: item.images.length > 1 ? item.images.slice(1) : [],
     });
     if (created) {
       recordAdoption(item.id, {
@@ -287,7 +310,43 @@ export const InspirationsView: React.FC = () => {
       });
       setAdoptMenuId(null);
       setViewMode('characters');
-      notify(`已转为新角色「${created.name}」`, 'success');
+      const imgTip =
+        item.images.length > 1
+          ? `（首图设为头像，其余 ${item.images.length - 1} 张已带入角色参考图）`
+          : item.images.length === 1
+            ? '（已自动设为角色头像）'
+            : '';
+      notify(`已转为新角色「${created.name}」${imgTip}`, 'success');
+    }
+  };
+
+  const handleCleanOrphanMedia = async () => {
+    if (cleaningOrphans) return;
+    setCleaningOrphans(true);
+    try {
+      const orphans = await scanOrphanMedia();
+      if (orphans.length === 0) {
+        notify('素材与灵感图片目录很干净，没有未被引用的孤儿图片', 'success');
+        return;
+      }
+      const previewList = orphans
+        .slice(0, 6)
+        .map((o) => `• ${o.path}`)
+        .join('\n');
+      const moreLine = orphans.length > 6 ? `\n… 另有 ${orphans.length - 6} 张未展开` : '';
+      const ok = await confirm({
+        title: `清理 ${orphans.length} 张孤儿图片`,
+        message: `以下图片已不被任何灵感/素材及任何作品（含历史分支）引用，确认从磁盘删除以释放同步空间？\n\n${previewList}${moreLine}`,
+        confirmText: `确认清理 (${orphans.length})`,
+        danger: true,
+      });
+      if (!ok) return;
+      const removed = await removeOrphanMedia(orphans.map((o) => o.path));
+      notify(`已清理 ${removed.length} 张孤儿图片`, 'success');
+    } catch {
+      notify('扫描孤儿图片时发生错误', 'error');
+    } finally {
+      setCleaningOrphans(false);
     }
   };
 
@@ -402,18 +461,43 @@ export const InspirationsView: React.FC = () => {
           </div>
 
           {storageDir && (
-            <button
-              onClick={() => void revealFolder()}
-              className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
-              style={{
-                background: 'var(--bg-subtle)',
-                border: '1px solid var(--border-ink)',
-                color: 'var(--text-muted)',
-              }}
-              title={`存储目录：${storageDir}`}
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={cleaningOrphans}
+                onClick={() => {
+                  void handleCleanOrphanMedia();
+                }}
+                className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+                title="扫描并清理素材与灵感目录中未被引用的孤儿图片"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">
+                  {cleaningOrphans ? '扫描中…' : '清理孤儿图'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void revealFolder();
+                }}
+                className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+                title={`灵感目录：${storageDir}${materialsDir ? `\n素材专用目录：${materialsDir}` : ''}`}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            </>
           )}
 
           <button
@@ -608,13 +692,21 @@ export const InspirationsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setLightboxSrc(url)}
-                    className="aspect-[4/3] w-full overflow-hidden cursor-pointer block"
+                    className="relative aspect-[4/3] w-full overflow-hidden cursor-pointer block"
                   >
-                    <img
+                    <SmartImage
                       src={url}
                       alt={item.title || '参考图'}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-200"
+                      onOpenExternal={(ext) => {
+                        void openExternalLink(ext);
+                      }}
                     />
+                    {isExternalImageUrl(url) && (
+                      <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-black/60 text-white">
+                        外链
+                      </span>
+                    )}
                   </button>
                   <div className="px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -925,15 +1017,26 @@ export const InspirationsView: React.FC = () => {
                     <div className="grid grid-cols-3 gap-1.5">
                       {item.images.map((img, idx) => {
                         const url = resolveMediaUrl(img);
+                        const external = isExternalImageUrl(img);
                         return (
                           <button
                             key={`${img}-${idx}`}
                             type="button"
                             onClick={() => setLightboxSrc(url)}
-                            className="aspect-square rounded-xl overflow-hidden border cursor-pointer hover:opacity-90 transition"
+                            className="relative aspect-square rounded-xl overflow-hidden border cursor-pointer hover:opacity-90 transition"
                             style={{ borderColor: 'var(--border-ink)' }}
                           >
-                            <img src={url} alt="参考附图" className="w-full h-full object-cover" />
+                            <SmartImage
+                              src={url}
+                              alt="参考附图"
+                              compact
+                              className="w-full h-full object-cover"
+                            />
+                            {external && (
+                              <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[9px] font-medium bg-black/60 text-white">
+                                外链
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -1225,14 +1328,47 @@ export const InspirationsView: React.FC = () => {
       {/* Image Lightbox */}
       {lightboxSrc && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs cursor-pointer"
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-black/80 p-6 backdrop-blur-xs cursor-pointer"
           onClick={() => setLightboxSrc(null)}
         >
-          <img
-            src={lightboxSrc}
-            alt="参考图大图预览"
-            className="max-w-full max-h-full rounded-2xl shadow-2xl object-contain"
-          />
+          <div
+            className="max-w-full max-h-[85vh] flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <SmartImage
+              src={lightboxSrc}
+              alt="参考图大图预览"
+              className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl object-contain min-w-[200px] min-h-[140px]"
+              onOpenExternal={(ext) => {
+                void openExternalLink(ext);
+              }}
+            />
+          </div>
+          <div
+            className="flex items-center gap-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {isExternalImageUrl(lightboxSrc) && (
+              <button
+                type="button"
+                onClick={() => {
+                  void openExternalLink(lightboxSrc);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                在浏览器打开原图
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setLightboxSrc(null)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
+            >
+              <X className="w-3.5 h-3.5" />
+              关闭预览
+            </button>
+          </div>
         </div>
       )}
     </div>

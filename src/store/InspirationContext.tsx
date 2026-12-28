@@ -6,6 +6,7 @@ import type {
   InspirationItem,
   InspirationKind,
   InspirationLink,
+  OrphanMediaEntry,
   VaultNoteRef,
 } from '../types/inspiration';
 
@@ -20,6 +21,7 @@ export interface QuickCaptureSeed {
 interface InspirationContextValue {
   items: InspirationItem[];
   storageDir: string | null;
+  materialsDir: string | null;
   loading: boolean;
   quickModalOpen: boolean;
   quickSeed: QuickCaptureSeed | null;
@@ -43,7 +45,10 @@ interface InspirationContextValue {
   toggleArchive: (id: string) => void;
   recordAdoption: (id: string, adoption: Omit<InspirationAdoption, 'id' | 'adoptedAt'>) => void;
 
-  uploadImage: (file: File) => Promise<string | null>;
+  uploadImage: (file: File, kind?: InspirationKind) => Promise<string | null>;
+  cleanupUnusedMedia: (candidateRefs: string[]) => Promise<string[]>;
+  scanOrphanMedia: () => Promise<OrphanMediaEntry[]>;
+  removeOrphanMedia: (paths: string[]) => Promise<string[]>;
   resolveMediaUrl: (ref?: string) => string;
   openExternalLink: (url: string) => Promise<void>;
   listVaultMarkdownNotes: () => { path: string; basename: string }[];
@@ -56,19 +61,26 @@ const InspirationContext = createContext<InspirationContextValue | null>(null);
 export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<InspirationItem[]>([]);
   const [storageDir, setStorageDir] = useState<string | null>(null);
+  const [materialsDir, setMaterialsDir] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
   const [quickSeed, setQuickSeed] = useState<QuickCaptureSeed | null>(null);
 
+  const itemsRef = useRef<InspirationItem[]>([]);
+  itemsRef.current = items;
   const saveTimerRef = useRef<number | null>(null);
 
-  const persistItems = useCallback((next: InspirationItem[]) => {
+  const persistItems = useCallback((next: InspirationItem[], candidateCleanupRefs?: string[]) => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       inspirationClient
         .save(next)
         .then((dir) => {
           if (dir) setStorageDir(dir);
+          if (candidateCleanupRefs && candidateCleanupRefs.length > 0) {
+            return inspirationClient.cleanupUnusedMedia(candidateCleanupRefs, next);
+          }
+          return [];
         })
         .catch((err) => console.error('Failed to save global inspirations', err));
     }, 180);
@@ -81,6 +93,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       .then((payload) => {
         if (!active) return;
         setStorageDir(payload.storageDir);
+        setMaterialsDir(payload.materialsDir ?? null);
         setItems(payload.items);
         setLoading(false);
       })
@@ -94,6 +107,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         .then((payload) => {
           if (!active) return;
           setStorageDir(payload.storageDir);
+          setMaterialsDir(payload.materialsDir ?? null);
           setItems(payload.items);
         })
         .catch(() => {});
@@ -106,10 +120,14 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [persistItems]);
 
   const mutate = useCallback(
-    (updater: (prev: InspirationItem[]) => InspirationItem[]) => {
+    (
+      updater: (prev: InspirationItem[]) => InspirationItem[],
+      getCandidateCleanupRefs?: (prev: InspirationItem[], next: InspirationItem[]) => string[]
+    ) => {
       setItems((prev) => {
         const next = updater(prev);
-        persistItems(next);
+        const candidates = getCandidateCleanupRefs ? getCandidateCleanupRefs(prev, next) : undefined;
+        persistItems(next, candidates);
         return next;
       });
     },
@@ -164,8 +182,16 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const updateInspiration = useCallback(
     (id: string, patch: Partial<InspirationItem>) => {
       const now = new Date().toISOString();
-      mutate((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: now } : item))
+      mutate(
+        (prev) =>
+          prev.map((item) => (item.id === id ? { ...item, ...patch, updatedAt: now } : item)),
+        (prev) => {
+          if (!patch.images) return [];
+          const oldItem = prev.find((it) => it.id === id);
+          if (!oldItem) return [];
+          const nextSet = new Set(patch.images);
+          return oldItem.images.filter((img) => !nextSet.has(img));
+        }
       );
     },
     [mutate]
@@ -173,7 +199,13 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const deleteInspiration = useCallback(
     (id: string) => {
-      mutate((prev) => prev.filter((item) => item.id !== id));
+      mutate(
+        (prev) => prev.filter((item) => item.id !== id),
+        (prev) => {
+          const target = prev.find((item) => item.id === id);
+          return target ? [...target.images] : [];
+        }
+      );
     },
     [mutate]
   );
@@ -221,18 +253,33 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [mutate]
   );
 
-  const uploadImage = useCallback(async (file: File): Promise<string | null> => {
-    try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('读取图片失败'));
-        reader.readAsDataURL(file);
-      });
-      return await inspirationClient.saveMedia(file.name || 'paste.png', dataBase64);
-    } catch {
-      return null;
-    }
+  const uploadImage = useCallback(
+    async (file: File, kind: InspirationKind = 'inspiration'): Promise<string | null> => {
+      try {
+        const dataBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('读取图片失败'));
+          reader.readAsDataURL(file);
+        });
+        return await inspirationClient.saveMedia(file.name || 'paste.png', dataBase64, kind);
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const cleanupUnusedMedia = useCallback(async (candidateRefs: string[]): Promise<string[]> => {
+    return inspirationClient.cleanupUnusedMedia(candidateRefs, itemsRef.current);
+  }, []);
+
+  const scanOrphanMedia = useCallback(async (): Promise<OrphanMediaEntry[]> => {
+    return inspirationClient.scanOrphanMedia(itemsRef.current);
+  }, []);
+
+  const removeOrphanMedia = useCallback(async (paths: string[]): Promise<string[]> => {
+    return inspirationClient.removeOrphanMedia(paths, itemsRef.current);
   }, []);
 
   const resolveMediaUrl = useCallback(
@@ -264,6 +311,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       value={{
         items,
         storageDir,
+        materialsDir,
         loading,
         quickModalOpen,
         quickSeed,
@@ -276,6 +324,9 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         toggleArchive,
         recordAdoption,
         uploadImage,
+        cleanupUnusedMedia,
+        scanOrphanMedia,
+        removeOrphanMedia,
         resolveMediaUrl,
         openExternalLink,
         listVaultMarkdownNotes,

@@ -12,6 +12,7 @@ import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
 import { clearHostBridges, setHostBridges } from '../src/lib/hostBridge';
+import type { InspirationItem } from '../src/types/inspiration';
 import type { InkBranchElectronAPI, ObsidianHostBridge } from '../src/types/novel';
 import { VaultInspirations } from './vaultInspirations';
 import { VaultMiniGit, joinVaultPath, sanitizeFolderSegment } from './vaultMiniGit';
@@ -20,12 +21,14 @@ export const VIEW_TYPE_INKBRANCH = 'inkbranch-workbench';
 
 interface InkBranchPluginSettings {
   rootFolder: string;
+  materialsFolder: string;
   draftsFolder: string;
   followObsidianTheme: boolean;
 }
 
 const DEFAULT_PLUGIN_SETTINGS: InkBranchPluginSettings = {
   rootFolder: 'InkBranch',
+  materialsFolder: 'InkBranch/materials',
   draftsFolder: '小说正文',
   followObsidianTheme: true,
 };
@@ -103,6 +106,21 @@ class InkBranchSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName('素材图片专用文件夹')
+      .setDesc('「参考素材」的本地图片会专门存放在此目录（可改为如「素材库」等任意库内目录，修改后旧素材图片仍可正常显示）')
+      .addText((text) =>
+        text
+          .setPlaceholder('InkBranch/materials')
+          .setValue(this.pluginRef.settings.materialsFolder)
+          .onChange(async (value) => {
+            this.pluginRef.settings.materialsFolder = normalizePath(
+              value.trim() || `${this.pluginRef.settings.rootFolder}/materials`
+            );
+            await this.pluginRef.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName('正文笔记默认目录')
       .setDesc('在场景工作台或章节编排点击「分屏写正文」时，新建 Markdown 稿件的默认存放目录')
       .addText((text) =>
@@ -149,7 +167,11 @@ export default class InkBranchObsidianPlugin extends Plugin {
     await this.loadSettings();
 
     this.miniGit = new VaultMiniGit(this.app.vault.adapter, this.settings.rootFolder);
-    this.vaultInspirations = new VaultInspirations(this.app.vault.adapter, this.settings.rootFolder);
+    this.vaultInspirations = new VaultInspirations(
+      this.app.vault.adapter,
+      this.settings.rootFolder,
+      this.settings.materialsFolder
+    );
 
     this.installHostBridges();
 
@@ -200,6 +222,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
     await this.saveData(this.settings);
     this.miniGit?.setRootFolder(this.settings.rootFolder);
     this.vaultInspirations?.setRootFolder(this.settings.rootFolder);
+    this.vaultInspirations?.setMaterialsFolder(this.settings.materialsFolder);
   }
 
   async activateView(): Promise<void> {
@@ -345,11 +368,31 @@ export default class InkBranchObsidianPlugin extends Plugin {
       api,
       inspirations: {
         load: () => vaultInsp.load(),
-        save: (items) => vaultInsp.save(items),
-        saveMedia: (fileName, dataBase64) => vaultInsp.saveMedia(fileName, dataBase64),
+        save: (items) => vaultInsp.save(items as InspirationItem[]),
+        saveMedia: (fileName, dataBase64, kind) =>
+          vaultInsp.saveMedia(fileName, dataBase64, kind),
         resolveMediaUrl: (ref) => vaultInsp.resolveMediaUrl(ref),
+        getMaterialsDir: () => vaultInsp.getMaterialsDir(),
+        cleanupUnusedMedia: async (candidateRefs, currentItems) => {
+          const extraRefs = await miniGit.collectAllBookMediaRefs();
+          return vaultInsp.cleanupUnusedRefs(
+            candidateRefs,
+            currentItems as InspirationItem[],
+            extraRefs
+          );
+        },
+        scanOrphanMedia: async (currentItems) => {
+          const extraRefs = await miniGit.collectAllBookMediaRefs();
+          return vaultInsp.scanOrphanMedia(currentItems as InspirationItem[], extraRefs);
+        },
+        removeOrphanMedia: async (paths, currentItems) => {
+          const extraRefs = await miniGit.collectAllBookMediaRefs();
+          return vaultInsp.removeOrphanMedia(paths, currentItems as InspirationItem[], extraRefs);
+        },
         revealFolder: async () => {
-          new Notice(`全局灵感库目录：${vaultInsp.getStorageDir()}`);
+          new Notice(
+            `灵感目录：${vaultInsp.getStorageDir()} · 素材专用目录：${vaultInsp.getMaterialsDir()}`
+          );
         },
         openExternal: async (url) => {
           if (/^https?:\/\//i.test(url)) {

@@ -9,7 +9,9 @@ import {
 } from 'lucide-react';
 import { getCharacterStateTimeline } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { isExternalImageUrl } from '../types/inspiration';
 import { MentionTextarea } from './MentionField';
+import { SmartImage } from './SmartImage';
 
 export const InspectorDrawer: React.FC = () => {
   const {
@@ -28,6 +30,7 @@ export const InspectorDrawer: React.FC = () => {
   const [newAttrVal, setNewAttrVal] = useState('');
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const charImgInputRef = useRef<HTMLInputElement | null>(null);
   const worldImgInputRef = useRef<HTMLInputElement | null>(null);
   const worldMapInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -106,7 +109,12 @@ export const InspectorDrawer: React.FC = () => {
           <div className="flex items-center justify-between p-2.5 rounded-xl border" style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}>
             <div className="flex items-center gap-2.5">
               {avatarUrl ? (
-                <img src={avatarUrl} alt={ch.name} className="w-10 h-10 rounded-full object-cover" />
+                <SmartImage
+                  src={avatarUrl}
+                  alt={ch.name}
+                  compact
+                  className="w-10 h-10 rounded-full object-cover"
+                />
               ) : (
                 <div
                   className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold"
@@ -154,6 +162,89 @@ export const InspectorDrawer: React.FC = () => {
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Character Reference Gallery */}
+          <div
+            className="p-2.5 rounded-xl space-y-2 border"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-medium flex items-center gap-1.5">
+                <ImagePlus className="w-3.5 h-3.5" /> 角色参考图 / 设定图 ({(ch.images ?? []).length})
+              </span>
+              <input
+                ref={charImgInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  if (files.length === 0) return;
+                  void Promise.all(files.map((f) => uploadAsset(f))).then((refs) => {
+                    const added = refs.filter((r): r is string => Boolean(r));
+                    if (added.length > 0) {
+                      updateCharacter(ch.id, { images: [...(ch.images ?? []), ...added] });
+                    }
+                  });
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => charImgInputRef.current?.click()}
+                className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                style={{ background: 'var(--bg-subtle)', color: 'var(--accent-indigo)' }}
+              >
+                + 添加参考图
+              </button>
+            </div>
+            {(ch.images ?? []).length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {(ch.images ?? []).map((imgRef, idx) => (
+                  <div
+                    key={`${imgRef}-${idx}`}
+                    className="relative group rounded-lg overflow-hidden border"
+                    style={{ borderColor: 'var(--border-ink)' }}
+                  >
+                    <SmartImage
+                      src={resolveAssetUrl(imgRef)}
+                      alt={`角色参考图 ${idx + 1}`}
+                      compact
+                      className="w-full h-24 object-cover"
+                    />
+                    {isExternalImageUrl(imgRef) && (
+                      <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[9px] font-medium bg-black/60 text-white">
+                        外链
+                      </span>
+                    )}
+                    <div className="absolute top-1 right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                      <button
+                        type="button"
+                        onClick={() => updateCharacter(ch.id, { avatar: imgRef })}
+                        className="px-1.5 py-0.5 rounded text-[9.5px] bg-black/65 text-white cursor-pointer"
+                        title="设为角色头像"
+                      >
+                        设头像
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCharacter(ch.id, {
+                            images: (ch.images ?? []).filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="p-0.5 rounded bg-black/65 text-white cursor-pointer"
+                        title="移除图片"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">
@@ -513,15 +604,21 @@ export const InspectorDrawer: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               {(entry.images ?? []).map((imgRef, idx) => (
                 <div
-                  key={idx}
+                  key={`${imgRef}-${idx}`}
                   className="relative rounded-lg overflow-hidden border"
                   style={{ borderColor: 'var(--border-ink)' }}
                 >
-                  <img
+                  <SmartImage
                     src={resolveAssetUrl(imgRef)}
                     alt={`参考图 ${idx + 1}`}
+                    compact
                     className="w-full h-24 object-cover"
                   />
+                  {isExternalImageUrl(imgRef) && (
+                    <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[9px] font-medium bg-black/60 text-white">
+                      外链
+                    </span>
+                  )}
                   <button
                     onClick={() =>
                       updateWorldEntry(entry.id, {

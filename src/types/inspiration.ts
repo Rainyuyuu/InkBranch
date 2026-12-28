@@ -43,7 +43,19 @@ export interface InspirationItem {
 
 export interface InspirationPayload {
   storageDir: string | null;
+  materialsDir?: string | null;
   items: InspirationItem[];
+}
+
+export interface OrphanMediaEntry {
+  path: string;
+  name: string;
+  folder: 'materials' | 'inspirations';
+}
+
+export function isExternalImageUrl(ref?: string): boolean {
+  if (!ref) return false;
+  return /^https?:\/\//i.test(ref.trim());
 }
 
 export function getInspirationKind(item: Pick<InspirationItem, 'kind'>): InspirationKind {

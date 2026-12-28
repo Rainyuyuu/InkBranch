@@ -845,9 +845,76 @@ export class VaultMiniGit {
     ) {
       return ref;
     }
+    if (ref.startsWith('vault:')) {
+      const vaultRel = normalizeVaultPath(ref.slice('vault:'.length));
+      return vaultRel ? this.adapter.getResourcePath(vaultRel) : ref;
+    }
+    if (ref.startsWith('media/')) {
+      const cleanRel = normalizeVaultPath(ref.slice('media/'.length));
+      const fullPath = joinVaultPath(this.rootFolder, 'inspirations', 'media', cleanRel);
+      return this.adapter.getResourcePath(fullPath);
+    }
     const cleanRel = normalizeVaultPath(ref.replace(/^assets[\\/]/i, ''));
     const fullPath = joinVaultPath(bookDir, ASSETS_DIR, cleanRel);
     return this.adapter.getResourcePath(fullPath);
+  }
+
+  /**
+   * 收集所有作品工作区与历史分支快照中引用的图片路径，供孤儿素材清理防误删使用。
+   */
+  async collectAllBookMediaRefs(): Promise<string[]> {
+    const out = new Set<string>();
+    const extractFromNovel = (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const data = raw as Partial<NovelData>;
+      for (const p of data.plotCards ?? []) {
+        for (const img of p.images ?? []) {
+          if (typeof img === 'string' && img.trim()) out.add(img.trim());
+        }
+      }
+      for (const c of data.characters ?? []) {
+        if (typeof c.avatar === 'string' && c.avatar.trim()) out.add(c.avatar.trim());
+        for (const img of c.images ?? []) {
+          if (typeof img === 'string' && img.trim()) out.add(img.trim());
+        }
+      }
+      for (const w of data.worldEntries ?? []) {
+        if (typeof w.mapImage === 'string' && w.mapImage.trim()) out.add(w.mapImage.trim());
+        for (const img of w.images ?? []) {
+          if (typeof img === 'string' && img.trim()) out.add(img.trim());
+        }
+      }
+    };
+
+    const books = await this.listBooks();
+    for (const book of books) {
+      const workingPath = joinVaultPath(book.path, WORKING_FILE);
+      if (await this.adapter.exists(workingPath)) {
+        try {
+          extractFromNovel(JSON.parse(await this.adapter.read(workingPath)) as unknown);
+        } catch {
+          // Ignore malformed working file
+        }
+      }
+      const commitsDir = joinVaultPath(book.path, COMMITS_DIR);
+      if (await this.adapter.exists(commitsDir)) {
+        try {
+          const listed = await this.adapter.list(commitsDir);
+          for (const commitFile of listed.files) {
+            if (!commitFile.endsWith('.json')) continue;
+            try {
+              extractFromNovel(JSON.parse(await this.adapter.read(commitFile)) as unknown);
+            } catch {
+              // Ignore malformed commit snapshot
+            }
+          }
+        } catch {
+          // Ignore unreadable commits dir
+        }
+      }
+    }
+
+    return Array.from(out);
   }
 
   async exportMarkdownToVault(

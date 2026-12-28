@@ -29,10 +29,16 @@ import {
 } from '../lib/storyAnalytics';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
-import { detectLinkPlatform, getInspirationKind, normalizeUrl } from '../types/inspiration';
+import {
+  detectLinkPlatform,
+  getInspirationKind,
+  isExternalImageUrl,
+  normalizeUrl,
+} from '../types/inspiration';
 import type { ForeshadowingKind, PlotStatus } from '../types/novel';
 import { useConfirm } from './ConfirmDialog';
 import { MentionTextarea } from './MentionField';
+import { SmartImage } from './SmartImage';
 
 const STATUS_OPTIONS: { id: PlotStatus; label: string }[] = [
   { id: 'idea', label: '待构思' },
@@ -233,9 +239,15 @@ export const SceneWorkbenchModal: React.FC = () => {
       ...existingLinks,
       ...insp.links.filter((l) => !existingLinks.some((ex) => ex.url === l.url)),
     ];
+    const existingImages = card.images ?? [];
+    const mergedImages = [
+      ...existingImages,
+      ...insp.images.filter((img) => !existingImages.includes(img)),
+    ];
     updatePlotCard(card.id, {
       notes: nextNotes,
       links: mergedLinks,
+      images: mergedImages,
     });
     recordAdoption(insp.id, {
       projectName: data.meta.title || '当前作品',
@@ -246,7 +258,9 @@ export const SceneWorkbenchModal: React.FC = () => {
     });
     setInspPickerOpen(false);
     setInspQuery('');
-    notify(`已引入${label}「${insp.title || insp.content.slice(0, 12)}」`, 'success');
+    const addedImgCount = mergedImages.length - existingImages.length;
+    const imgTip = addedImgCount > 0 ? `（含 ${addedImgCount} 张图片）` : '';
+    notify(`已引入${label}「${insp.title || insp.content.slice(0, 12)}」${imgTip}`, 'success');
   };
 
   // Linked foreshadowings for this scene
@@ -1082,18 +1096,25 @@ export const SceneWorkbenchModal: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   {(card.images ?? []).map((img, idx) => {
                     const url = resolveAssetUrl(img);
+                    const external = isExternalImageUrl(img);
                     return (
                       <div
                         key={`${img}-${idx}`}
                         className="relative group w-24 h-20 rounded-xl overflow-hidden border"
                         style={{ borderColor: 'var(--border-ink)' }}
                       >
-                        <img
+                        <SmartImage
                           src={url}
                           alt="场景参考图"
+                          compact
                           onClick={() => setLightboxUrl(url)}
                           className="w-full h-full object-cover cursor-pointer"
                         />
+                        {external && (
+                          <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[9px] font-medium bg-black/60 text-white">
+                            外链
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1488,14 +1509,35 @@ export const SceneWorkbenchModal: React.FC = () => {
       {/* Image Lightbox */}
       {lightboxUrl && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-6 cursor-pointer"
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-black/80 p-6 cursor-pointer"
           onClick={() => setLightboxUrl(null)}
         >
-          <img
-            src={lightboxUrl}
-            alt="参考图大图"
-            className="max-w-full max-h-full rounded-2xl shadow-2xl object-contain"
-          />
+          <div
+            className="max-w-full max-h-[85vh] flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <SmartImage
+              src={lightboxUrl}
+              alt="参考图大图"
+              className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl object-contain min-w-[200px] min-h-[140px]"
+              onOpenExternal={(ext) => {
+                void openExternalLink(ext);
+              }}
+            />
+          </div>
+          {isExternalImageUrl(lightboxUrl) && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openExternalLink(lightboxUrl);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              在浏览器打开原图
+            </button>
+          )}
         </div>
       )}
     </div>
