@@ -144,12 +144,15 @@ export const VaultSwitcherModal: React.FC = () => {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={() => setVaultModalOpen(false)}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('我的书架', 'My books')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="paper-elevated rounded-2xl w-full max-w-[780px] h-[520px] overflow-hidden flex flex-col sm:flex-row"
+        className="paper-elevated rounded-2xl w-full max-w-[780px] h-[520px] max-h-[90vh] overflow-hidden flex flex-col sm:flex-row"
       >
-        {/* LEFT PANE: Recent / Known Vaults (Obsidian style) */}
+        {/* LEFT PANE: Recent / Known Books */}
         <div
           className="w-full sm:w-[295px] shrink-0 border-b sm:border-b-0 sm:border-r flex flex-col overflow-hidden"
           style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
@@ -157,7 +160,7 @@ export const VaultSwitcherModal: React.FC = () => {
           <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold tracking-wide">
-                {tr('我的作品库（Vaults）', 'My novels (vaults)')}
+                {tr('我的书架（作品列表）', 'My books')}
               </span>
               <span className="text-[11px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
                 {vaults.length}
@@ -171,7 +174,7 @@ export const VaultSwitcherModal: React.FC = () => {
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder={tr('筛选作品库或路径…', 'Filter novels or paths…')}
+                placeholder={tr('筛选书名或目录…', 'Filter books or paths…')}
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-lg text-xs outline-none"
                 style={{
                   background: 'var(--bg-canvas)',
@@ -187,10 +190,10 @@ export const VaultSwitcherModal: React.FC = () => {
               <div className="py-12 px-4 text-center text-xs" style={{ color: 'var(--text-faint)' }}>
                 {vaults.length === 0
                   ? tr(
-                      '暂无已记录的本地作品库，可在右侧新建或打开文件夹。',
-                      'No novels recorded yet. Create a new novel or open a folder on the right.'
+                      '暂无已记录的作品，可在右侧新建或打开作品文件夹。',
+                      'No books recorded yet. Create a new book or open a folder on the right.'
                     )
-                  : tr('未找到匹配的作品库', 'No matching novels found')}
+                  : tr('未找到匹配的作品', 'No matching books found')}
               </div>
             ) : (
               filteredVaults.map((v) => {
@@ -348,8 +351,8 @@ export const VaultSwitcherModal: React.FC = () => {
                 </h2>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   {tr(
-                    '每部长篇小说独立对应一个本地文件夹与 Git 仓库',
-                    'Each novel is stored in its own folder with independent branch history'
+                    '每部长篇小说独立对应一个文件夹，拥有专属剧情线与历史里程碑',
+                    'Each novel lives in its own folder with independent story branches and milestones'
                   )}
                 </p>
               </div>
@@ -376,7 +379,7 @@ export const VaultSwitcherModal: React.FC = () => {
               >
                 <div className="flex items-center justify-between">
                   <span className="font-serif-editorial font-semibold text-sm">
-                    {tr('创建新作品库', 'Create new novel')}
+                    {tr('新建作品', 'Create new book')}
                   </span>
                   <button
                     type="button"
@@ -471,11 +474,11 @@ export const VaultSwitcherModal: React.FC = () => {
                   <div className="flex items-start gap-3">
                     <FolderPlus className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
                     <div>
-                      <div className="text-sm font-semibold">{tr('创建新作品库', 'Create new novel')}</div>
+                      <div className="text-sm font-semibold">{tr('新建作品', 'Create new book')}</div>
                       <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                         {tr(
-                          '在指定位置新建独立作品文件夹，并自动初始化 Git 分支仓库。',
-                          'Create a dedicated novel folder and initialize branch history automatically.'
+                          '创建独立作品文件夹，自动开启多剧情线与历史里程碑记录。',
+                          'Create a dedicated novel folder with automatic branch & milestone tracking.'
                         )}
                       </p>
                     </div>
@@ -501,12 +504,12 @@ export const VaultSwitcherModal: React.FC = () => {
                       <FolderOpen className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-sage)' }} />
                       <div>
                         <div className="text-sm font-semibold">
-                          {tr('打开本地文件夹作为作品库', 'Open local folder as novel')}
+                          {tr('打开已有作品文件夹', 'Open existing book folder')}
                         </div>
                         <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                           {tr(
-                            '选择已有的墨枝作品目录，或把任意本地空文件夹初始化为新作品库。',
-                            'Open an existing InkBranch folder or initialize any empty folder as a new novel.'
+                            '选择已有的墨枝作品目录，或把任意本地空文件夹初始化为一部新作品。',
+                            'Open an existing InkBranch folder or initialize any empty folder as a new book.'
                           )}
                         </p>
                       </div>
@@ -537,7 +540,7 @@ export const VaultSwitcherModal: React.FC = () => {
                     <Sparkles className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-amber)' }} />
                     <div>
                       <div className="text-sm font-semibold">
-                        {tr('打开内置演示作品库', 'Open built-in demo novel')}
+                        {tr('打开内置演示作品', 'Open built-in demo book')}
                       </div>
                       <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                         {tr(

@@ -5,6 +5,7 @@ import {
   getChronologicalScenes,
   isSceneUnassigned,
 } from '../lib/storyAnalytics';
+import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { getVariantGroupMembers } from '../lib/textDiff';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
@@ -31,11 +32,12 @@ const DEFAULT_STATE_CATEGORIES_EN = ['Possessions', 'Secrets', 'Stance', 'Injuri
 
 export const SceneWorkbenchModal: React.FC = () => {
   const confirm = useConfirm();
-  const { isEn, tr } = useI18n();
+  const { locale, isEn, tr } = useI18n();
   const {
     repo,
     inspector,
     setInspector,
+    jumpToEntityFromScene,
     updatePlotCard,
     deletePlotCard,
     createSceneVariant,
@@ -333,6 +335,9 @@ export const SceneWorkbenchModal: React.FC = () => {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-5 backdrop-blur-[2px]"
       onClick={() => setInspector(null)}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr(`场景工作台：${card.title}`, `Scene workbench: ${card.title}`)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -362,7 +367,7 @@ export const SceneWorkbenchModal: React.FC = () => {
             })
           }
           onForkWhatIf={() =>
-            openWhatIfModal(card.title, `alt/${card.title.slice(0, 10) || 'branch'}`)
+            openWhatIfModal(card.title, suggestWhatIfBranchName(card.title, locale))
           }
           onRequestDelete={handleRequestDelete}
           onClose={() => setInspector(null)}
@@ -469,8 +474,8 @@ export const SceneWorkbenchModal: React.FC = () => {
             resolveAssetUrl={resolveAssetUrl}
             onToggleCharacter={toggleChar}
             onToggleWorldEntry={toggleWorld}
-            onInspectCharacter={(id) => setInspector({ kind: 'character', id })}
-            onInspectWorldEntry={(id) => setInspector({ kind: 'world', id })}
+            onInspectCharacter={(id) => jumpToEntityFromScene({ kind: 'character', id }, card.id)}
+            onInspectWorldEntry={(id) => jumpToEntityFromScene({ kind: 'world', id }, card.id)}
             onInspectScene={(id) => setInspector({ kind: 'plot', id })}
           />
         </div>

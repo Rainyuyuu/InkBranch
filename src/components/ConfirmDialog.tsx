@@ -44,14 +44,22 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         settle(false);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        settle(true);
+      } else if (e.key === 'Enter' && !dialog.danger) {
+        // 危险确认弹窗严禁裸 Enter 误触确认；普通确认保留快捷键便利
+        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+        if (activeTag !== 'BUTTON') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          settle(true);
+        }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [dialog, settle]);
 
   return (
@@ -62,6 +70,9 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
           className="fixed inset-0 z-[120] flex items-center justify-center p-4"
           style={{ background: 'rgba(15, 23, 42, 0.42)', backdropFilter: 'blur(4px)' }}
           onClick={() => settle(false)}
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={dialog.title || tr('请确认操作', 'Confirm action')}
         >
           <div
             className="paper-elevated w-full max-w-sm rounded-2xl p-5 space-y-4"
@@ -93,6 +104,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 onClick={() => settle(false)}
                 className="p-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
                 style={{ color: 'var(--text-faint)' }}
+                aria-label={tr('关闭', 'Close')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -100,6 +112,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
+                autoFocus={Boolean(dialog.danger)}
                 onClick={() => settle(false)}
                 className="px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition"
                 style={{ background: 'var(--bg-subtle)', color: 'var(--text-ink)' }}
@@ -108,7 +121,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
               </button>
               <button
                 type="button"
-                autoFocus
+                autoFocus={!dialog.danger}
                 onClick={() => settle(true)}
                 className="px-4 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer transition"
                 style={{

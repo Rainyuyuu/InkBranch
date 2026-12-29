@@ -30,7 +30,7 @@ const TABS: {
   { id: 'appearance', label: '外观与语言', enLabel: 'Appearance & language', icon: Palette },
   { id: 'novel', label: '当前作品信息', enLabel: 'Novel metadata', icon: BookText },
   { id: 'editor', label: '编辑与习惯', enLabel: 'Preferences', icon: SlidersHorizontal },
-  { id: 'data', label: '本地数据与 Git', enLabel: 'Data & versioning', icon: Database },
+  { id: 'data', label: '本地数据与版本', enLabel: 'Data & history', icon: Database },
   { id: 'shortcuts', label: '快捷键与关于', enLabel: 'Shortcuts & about', icon: Keyboard },
 ];
 
@@ -54,10 +54,13 @@ export const SettingsModal: React.FC = () => {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
       onClick={() => setSettingsOpen(false)}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('设置中心', 'Settings')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="paper-elevated rounded-2xl w-full max-w-[860px] h-[600px] overflow-hidden flex flex-col sm:flex-row"
+        className="paper-elevated rounded-2xl w-full max-w-[860px] h-[600px] max-h-[90vh] overflow-hidden flex flex-col sm:flex-row"
       >
         {/* Left Navigation */}
         <aside

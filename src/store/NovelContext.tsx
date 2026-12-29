@@ -11,6 +11,7 @@ import { createBlankNovel } from '../data/demoNovel';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
+import { formatBranchDisplayName } from '../lib/storyConstants';
 import {
   createCanvasFrameEntity,
   createChapterEntity,
@@ -111,6 +112,7 @@ export interface NovelDataContextValue {
   saveStatus: 'saved' | 'saving' | 'error';
   saveError: string | null;
   retrySave: () => Promise<void>;
+  flushSaveNow: () => Promise<void>;
 
   // Data mutations (auto-saved to working directory)
   updateNovel: (updater: (prev: NovelData) => NovelData) => void;
@@ -278,7 +280,7 @@ function saveVaultsList(list: VaultRecord[]): void {
 }
 
 const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { settings, tr } = useSettings();
+  const { settings, locale, tr } = useSettings();
   const { notify, setInspector } = useWorkbenchUIActions();
 
   const trRef = useRef(tr);
@@ -534,6 +536,16 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     await executeSaveNow(cur.projectPath, cur.data);
   }, [executeSaveNow]);
 
+  const flushSaveNow = useCallback(async () => {
+    if (pendingSaveRef.current || pendingEvalSaveRef.current) {
+      await flushPendingSave();
+      return;
+    }
+    const cur = repoRef.current;
+    if (!cur) return;
+    await executeSaveNow(cur.projectPath, cur.data);
+  }, [executeSaveNow, flushPendingSave]);
+
   // 浏览器 beforeunload & 卸载兜底保存
   useEffect(() => {
     const onBeforeUnload = () => {
@@ -737,7 +749,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         }
         notify(
           trRef.current(
-            `已派生同分异构场景「${createdCard.title}」`,
+            `已新建同场多版场景「${createdCard.title}」`,
             `Created scene variant "${createdCard.title}"`
           ),
           'success'
@@ -754,7 +766,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       const labelB = trRef.current('版本 2', 'Variant 2');
       updateNovel((d) => mutateLinkSceneAsVariant(d, sceneIdA, sceneIdB, labelA, labelB));
       notify(
-        trRef.current('已关联为同分异构场景组', 'Linked as scene variants'),
+        trRef.current('已关联为同场多版', 'Linked as scene variants'),
         'success'
       );
     },
@@ -765,7 +777,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     (sceneId: string) => {
       updateNovel((d) => mutateUnlinkSceneVariant(d, sceneId));
       notify(
-        trRef.current('已解除同分异构关联', 'Unlinked from variant group'),
+        trRef.current('已移出同场多版组', 'Unlinked from variant group'),
         'info'
       );
     },
@@ -1149,10 +1161,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         setSaveStatus('saved');
         setSaveError(null);
         setInspector(null);
+        const branchLabel = formatBranchDisplayName(snap.currentBranch, locale);
         notify(
           tr(
-            `已创建并切换至平行剧情线「${snap.currentBranch}」`,
-            `Created and switched to branch "${snap.currentBranch}"`
+            `已创建并切换至平行剧情线「${branchLabel}」`,
+            `Created and switched to branch "${branchLabel}"`
           ),
           'success'
         );
@@ -1179,16 +1192,19 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       const freshCur = repoRef.current;
       if (!freshCur || freshCur.currentBranch === branchName) return;
 
+      const prevBranchName = freshCur.currentBranch;
+      const prevWasDirty = freshCur.isDirty;
       const targetBranch = freshCur.branches.find((b) => b.name === branchName);
-      const cachedTargetData = targetBranch?.commitHash
-        ? refDataCacheRef.current.get(cacheKeyFor(freshCur.projectPath, targetBranch.commitHash))
-        : undefined;
+      const cachedTargetData =
+        targetBranch?.commitHash && !targetBranch.hasDraft
+          ? refDataCacheRef.current.get(cacheKeyFor(freshCur.projectPath, targetBranch.commitHash))
+          : undefined;
 
       const startEpoch = editEpochRef.current;
       const didOptimisticSwap = Boolean(cachedTargetData && targetBranch);
 
       if (didOptimisticSwap && cachedTargetData && targetBranch) {
-        // 零延迟乐观切换：瞬间渲染目标分支，后端同步完成真实 git checkout（~35ms）
+        // 零延迟乐观切换（仅当目标分支无独立草稿时）：瞬间渲染目标分支，后端同步完成切换并自动暂存原分支草稿
         const optimisticSnap: RepoSnapshot = {
           ...freshCur,
           currentBranch: branchName,
@@ -1197,6 +1213,12 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           branches: freshCur.branches.map((b) => ({
             ...b,
             isCurrent: b.name === branchName,
+            hasDraft:
+              b.name === prevBranchName
+                ? !discardChangesFlag && prevWasDirty
+                : b.name === branchName
+                  ? false
+                  : b.hasDraft,
           })),
           commits: freshCur.commits.map((c) => ({
             ...c,
@@ -1235,13 +1257,41 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
               snap.currentBranch !== branchName ||
               snap.isDirty)
           ) {
-            // 仅在磁盘真实状态与乐观预测不一致时才更新，避免多余二次重绘
             setRepo(snap);
           }
-          notify(
-            tr(`已切换至剧情线「${branchName}」`, `Switched to branch "${branchName}"`),
-            'info'
-          );
+
+          const prevLabel = formatBranchDisplayName(prevBranchName, locale);
+          const nextLabel = formatBranchDisplayName(branchName, locale);
+          if (prevWasDirty && !discardChangesFlag && snap.isDirty) {
+            notify(
+              tr(
+                `已自动保留「${prevLabel}」草稿，并恢复「${nextLabel}」的未存快照草稿`,
+                `Stashed "${prevLabel}" draft and restored unsaved draft on "${nextLabel}"`
+              ),
+              'info'
+            );
+          } else if (prevWasDirty && !discardChangesFlag) {
+            notify(
+              tr(
+                `已自动保留「${prevLabel}」草稿，并切换至「${nextLabel}」`,
+                `Auto-saved draft on "${prevLabel}" and switched to "${nextLabel}"`
+              ),
+              'info'
+            );
+          } else if (snap.isDirty) {
+            notify(
+              tr(
+                `已切换至「${nextLabel}」（已恢复上次未存快照的草稿）`,
+                `Switched to "${nextLabel}" (restored working draft)`
+              ),
+              'info'
+            );
+          } else {
+            notify(
+              tr(`已切换至剧情线「${nextLabel}」`, `Switched to branch "${nextLabel}"`),
+              'info'
+            );
+          }
         } catch (err) {
           if (didOptimisticSwap && editEpochRef.current === startEpoch) {
             setRepo(freshCur);
@@ -1280,8 +1330,9 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       try {
         const snap = await repoClient.deleteBranch(cur.projectPath, branchName);
         setRepo(snap);
+        const delLabel = formatBranchDisplayName(branchName, locale);
         notify(
-          tr(`已删除剧情线「${branchName}」`, `Deleted branch "${branchName}"`),
+          tr(`已删除剧情线「${delLabel}」`, `Deleted branch "${delLabel}"`),
           'info'
         );
       } catch (err) {
@@ -1421,7 +1472,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         rememberVault(snap);
         setInspector(null);
         const title = snap.data.meta.title || snap.projectName;
-        notify(tr(`已打开作品库：《${title}》`, `Opened project: ${title}`), 'success');
+        notify(tr(`已打开作品：《${title}》`, `Opened book: ${title}`), 'success');
         return true;
       }
       return false;
@@ -1456,8 +1507,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           setInspector(null);
           notify(
             tr(
-              `已创建新作品库《${blank.meta.title}》并初始化 Git 仓库`,
-              `Created project "${blank.meta.title}" and initialized repository`
+              `已创建新作品《${blank.meta.title}》`,
+              `Created book "${blank.meta.title}"`
             ),
             'success'
           );
@@ -1485,15 +1536,15 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         setInspector(null);
         notify(
           tr(
-            `已新建作品库《${cleanTitle}》并初始化 Git 仓库`,
-            `Created project "${cleanTitle}" and initialized repository`
+            `已新建作品《${cleanTitle}》`,
+            `Created book "${cleanTitle}"`
           ),
           'success'
         );
         return true;
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
-        notify(tr(`创建作品库失败：${errMsg}`, `Failed to create project: ${errMsg}`), 'error');
+        notify(tr(`创建作品失败：${errMsg}`, `Failed to create book: ${errMsg}`), 'error');
         return false;
       }
     },
@@ -1518,14 +1569,14 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         rememberVault(snap);
         setInspector(null);
         const title = snap.data.meta.title || snap.projectName;
-        notify(tr(`已切换作品库：《${title}》`, `Switched project: ${title}`), 'info');
+        notify(tr(`已切换作品：《${title}》`, `Switched book: ${title}`), 'info');
         return true;
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         notify(
           tr(
-            `无法打开该作品库（可能目录已移动或删除）：${errMsg}`,
-            `Could not open project (folder may have been moved or deleted): ${errMsg}`
+            `无法打开该作品（可能目录已移动或删除）：${errMsg}`,
+            `Could not open book (folder may have been moved or deleted): ${errMsg}`
           ),
           'error'
         );
@@ -1558,8 +1609,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       setInspector(null);
       notify(
         tr(
-          `已切换至演示作品库：《${snap.data.meta.title}》`,
-          `Switched to demo project: ${snap.data.meta.title}`
+          `已切换至演示作品：《${snap.data.meta.title}》`,
+          `Switched to demo book: ${snap.data.meta.title}`
         ),
         'info'
       );
@@ -1666,6 +1717,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       saveStatus,
       saveError,
       retrySave,
+      flushSaveNow,
       updateNovel,
       canUndo,
       canRedo,
@@ -1752,6 +1804,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       saveStatus,
       saveError,
       retrySave,
+      flushSaveNow,
       updateNovel,
       canUndo,
       canRedo,

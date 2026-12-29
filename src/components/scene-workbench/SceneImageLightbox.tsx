@@ -1,5 +1,5 @@
-import React from 'react';
-import { ExternalLink } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { ExternalLink, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import { isExternalImageUrl } from '../../types/inspiration';
 import { SmartImage } from '../SmartImage';
@@ -16,12 +16,30 @@ export const SceneImageLightbox: React.FC<SceneImageLightboxProps> = ({
   onOpenExternal,
 }) => {
   const { tr } = useI18n();
+
+  useEffect(() => {
+    if (!url) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [url, onClose]);
+
   if (!url) return null;
 
   return (
     <div
       className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-black/80 p-6 cursor-pointer"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('参考图大图预览', 'Reference image preview')}
     >
       <div
         className="max-w-full max-h-[85vh] flex items-center justify-center"
@@ -36,19 +54,28 @@ export const SceneImageLightbox: React.FC<SceneImageLightboxProps> = ({
           }}
         />
       </div>
-      {isExternalImageUrl(url) && (
+      <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        {isExternalImageUrl(url) && (
+          <button
+            type="button"
+            onClick={() => {
+              void onOpenExternal(url);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            {tr('在浏览器打开原图', 'Open original image in browser')}
+          </button>
+        )}
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            void onOpenExternal(url);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
+          onClick={onClose}
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs bg-white/15 text-white hover:bg-white/25 cursor-pointer transition"
         >
-          <ExternalLink className="w-3.5 h-3.5" />
-          {tr('在浏览器打开原图', 'Open original image in browser')}
+          <X className="w-3.5 h-3.5" />
+          {tr('关闭预览', 'Close preview')}
         </button>
-      )}
+      </div>
     </div>
   );
 };

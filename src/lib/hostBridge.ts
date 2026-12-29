@@ -52,3 +52,17 @@ export function isRunningInObsidian(): boolean {
   const obs = getObsidianHost();
   return Boolean(api?.isObsidian || obs?.isObsidian);
 }
+
+/**
+ * In Obsidian, returns true only when InkBranch is the currently active view
+ * (checked via the official `workspace.getActiveViewOfType`, never the deprecated `activeLeaf`).
+ * Outside Obsidian, returns true.
+ */
+export function isObsidianViewActive(): boolean {
+  const obs = getObsidianHost();
+  if (!obs) return true;
+  if (typeof obs.isActiveView === 'function') {
+    return obs.isActiveView();
+  }
+  return true;
+}

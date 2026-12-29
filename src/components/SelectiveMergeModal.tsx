@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { computeSemanticDiff } from '../lib/diffEngine';
+import { formatBranchDisplayName } from '../lib/storyConstants';
 import { useI18n } from '../store/SettingsContext';
 import type { NovelData } from '../types/novel';
 
@@ -38,6 +39,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
   onConfirm,
 }) => {
   const { locale, tr } = useI18n();
+  const curLabel = formatBranchDisplayName(currentBranch, locale);
+  const srcLabel = formatBranchDisplayName(sourceBranch, locale);
 
   const diff = useMemo(
     () => computeSemanticDiff(currentData, sourceData, locale),
@@ -50,8 +53,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
   const [modifiedChoice, setModifiedChoice] = useState<Record<string, ChoiceModified>>({});
   const [commitMsg, setCommitMsg] = useState(() =>
     tr(
-      `挑拣合并：从「${sourceBranch}」采纳选定剧情至「${currentBranch}」`,
-      `Selective merge: adopt selected changes from "${sourceBranch}" into "${currentBranch}"`
+      `挑拣合并：从「${srcLabel}」采纳选定剧情至「${curLabel}」`,
+      `Selective merge: adopt selected changes from "${srcLabel}" into "${curLabel}"`
     )
   );
   const [submitting, setSubmitting] = useState(false);
@@ -136,8 +139,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         const dup = clone(item.after);
         dup.id = `${dup.id}-from-${sourceBranch.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString(36)}`;
         dup.title = tr(
-          `${dup.title}（来自 ${sourceBranch}）`,
-          `${dup.title} (from ${sourceBranch})`
+          `${dup.title}（来自 ${srcLabel}）`,
+          `${dup.title} (from ${srcLabel})`
         );
         dup.position = { x: dup.position.x + 40, y: dup.position.y + 40 };
         next.plotCards.push(dup);
@@ -283,7 +286,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                   className="text-[10px] px-1.5 py-0.5 rounded"
                   style={{ background: 'var(--accent-sage-soft)', color: 'var(--accent-sage)' }}
                 >
-                  {tr(`${sourceBranch} 新增`, `Added in ${sourceBranch}`)}
+                  {tr(`${srcLabel} 新增`, `Added in ${srcLabel}`)}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -345,7 +348,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                       color: choice === 'current' ? '#fff' : 'var(--text-muted)',
                     }}
                   >
-                    {tr(`保留 ${currentBranch}`, `Keep ${currentBranch}`)}
+                    {tr(`保留 ${curLabel}`, `Keep ${curLabel}`)}
                   </button>
                   <button
                     onClick={() => setModifiedChoice((p) => ({ ...p, [k]: 'incoming' }))}
@@ -356,7 +359,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                       color: choice === 'incoming' ? '#fff' : 'var(--text-muted)',
                     }}
                   >
-                    {tr(`采纳 ${sourceBranch}`, `Use ${sourceBranch}`)}
+                    {tr(`采纳 ${srcLabel}`, `Use ${srcLabel}`)}
                   </button>
                   {allowBoth && (
                     <button
@@ -386,8 +389,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                         style={{ color: 'var(--accent-indigo)' }}
                       >
                         {tr(
-                          `当前（${currentBranch}）· ${c.label}`,
-                          `Current (${currentBranch}) · ${c.label}`
+                          `当前（${curLabel}）· ${c.label}`,
+                          `Current (${curLabel}) · ${c.label}`
                         )}
                       </div>
                       <div className="line-clamp-3" style={{ color: 'var(--text-muted)' }}>
@@ -400,8 +403,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                         style={{ color: 'var(--accent-vermilion)' }}
                       >
                         {tr(
-                          `对方（${sourceBranch}）· ${c.label}`,
-                          `Incoming (${sourceBranch}) · ${c.label}`
+                          `对方（${srcLabel}）· ${c.label}`,
+                          `Incoming (${srcLabel}) · ${c.label}`
                         )}
                       </div>
                       <div className="line-clamp-3" style={{ color: 'var(--text-ink)' }}>
@@ -489,8 +492,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
             <h3 className="font-serif-editorial font-bold text-base flex items-center gap-2">
               <GitMerge className="w-4 h-4" style={{ color: 'var(--accent-sage)' }} />
               {tr(
-                `可视化挑拣合并：${sourceBranch} → ${currentBranch}`,
-                `Selective merge: ${sourceBranch} → ${currentBranch}`
+                `可视化挑拣合并：${srcLabel} → ${curLabel}`,
+                `Selective merge: ${srcLabel} → ${curLabel}`
               )}
             </h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>

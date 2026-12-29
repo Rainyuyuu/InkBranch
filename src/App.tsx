@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Feather } from 'lucide-react';
+import { Feather, X } from 'lucide-react';
 import { BranchesView } from './components/BranchesView';
 import { ChaptersView } from './components/ChaptersView';
 import { CharactersView } from './components/CharactersView';
@@ -24,18 +24,21 @@ import { WhatIfModal } from './components/shell/WhatIfModal';
 import { WorkspaceSidebar } from './components/shell/WorkspaceSidebar';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 import { WorldView } from './components/WorldView';
-import { isRunningInObsidian } from './lib/hostBridge';
+import { isObsidianViewActive, isRunningInObsidian } from './lib/hostBridge';
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
 import { NovelProvider, useNovelData, useWorkbenchUI } from './store/NovelContext';
 import { SettingsProvider, useI18n, useSettings } from './store/SettingsContext';
 
 const ToastBanner: React.FC = () => {
-  const { toast } = useWorkbenchUI();
+  const { tr } = useI18n();
+  const { toast, dismissToast } = useWorkbenchUI();
   if (!toast) return null;
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-[90] px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-lg"
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+      className="fixed bottom-5 right-5 z-[90] max-w-md flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-lg"
       style={{
         background:
           toast.tone === 'error'
@@ -45,22 +48,37 @@ const ToastBanner: React.FC = () => {
               : 'var(--accent-indigo)',
       }}
     >
-      {toast.text}
+      <span className="leading-relaxed break-words">{toast.text}</span>
+      <button
+        type="button"
+        onClick={dismissToast}
+        className="p-0.5 rounded-md hover:bg-white/20 cursor-pointer shrink-0 transition"
+        aria-label={tr('关闭提示', 'Dismiss notification')}
+        title={tr('关闭提示', 'Dismiss')}
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };
 
 const WorkbenchShell: React.FC = () => {
   const { tr } = useI18n();
-  const { settings, toggleSidebar, setSettingsOpen } = useSettings();
-  const { openQuickCapture, closeQuickCapture } = useInspirations();
-  const { repo, loading, undo, redo } = useNovelData();
+  const { settings, settingsOpen, toggleSidebar, setSettingsOpen } = useSettings();
+  const { quickModalOpen, openQuickCapture, closeQuickCapture } = useInspirations();
+  const { repo, loading, undo, redo, flushSaveNow } = useNovelData();
   const {
     viewMode,
     setViewMode,
+    inspector,
     setInspector,
+    vaultModalOpen,
     setVaultModalOpen,
+    whatIfSeed,
     closeWhatIfModal,
+    variantCompare,
+    closeVariantCompare,
+    notify,
   } = useWorkbenchUI();
 
   const [commitModalOpen, setCommitModalOpen] = useState(false);
@@ -94,20 +112,49 @@ const WorkbenchShell: React.FC = () => {
     return () => window.removeEventListener('inkbranch:open-quick-inspiration', onObsQuick);
   }, [openQuickCapture]);
 
-  // Global keyboard shortcuts: Ctrl+Shift+N, Ctrl+K, Ctrl+\, Ctrl+,, Ctrl+S, Ctrl+Z/Y, Ctrl+1..7, Esc
+  // Scoped keyboard shortcuts:
+  // In Obsidian, ONLY handle shortcuts when InkBranch is the active view (via workspace.getActiveViewOfType)
+  // AND focus is not inside another Obsidian pane, sidebar input, or native Obsidian modal.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+
+      const shellEl = shellRef.current;
+      const targetNode = e.target as Node | null;
+      const targetEl = e.target as HTMLElement | null;
+
+      if (isObsidian) {
+        if (!isObsidianViewActive()) return;
+        // Never hijack keys if an Obsidian native modal/command-palette/prompt is open above us
+        const targetInShell = Boolean(shellEl && targetNode && shellEl.contains(targetNode));
+        if (!targetInShell) {
+          const isBodyOrDoc =
+            !targetNode || targetNode === document.body || targetNode === document.documentElement;
+          if (!isBodyOrDoc) return;
+          if (document.querySelector('.modal-container, .prompt')) return;
+        }
+      }
+
       const mod = e.ctrlKey || e.metaKey;
-      const target = e.target as HTMLElement | null;
-      const isTextInput =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable);
+      const isTextInput = Boolean(
+        targetEl &&
+          (targetEl.tagName === 'INPUT' ||
+            targetEl.tagName === 'TEXTAREA' ||
+            targetEl.isContentEditable)
+      );
 
       if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         openQuickCapture();
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        setCommitModalOpen(true);
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 's') {
+        // Ctrl+S 符合写作者直觉：立即落盘并轻提示“已自动保存”，不再弹出里程碑弹窗打断心流
+        e.preventDefault();
+        void flushSaveNow().then(() => {
+          notify(tr('当前改动已自动保存', 'Changes saved automatically'), 'success');
+        });
       } else if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
@@ -117,9 +164,6 @@ const WorkbenchShell: React.FC = () => {
       } else if (mod && e.key === ',') {
         e.preventDefault();
         setSettingsOpen(true);
-      } else if (mod && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        setCommitModalOpen(true);
       } else if (mod && !isTextInput && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
@@ -137,29 +181,68 @@ const WorkbenchShell: React.FC = () => {
           setViewMode(NAV_ITEMS[idx].id);
         }
       } else if (e.key === 'Escape') {
-        setSearchOpen(false);
-        setBranchMenuOpen(false);
-        setSettingsOpen(false);
-        setVaultModalOpen(false);
-        setCommitModalOpen(false);
-        closeWhatIfModal();
-        closeQuickCapture();
-        setInspector(null);
+        // 严格单层弹窗栈：每次 Esc 仅关闭最顶层一个浮窗，最后才关闭场景工作台/侧边详情
+        if (branchMenuOpen) {
+          e.preventDefault();
+          setBranchMenuOpen(false);
+        } else if (searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+        } else if (commitModalOpen) {
+          e.preventDefault();
+          setCommitModalOpen(false);
+        } else if (whatIfSeed) {
+          e.preventDefault();
+          closeWhatIfModal();
+        } else if (quickModalOpen) {
+          e.preventDefault();
+          closeQuickCapture();
+        } else if (variantCompare) {
+          e.preventDefault();
+          closeVariantCompare();
+        } else if (settingsOpen) {
+          e.preventDefault();
+          setSettingsOpen(false);
+        } else if (vaultModalOpen) {
+          e.preventDefault();
+          setVaultModalOpen(false);
+        } else if (mobileDrawerOpen) {
+          e.preventDefault();
+          setMobileDrawerOpen(false);
+        } else if (inspector) {
+          e.preventDefault();
+          setInspector(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    branchMenuOpen,
     closeQuickCapture,
+    closeVariantCompare,
     closeWhatIfModal,
+    commitModalOpen,
+    flushSaveNow,
+    inspector,
+    isObsidian,
+    mobileDrawerOpen,
+    notify,
     openQuickCapture,
+    quickModalOpen,
     redo,
+    searchOpen,
     setInspector,
     setSettingsOpen,
     setVaultModalOpen,
     setViewMode,
+    settingsOpen,
     toggleSidebar,
+    tr,
     undo,
+    variantCompare,
+    vaultModalOpen,
+    whatIfSeed,
   ]);
 
   if (loading) {
@@ -203,6 +286,7 @@ const WorkbenchShell: React.FC = () => {
           <MobileTopBar
             onOpenDrawer={() => setMobileDrawerOpen(true)}
             onOpenCommitModal={() => setCommitModalOpen(true)}
+            onOpenSearch={() => setSearchOpen(true)}
           />
         )}
 

@@ -98,10 +98,15 @@ export const SceneVariantCompareModal: React.FC = () => {
   useEffect(() => {
     if (!variantCompare) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeVariantCompare();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeVariantCompare();
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [variantCompare, closeVariantCompare]);
 
   const actMap = useMemo(() => new Map((data?.acts ?? []).map((a) => [a.id, a])), [data?.acts]);
@@ -187,6 +192,9 @@ export const SceneVariantCompareModal: React.FC = () => {
     <div
       className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 p-3 sm:p-6 backdrop-blur-[3px]"
       onClick={closeVariantCompare}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('同场多版对照台', 'Scene variants comparator')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -210,7 +218,7 @@ export const SceneVariantCompareModal: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="font-serif-editorial font-bold text-sm sm:text-base truncate">
-                  {tr('同分异构场景对照台', 'Scene isomer comparator')}
+                  {tr('同场多版对照台', 'Scene variants comparator')}
                 </h2>
                 <span
                   className="px-2 py-0.5 rounded-full text-[11px] font-medium"
@@ -219,7 +227,7 @@ export const SceneVariantCompareModal: React.FC = () => {
                     color: 'var(--accent-amber)',
                   }}
                 >
-                  {tr(`共 ${groupCards.length} 个变体`, `${groupCards.length} variants`)}
+                  {tr(`共 ${groupCards.length} 个版本`, `${groupCards.length} variants`)}
                 </span>
               </div>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>

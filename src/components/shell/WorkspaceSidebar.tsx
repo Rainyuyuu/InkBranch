@@ -1,12 +1,13 @@
 import React from 'react';
 import {
   AlertTriangle,
+  BookmarkCheck,
+  Check,
   ChevronsUpDown,
   Download,
   Feather,
   FolderKanban,
   GitBranch,
-  GitCommitHorizontal,
   Loader2,
   Moon,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { isSceneUnassigned } from '../../lib/storyAnalytics';
+import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
 import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
 import { useI18n, useSettings } from '../../store/SettingsContext';
@@ -52,7 +54,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onOpenCommitModal,
   onOpenSearch,
 }) => {
-  const { isEn, tr } = useI18n();
+  const { locale, isEn, tr } = useI18n();
   const { settings, isDark, cycleLightDark, toggleSidebar, setSettingsOpen } = useSettings();
   const { items: inspirations, openQuickCapture } = useInspirations();
   const {
@@ -113,8 +115,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               className="w-9 h-9 rounded-xl flex items-center justify-center text-white cursor-pointer shadow-sm transition hover:opacity-90"
               style={{ background: 'var(--accent-indigo)' }}
               title={tr(
-                `《${data.meta.title}》· 点击切换作品库`,
-                `"${data.meta.title}" · Click to switch novel vault`
+                `《${data.meta.title}》· 点击切换作品`,
+                `"${data.meta.title}" · Click to switch book`
               )}
             >
               <Feather className="w-4 h-4" />
@@ -135,7 +137,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               type="button"
               onClick={() => setVaultModalOpen(true)}
               className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--bg-hover)] transition cursor-pointer text-left"
-              title={tr('点击切换或管理本地作品库（Vault）', 'Switch or manage novel vaults')}
+              title={tr('点击切换或管理我的作品（书架）', 'Switch or manage books')}
             >
               <div
                 className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 shadow-xs"
@@ -151,7 +153,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   <ChevronsUpDown className="w-3 h-3 shrink-0 opacity-45" />
                 </div>
                 <div className="text-[10px] truncate" style={{ color: 'var(--text-faint)' }}>
-                  {repo.projectPath ? repo.projectName : tr('演示作品库', 'Demo vault')}
+                  {repo.projectPath ? repo.projectName : tr('演示作品', 'Demo book')}
                 </div>
               </div>
             </button>
@@ -179,17 +181,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               onClick={onOpenCommitModal}
               className="relative w-9 h-9 rounded-xl flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
               style={{
-                color: repo.isDirty ? 'var(--accent-vermilion)' : 'var(--accent-indigo)',
+                color: 'var(--accent-indigo)',
               }}
               title={
                 repo.isDirty
                   ? tr(
-                      `当前分支 ${repo.currentBranch}（有未提交改动，点击提交快照）`,
-                      `Current branch ${repo.currentBranch} (uncommitted changes — click to commit)`
+                      `当前剧情线 ${formatBranchDisplayName(repo.currentBranch, locale)}（草稿已自动保存，点击存里程碑快照）`,
+                      `Current branch ${formatBranchDisplayName(repo.currentBranch, locale)} (auto-saved draft — click to save milestone)`
                     )
                   : tr(
-                      `当前分支 ${repo.currentBranch}（已同步）`,
-                      `Current branch ${repo.currentBranch} (synced)`
+                      `当前剧情线 ${formatBranchDisplayName(repo.currentBranch, locale)}（已存最新里程碑）`,
+                      `Current branch ${formatBranchDisplayName(repo.currentBranch, locale)} (up to date with milestone)`
                     )
               }
             >
@@ -197,7 +199,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               {repo.isDirty && (
                 <span
                   className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
-                  style={{ background: 'var(--accent-vermilion)' }}
+                  style={{ background: 'var(--accent-amber)' }}
                 />
               )}
             </button>
@@ -240,9 +242,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <button
                 type="button"
                 onClick={onToggleBranchMenu}
-                className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-mono-code font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] min-w-0 flex-1"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] min-w-0 flex-1"
                 style={{ color: 'var(--text-ink)' }}
-                title={tr('切换平行剧情分支', 'Switch story branch')}
+                title={tr('切换平行剧情线', 'Switch story branch')}
               >
                 {switchingBranch ? (
                   <Loader2
@@ -254,26 +256,31 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{
                       background: repo.isDirty
-                        ? 'var(--accent-vermilion)'
+                        ? 'var(--accent-amber)'
                         : 'var(--accent-sage)',
                     }}
                   />
                 )}
-                <span className="truncate">{switchingBranch || repo.currentBranch}</span>
+                <span className="truncate">
+                  {formatBranchDisplayName(switchingBranch || repo.currentBranch, locale)}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenCommitModal}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition shrink-0"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition shrink-0 hover:opacity-90"
                 style={{
-                  background: repo.isDirty ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
-                  color: repo.isDirty ? '#fff' : 'var(--text-muted)',
+                  background: repo.isDirty ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
+                  color: repo.isDirty ? 'var(--accent-text)' : 'var(--text-muted)',
                 }}
-                title={tr('提交当前大纲快照 (Ctrl+S)', 'Commit outline snapshot (Ctrl+S)')}
+                title={tr(
+                  '草稿已自动保存 · 点击存里程碑快照 (Ctrl+Shift+S)',
+                  'Auto-saved · Save milestone snapshot (Ctrl+Shift+S)'
+                )}
               >
-                <GitCommitHorizontal className="w-3 h-3" />
-                <span>{repo.isDirty ? tr('提交', 'Commit') : tr('已同步', 'Synced')}</span>
+                <BookmarkCheck className="w-3 h-3" />
+                <span>{tr('存里程碑', 'Milestone')}</span>
               </button>
 
               <BranchSwitcherMenu
@@ -283,8 +290,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               />
             </div>
 
-            {/* Save error warning if disk write failed */}
-            {saveStatus === 'error' && (
+            {/* Auto-save reassurance or error retry */}
+            {saveStatus === 'error' ? (
               <button
                 type="button"
                 onClick={() => {
@@ -300,6 +307,30 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>{tr('未保存 · 点此重试', 'Unsaved · Click to retry')}</span>
               </button>
+            ) : (
+              <div
+                className="flex items-center justify-between px-2 text-[10.5px]"
+                style={{ color: 'var(--text-faint)' }}
+              >
+                <span className="inline-flex items-center gap-1">
+                  {saveStatus === 'saving' ? (
+                    <>
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                      {tr('正在自动保存…', 'Auto-saving…')}
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-2.5 h-2.5" style={{ color: 'var(--accent-sage)' }} />
+                      {tr('草稿已自动保存', 'Draft auto-saved')}
+                    </>
+                  )}
+                </span>
+                {repo.isDirty && (
+                  <span style={{ color: 'var(--accent-amber)' }}>
+                    {tr('有新变动', 'New edits')}
+                  </span>
+                )}
+              </div>
             )}
 
             {/* Search trigger */}
@@ -526,7 +557,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 onClick={() => setVaultModalOpen(true)}
                 className="w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
                 style={{ color: 'var(--text-muted)' }}
-                title={tr('作品库（Vault）', 'Novel vaults')}
+                title={tr('书架 / 切换作品', 'Books / switch novel')}
               >
                 <FolderKanban className="w-4 h-4" />
               </button>
@@ -560,10 +591,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 onClick={() => setVaultModalOpen(true)}
                 className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-hover)] cursor-pointer transition"
                 style={{ color: 'var(--text-muted)' }}
-                title={tr('切换 / 新建本地作品库', 'Switch or create novel vault')}
+                title={tr('切换 / 新建作品（书架）', 'Switch or create book')}
               >
                 <FolderKanban className="w-3.5 h-3.5" />
-                <span>{tr('作品库', 'Vaults')}</span>
+                <span>{tr('书架', 'Books')}</span>
               </button>
               <div className="flex items-center gap-0.5">
                 <button

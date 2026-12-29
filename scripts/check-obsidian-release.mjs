@@ -119,6 +119,12 @@ if (/detachLeavesOfType\s*\(/.test(mainTsx)) {
   pass('obsidian/main.tsx 未调用 detachLeavesOfType');
 }
 
+if (/\bactiveLeaf\b/.test(mainTsx)) {
+  fail('obsidian/main.tsx 使用了已废弃的 workspace.activeLeaf，请改用 getActiveViewOfType');
+} else {
+  pass('obsidian/main.tsx 未使用已废弃的 workspace.activeLeaf');
+}
+
 const cmdIdMatches = [...mainTsx.matchAll(/addCommand\s*\(\s*\{[\s\S]*?id\s*:\s*['"`]([^'"`]+)['"`]/g)];
 const badCmdIds = cmdIdMatches
   .map((m) => m[1])

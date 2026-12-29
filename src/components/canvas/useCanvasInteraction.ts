@@ -483,10 +483,18 @@ export function useCanvasInteraction({
   );
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
       const delta = e.deltaY > 0 ? -0.07 : 0.07;
       setZoom((z) => clampZoom(z + delta, CANVAS_MIN_ZOOM, CANVAS_MAX_ZOOM));
+    } else {
+      // 普通滚轮或触控板双指滑动直接平移画布（按住 Shift 滚轮可横向移动）
+      const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
+      setPan((p) => ({
+        x: p.x - dx,
+        y: p.y - dy,
+      }));
     }
   }, []);
 

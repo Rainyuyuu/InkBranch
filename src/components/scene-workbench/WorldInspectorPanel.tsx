@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ImagePlus, MapPin, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ImagePlus, MapPin, Plus, Trash2, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import { isExternalImageUrl } from '../../types/inspiration';
 import type { NovelData, WorldEntry } from '../../types/novel';
@@ -11,6 +11,8 @@ export interface WorldInspectorPanelProps {
   entry: WorldEntry;
   data: NovelData;
   inputStyle: React.CSSProperties;
+  returnSceneTitle?: string;
+  onReturnToScene?: () => void;
   resolveAssetUrl: (ref: string | undefined) => string;
   uploadAsset: (file: File) => Promise<string | null>;
   onUpdateWorldEntry: (id: string, patch: Partial<WorldEntry>) => void;
@@ -22,6 +24,8 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
   entry,
   data,
   inputStyle,
+  returnSceneTitle,
+  onReturnToScene,
   resolveAssetUrl,
   uploadAsset,
   onUpdateWorldEntry,
@@ -57,9 +61,26 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
 
   return (
     <aside
-      className="w-[410px] shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
+      className="w-full sm:w-[410px] max-w-full shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
       style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-elevated)' }}
     >
+      {returnSceneTitle && onReturnToScene && (
+        <button
+          type="button"
+          onClick={onReturnToScene}
+          className="px-4 py-2 border-b flex items-center gap-1.5 text-xs font-medium cursor-pointer transition hover:opacity-90 shrink-0 text-left"
+          style={{
+            background: 'var(--accent-indigo-soft)',
+            borderColor: 'var(--border-ink)',
+            color: 'var(--accent-text)',
+          }}
+        >
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
+            {tr(`返回场景《${returnSceneTitle}》`, `Back to scene "${returnSceneTitle}"`)}
+          </span>
+        </button>
+      )}
       <div
         className="px-5 py-3.5 border-b flex items-center justify-between"
         style={{ borderColor: 'var(--border-ink)' }}

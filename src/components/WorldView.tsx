@@ -34,11 +34,18 @@ export const WorldView: React.FC = () => {
   } = useNovel();
 
   const [subMode, setSubMode] = useState<'cards' | 'map'>('cards');
+  const [mobileMapPane, setMobileMapPane] = useState<'canvas' | 'pins'>('canvas');
   const [catFilter, setCatFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [activeMapEntryId, setActiveMapEntryId] = useState<string | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
-  const [draggingPinId, setDraggingPinId] = useState<string | null>(null);
+  const [draggingPin, setDraggingPin] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextMapClickRef = useRef(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapUploadRef = useRef<HTMLInputElement | null>(null);
@@ -107,7 +114,11 @@ export const WorldView: React.FC = () => {
   };
 
   const handleMapClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!activeMapEntry || !activeMapEntry.mapImage || draggingPinId) return;
+    if (suppressNextMapClickRef.current) {
+      suppressNextMapClickRef.current = false;
+      return;
+    }
+    if (!activeMapEntry || !activeMapEntry.mapImage || draggingPin) return;
     const rect = mapContainerRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return;
     const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
@@ -123,16 +134,33 @@ export const WorldView: React.FC = () => {
     setSelectedPinId(newPin.id);
   };
 
-  const handleMapMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!draggingPinId || !activeMapEntry) return;
+  const handlePinPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingPin || !activeMapEntry) return;
     const rect = mapContainerRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return;
-    const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
-    updatePin(draggingPinId, {
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
-    });
+    const x = Math.round(Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100)) * 10) / 10;
+    const y = Math.round(Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100)) * 10) / 10;
+    setDraggingPin((prev) =>
+      prev ? { ...prev, x, y, moved: prev.moved || prev.x !== x || prev.y !== y } : null
+    );
+  };
+
+  const commitPinDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingPin) return;
+    if (e) {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (draggingPin.moved) {
+      suppressNextMapClickRef.current = true;
+      updatePin(draggingPin.id, { x: draggingPin.x, y: draggingPin.y });
+    }
+    setDraggingPin(null);
   };
 
   return (
@@ -219,10 +247,42 @@ export const WorldView: React.FC = () => {
 
       {/* INTERACTIVE MAP MODE */}
       {subMode === 'map' ? (
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          <div
+            className="md:hidden px-4 py-2 border-b flex gap-1.5 shrink-0"
+            style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileMapPane('canvas')}
+              className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background:
+                  mobileMapPane === 'canvas' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+                color: mobileMapPane === 'canvas' ? '#fff' : 'var(--text-muted)',
+              }}
+            >
+              {tr('地图画布', 'Map canvas')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMapPane('pins')}
+              className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background:
+                  mobileMapPane === 'pins' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+                color: mobileMapPane === 'pins' ? '#fff' : 'var(--text-muted)',
+              }}
+            >
+              {tr(`钉点管理 (${activePins.length})`, `Pins (${activePins.length})`)}
+            </button>
+          </div>
+
           {/* Left Map Selector & Pin Editor */}
           <aside
-            className="w-80 shrink-0 border-r flex flex-col overflow-hidden"
+            className={`${
+              mobileMapPane === 'pins' ? 'flex' : 'hidden md:flex'
+            } w-full md:w-72 xl:w-80 shrink-0 md:border-r flex-col overflow-hidden flex-1 md:flex-none`}
             style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
           >
             <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
@@ -436,9 +496,9 @@ export const WorldView: React.FC = () => {
 
           {/* Right Map Viewport */}
           <div
-            className="flex-1 overflow-auto p-6 flex items-center justify-center canvas-dot-grid select-none"
-            onMouseUp={() => setDraggingPinId(null)}
-            onMouseLeave={() => setDraggingPinId(null)}
+            className={`${
+              mobileMapPane === 'canvas' ? 'flex' : 'hidden md:flex'
+            } flex-1 overflow-auto p-4 sm:p-6 items-center justify-center canvas-dot-grid select-none min-w-0`}
           >
             {!activeMapEntry || !activeMapEntry.mapImage ? (
               <div className="text-center space-y-3 p-10 paper-surface rounded-2xl max-w-md">
@@ -469,8 +529,10 @@ export const WorldView: React.FC = () => {
               <div
                 ref={mapContainerRef}
                 onClick={handleMapClick}
-                onMouseMove={handleMapMouseMove}
-                className="relative inline-block max-w-full max-h-full rounded-2xl overflow-hidden shadow-xl border cursor-crosshair"
+                onPointerMove={handlePinPointerMove}
+                onPointerUp={commitPinDrag}
+                onPointerCancel={commitPinDrag}
+                className="relative inline-block max-w-full max-h-full rounded-2xl overflow-hidden shadow-xl border cursor-crosshair touch-none"
                 style={{ borderColor: 'var(--border-ink)' }}
               >
                 <img
@@ -481,13 +543,20 @@ export const WorldView: React.FC = () => {
                 />
                 {activePins.map((pin) => {
                   const isSel = selectedPinId === pin.id;
+                  const livePos = draggingPin?.id === pin.id ? draggingPin : pin;
                   return (
                     <div
                       key={pin.id}
-                      onMouseDown={(e) => {
+                      onPointerDown={(e) => {
+                        if (e.pointerType === 'mouse' && e.button !== 0) return;
                         e.stopPropagation();
                         setSelectedPinId(pin.id);
-                        setDraggingPinId(pin.id);
+                        setDraggingPin({ id: pin.id, x: pin.x, y: pin.y, moved: false });
+                        try {
+                          mapContainerRef.current?.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -499,8 +568,8 @@ export const WorldView: React.FC = () => {
                           setInspector({ kind: pin.targetKind, id: pin.targetId });
                         }
                       }}
-                      className="absolute -translate-x-1/2 -translate-y-full cursor-grab active:cursor-grabbing group"
-                      style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-full cursor-grab active:cursor-grabbing group touch-none"
+                      style={{ left: `${livePos.x}%`, top: `${livePos.y}%` }}
                       title={`${pin.label}${pin.note ? tr(`：${pin.note}`, `: ${pin.note}`) : ''}${
                         pin.targetId ? tr('（双击跳转关联档案）', ' (double-click to open linked entry)') : ''
                       }`}

@@ -1,5 +1,14 @@
 import React from 'react';
-import { Activity, BookMarked, BookOpen, Flag, GitFork, GripVertical } from 'lucide-react';
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  BookMarked,
+  BookOpen,
+  Flag,
+  GitFork,
+  GripVertical,
+} from 'lucide-react';
 import { getPlotStatusLabel } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, PlotCard, WorldEntry } from '../../types/novel';
@@ -11,6 +20,8 @@ export interface TimelineSceneCardProps {
   density: DensityMode;
   trackColor: string;
   isSelected: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   chapTitle: string | undefined;
   foreCount: number;
   charMap: Map<string, Character>;
@@ -20,6 +31,7 @@ export interface TimelineSceneCardProps {
   onSelect: (cardId: string) => void;
   onContextMenu: (e: React.MouseEvent, card: PlotCard) => void;
   onForkWhatIf: (card: PlotCard) => void;
+  onMoveInCell?: (dir: -1 | 1) => void;
 }
 
 const COMPACT_CHIP_STYLE: React.CSSProperties = {
@@ -32,6 +44,8 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
   density,
   trackColor,
   isSelected,
+  canMoveUp = false,
+  canMoveDown = false,
   chapTitle,
   foreCount,
   charMap,
@@ -41,6 +55,7 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
   onSelect,
   onContextMenu,
   onForkWhatIf,
+  onMoveInCell,
 }) => {
   const { locale, tr } = useI18n();
   const statusLabel = getPlotStatusLabel(card.status, locale);
@@ -128,7 +143,37 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onMoveInCell && canMoveUp && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveInCell(-1);
+              }}
+              className="opacity-0 group-hover/card:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] transition cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+              title={tr('在当前格内上移', 'Move scene up in cell')}
+              aria-label={tr('上移场景', 'Move up')}
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+          )}
+          {onMoveInCell && canMoveDown && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveInCell(1);
+              }}
+              className="opacity-0 group-hover/card:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] transition cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+              title={tr('在当前格内下移', 'Move scene down in cell')}
+              aria-label={tr('下移场景', 'Move down')}
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+          )}
           <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${statusCls}`}>
             {statusLabel}
           </span>
@@ -140,6 +185,7 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
             }}
             className="opacity-0 group-hover/card:opacity-100 p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] transition cursor-pointer"
             title={tr('从此场景分叉新剧情线 (What-If)', 'Fork parallel plotline from this scene (What-If)')}
+            aria-label={tr('分叉剧情线', 'Fork branch')}
           >
             <GitFork className="w-3.5 h-3.5" />
           </button>

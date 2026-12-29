@@ -23,6 +23,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };

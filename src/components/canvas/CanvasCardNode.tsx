@@ -218,8 +218,8 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
                 color: 'var(--accent-amber)',
               }}
               title={tr(
-                `同分异构组（共 ${variantCount} 版）· 点击并排对比`,
-                `Isomer group (${variantCount} variants) · Click to compare`
+                `同场多版（共 ${variantCount} 版）· 点击并排对比`,
+                `Scene variants (${variantCount} versions) · Click to compare`
               )}
             >
               <GitCompare className="w-2.5 h-2.5" />
@@ -235,7 +235,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
           {card.summary ? (
             <MentionRichText text={card.summary} />
           ) : (
-            tr('双击打开右侧编辑器补充场景概要…', 'Double-click to open inspector and add a summary…')
+            tr('双击打开场景工作台补充概要…', 'Double-click to open scene workbench and add a summary…')
           )}
         </div>
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Inbox, Pencil, Plus } from 'lucide-react';
 import { isSceneUnassigned } from '../lib/storyAnalytics';
+import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { useNovel } from '../store/NovelContext';
 import { useI18n, useSettings } from '../store/SettingsContext';
 import type { PlotCard, TimelineAct, TimelineTrack } from '../types/novel';
@@ -46,11 +47,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     deleteTrack,
     addPlotCard,
     updatePlotCard,
+    updateNovel,
     openWhatIfModal,
   } = useNovel();
 
   const { settings } = useSettings();
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
   const { openContextMenu } = useContextMenu();
   const openSceneMenu = useSceneContextMenu();
 
@@ -259,10 +261,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const handleForkWhatIf = useCallback(
     (card: PlotCard) => {
-      const slug = `whatif-${card.id.slice(-4)}`;
-      openWhatIfModal(card.title, `alt/${slug}`);
+      openWhatIfModal(card.title, suggestWhatIfBranchName(card.title, locale));
     },
-    [openWhatIfModal]
+    [locale, openWhatIfModal]
   );
 
   const handleCellContextMenu = useCallback(
@@ -308,6 +309,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const handleStopEditAct = useCallback(() => setEditingActId(null), []);
   const handleStopEditTrack = useCallback(() => setEditingTrackId(null), []);
+
+  const handleMoveCardInCell = useCallback(
+    (actId: string, trackId: string, cardId: string, dir: -1 | 1) => {
+      updateNovel((d) => {
+        const siblings = d.plotCards
+          .filter((p) => p.actId === actId && p.trackId === trackId)
+          .sort((a, b) => a.order - b.order);
+        const idx = siblings.findIndex((p) => p.id === cardId);
+        const nextIdx = idx + dir;
+        if (idx < 0 || nextIdx < 0 || nextIdx >= siblings.length) return d;
+        const reordered = [...siblings];
+        const [moved] = reordered.splice(idx, 1);
+        reordered.splice(nextIdx, 0, moved);
+        const orderMap = new Map(reordered.map((p, i) => [p.id, i]));
+        return {
+          ...d,
+          plotCards: d.plotCards.map((p) =>
+            orderMap.has(p.id) ? { ...p, order: orderMap.get(p.id)! } : p
+          ),
+        };
+      });
+    },
+    [updateNovel]
+  );
 
   if (!data) return null;
 
@@ -462,6 +487,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                         onSelectCard={handleSelectCard}
                         onCardContextMenu={openSceneMenu}
                         onForkWhatIf={handleForkWhatIf}
+                        onMoveCardInCell={handleMoveCardInCell}
                       />
                     );
                   })}

@@ -1,9 +1,10 @@
 import React from 'react';
 import {
   AlertTriangle,
+  BookmarkCheck,
+  Check,
   ChevronsUpDown,
   Feather,
-  GitCommitHorizontal,
   Loader2,
   Redo2,
   Search,
@@ -11,6 +12,7 @@ import {
   Sparkles,
   Undo2,
 } from 'lucide-react';
+import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
 import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
 import { useI18n, useSettings } from '../../store/SettingsContext';
@@ -32,7 +34,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
   onOpenCommitModal,
   onOpenSearch,
 }) => {
-  const { isEn, tr } = useI18n();
+  const { locale, isEn, tr } = useI18n();
   const { setSettingsOpen } = useSettings();
   const { items: inspirations, openQuickCapture } = useInspirations();
   const {
@@ -67,7 +69,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
           type="button"
           onClick={() => setVaultModalOpen(true)}
           className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition shrink-0 max-w-[170px]"
-          title={tr('切换或新建作品库', 'Switch or create novel vault')}
+          title={tr('切换或新建作品（书架）', 'Switch or create book')}
         >
           <Feather className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
           <span className="font-serif-editorial font-semibold text-[13px] truncate">
@@ -137,9 +139,9 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
         </nav>
       </div>
 
-      {/* Right: Compact branch switcher + snapshot + quick capture + tools */}
+      {/* Right: Auto-save status + branch switcher + milestone + quick capture + tools */}
       <div className="flex items-center gap-1 shrink-0">
-        {saveStatus === 'error' && (
+        {saveStatus === 'error' ? (
           <button
             type="button"
             onClick={() => {
@@ -152,19 +154,43 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
             <AlertTriangle className="w-3 h-3 shrink-0" />
             <span>{tr('重试保存', 'Retry save')}</span>
           </button>
+        ) : (
+          <span
+            className="hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] shrink-0"
+            style={{ color: 'var(--text-faint)' }}
+            title={tr(
+              '所有编辑实时自动保存到本地文件，按 Ctrl+S 可立即校验落盘',
+              'All edits are auto-saved locally. Press Ctrl+S to flush immediately.'
+            )}
+          >
+            {saveStatus === 'saving' ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>{tr('保存中…', 'Saving…')}</span>
+              </>
+            ) : (
+              <>
+                <Check className="w-3 h-3" style={{ color: 'var(--accent-sage)' }} />
+                <span>{tr('已自动保存', 'Auto-saved')}</span>
+              </>
+            )}
+          </span>
         )}
 
         <div className="relative">
           <button
             type="button"
             onClick={onToggleBranchMenu}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-mono-code cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[140px]"
+            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[140px]"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-ink)',
               color: 'var(--text-ink)',
             }}
-            title={tr('切换平行剧情分支', 'Switch story branch')}
+            title={tr(
+              '切换平行剧情线（各线草稿自动独立保留）',
+              'Switch story branch (each branch keeps its own draft automatically)'
+            )}
           >
             {switchingBranch ? (
               <Loader2
@@ -175,11 +201,13 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0"
                 style={{
-                  background: repo.isDirty ? 'var(--accent-vermilion)' : 'var(--accent-sage)',
+                  background: repo.isDirty ? 'var(--accent-amber)' : 'var(--accent-sage)',
                 }}
               />
             )}
-            <span className="truncate">{switchingBranch || repo.currentBranch}</span>
+            <span className="truncate">
+              {formatBranchDisplayName(switchingBranch || repo.currentBranch, locale)}
+            </span>
           </button>
 
           <BranchSwitcherMenu
@@ -192,15 +220,32 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
         <button
           type="button"
           onClick={onOpenCommitModal}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition"
+          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:opacity-90"
           style={{
-            background: repo.isDirty ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
-            color: repo.isDirty ? '#fff' : 'var(--text-muted)',
+            background: repo.isDirty ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
+            color: repo.isDirty ? 'var(--accent-text)' : 'var(--text-muted)',
+            border: repo.isDirty ? '1px solid var(--accent-indigo)' : '1px solid transparent',
           }}
-          title={tr('提交当前大纲快照 (Ctrl+S)', 'Commit outline snapshot (Ctrl+S)')}
+          title={
+            repo.isDirty
+              ? tr(
+                  '当前草稿已自动保存 · 点击存一个历史里程碑快照以便随时回溯或对比 (Ctrl+Shift+S)',
+                  'Draft is auto-saved · Click to save a named milestone snapshot for history/comparison (Ctrl+Shift+S)'
+                )
+              : tr(
+                  '当前内容已存为最新里程碑快照 (Ctrl+Shift+S)',
+                  'Current state matches latest milestone snapshot (Ctrl+Shift+S)'
+                )
+          }
         >
-          <GitCommitHorizontal className="w-3 h-3" />
-          <span>{repo.isDirty ? tr('提交', 'Commit') : tr('已同步', 'Synced')}</span>
+          <BookmarkCheck className="w-3 h-3" />
+          <span>{tr('存里程碑', 'Milestone')}</span>
+          {repo.isDirty && (
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ background: 'var(--accent-amber)' }}
+            />
+          )}
         </button>
 
         <button
@@ -212,7 +257,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
             color: 'var(--accent-amber)',
           }}
           title={tr(
-            '随手记一条跨项目灵感 (Ctrl+Shift+N)',
+            '随手记一条跨作品灵感 (Ctrl+Shift+N)',
             'Quick capture spark or material (Ctrl+Shift+N)'
           )}
         >

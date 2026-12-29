@@ -45,6 +45,7 @@ export type ChapterDropIndicator = {
 } | null;
 
 interface ChapterListSidebarProps {
+  mobileVisible?: boolean;
   chapters: Chapter[];
   targetChapter: Chapter | null;
   sceneMap: Map<string, PlotCard>;
@@ -87,6 +88,7 @@ interface ChapterListSidebarProps {
 }
 
 export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
+  mobileVisible = true,
   chapters,
   targetChapter,
   sceneMap,
@@ -147,7 +149,11 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div
+      className={`${
+        mobileVisible ? 'block' : 'hidden md:block'
+      } flex-1 overflow-y-auto p-4 sm:p-6 min-w-0`}
+    >
       {chapters.length === 0 ? (
         <div className="h-64 flex flex-col items-center justify-center text-center paper-surface rounded-xl p-8">
           <BookMarked
@@ -574,7 +580,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       onClick: () => onInspectScene(sc.id),
                                     },
                                     {
-                                      label: tr('派生同分异构场景版（留在同构组）', 'Create scene isomer variant'),
+                                      label: tr('新建同场多版（场景变体）', 'Create scene variant'),
                                       icon: <CopyPlus className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
                                       onClick: () => onCreateSceneVariant(sc.id),
                                     },
@@ -582,8 +588,8 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       ? [
                                           {
                                             label: tr(
-                                              `并排对比同分异构变体（共 ${variantMembers.length} 版）`,
-                                              `Compare isomer variants (${variantMembers.length})`
+                                              `并排对比同场多版（共 ${variantMembers.length} 版）`,
+                                              `Compare scene variants (${variantMembers.length})`
                                             ),
                                             icon: (
                                               <GitCompare
@@ -693,16 +699,16 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                         color: 'var(--accent-amber)',
                                       }}
                                       title={tr(
-                                        `同分异构场景组（共 ${variantMembers.length} 版：${variantMembers
+                                        `同场多版（共 ${variantMembers.length} 版：${variantMembers
                                           .map((m) => m.variantLabel || m.title)
-                                          .join(' / ')}）· 点击并排对比细微差异`,
-                                        `Scene isomer group (${variantMembers.length} variants) · Click to compare side-by-side`
+                                          .join(' / ')}）· 点击并排对比差异`,
+                                        `Scene variants (${variantMembers.length} versions) · Click to compare side-by-side`
                                       )}
                                     >
                                       <GitCompare className="w-2.5 h-2.5" />
                                       {sc.variantLabel
-                                        ? tr(`同构·${sc.variantLabel}`, `Isomer·${sc.variantLabel}`)
-                                        : tr(`同构 ×${variantMembers.length}`, `Isomer ×${variantMembers.length}`)}
+                                        ? tr(`多版·${sc.variantLabel}`, `Var·${sc.variantLabel}`)
+                                        : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
                                     </button>
                                   )}
                                   <div className="flex items-center gap-1 ml-auto">
@@ -741,8 +747,8 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                   className="p-1 rounded hover:bg-[var(--accent-indigo-soft)] cursor-pointer"
                                   style={{ color: 'var(--accent-indigo)' }}
                                   title={tr(
-                                    '派生同分异构场景版（细微差异变体，关联对照）',
-                                    'Create linked scene isomer variant'
+                                    '新建同场多版（同一场戏的其他写法，关联对照）',
+                                    'Create linked scene variant'
                                   )}
                                 >
                                   <CopyPlus className="w-3 h-3" />

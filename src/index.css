@@ -471,3 +471,27 @@ input[type="range"].ink-slider::-webkit-slider-thumb:hover {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Scale tiny micro-labels proportionally when the user increases base font size */
+[class~="text-[9.5px]"] {
+  font-size: max(10px, calc(var(--font-size-base, 14px) * 0.72));
+}
+[class~="text-[10px]"] {
+  font-size: max(10.5px, calc(var(--font-size-base, 14px) * 0.75));
+}
+[class~="text-[10.5px]"] {
+  font-size: max(11px, calc(var(--font-size-base, 14px) * 0.79));
+}
+[class~="text-[11px]"] {
+  font-size: max(11.5px, calc(var(--font-size-base, 14px) * 0.82));
+}
+
+/* Touch / coarse pointer devices: keep hover-revealed action buttons visible and tappable */
+@media (hover: none), (pointer: coarse) {
+  .opacity-0[class*="group-hover:opacity-100"],
+  .opacity-0[class*="group-hover/card:opacity-100"],
+  .opacity-0[class*="group-hover/sc:opacity-100"],
+  .opacity-0[class*="group-hover/cell:opacity-100"] {
+    opacity: 0.88 !important;
+  }
+}

@@ -55,6 +55,7 @@ declare module 'obsidian' {
 
   export class Workspace {
     getLeavesOfType(type: string): WorkspaceLeaf[];
+    getActiveViewOfType<T extends View>(type: new (...args: never[]) => T): T | null;
     getLeaf(newLeaf?: boolean | 'tab' | 'split' | 'window', direction?: 'vertical' | 'horizontal'): WorkspaceLeaf;
     revealLeaf(leaf: WorkspaceLeaf): void;
     on(name: 'css-change', callback: () => unknown): EventRef;

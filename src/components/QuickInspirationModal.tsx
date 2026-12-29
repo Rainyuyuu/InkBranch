@@ -396,6 +396,9 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
       <div
         className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
         onClick={() => handleClose(false)}
+        role="dialog"
+        aria-modal="true"
+        aria-label={tr('灵感素材随手记', 'Quick capture')}
       >
         <form
           onSubmit={handleSubmit}

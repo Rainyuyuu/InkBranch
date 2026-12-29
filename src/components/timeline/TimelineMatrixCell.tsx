@@ -29,6 +29,7 @@ export interface TimelineMatrixCellProps {
   onSelectCard: (cardId: string) => void;
   onCardContextMenu: (e: React.MouseEvent, card: PlotCard) => void;
   onForkWhatIf: (card: PlotCard) => void;
+  onMoveCardInCell: (actId: string, trackId: string, cardId: string, dir: -1 | 1) => void;
 }
 
 const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
@@ -55,6 +56,7 @@ const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
   onSelectCard,
   onCardContextMenu,
   onForkWhatIf,
+  onMoveCardInCell,
 }) => {
   const { tr } = useI18n();
   const cellKey = `${act.id}::${track.id}`;
@@ -103,13 +105,15 @@ const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
         background: isDropTarget ? 'var(--accent-indigo-soft)' : 'transparent',
       }}
     >
-      {cards.map((card) => (
+      {cards.map((card, idx) => (
         <TimelineSceneCard
           key={card.id}
           card={card}
           density={density}
           trackColor={track.color}
           isSelected={selectedPlotId === card.id}
+          canMoveUp={idx > 0}
+          canMoveDown={idx < cards.length - 1}
           chapTitle={sceneChapterMap.get(card.id)}
           foreCount={sceneForeMap.get(card.id)?.total ?? 0}
           charMap={charMap}
@@ -119,6 +123,7 @@ const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
           onSelect={onSelectCard}
           onContextMenu={onCardContextMenu}
           onForkWhatIf={onForkWhatIf}
+          onMoveInCell={(dir) => onMoveCardInCell(act.id, track.id, card.id, dir)}
         />
       ))}
 

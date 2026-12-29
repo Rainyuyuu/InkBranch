@@ -21,6 +21,9 @@ export const WhatIfModal: React.FC = () => {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[3px]"
       onClick={closeWhatIfModal}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('创建平行剧情线', 'Create parallel story branch')}
     >
       <form
         onSubmit={(e) => {
@@ -29,8 +32,8 @@ export const WhatIfModal: React.FC = () => {
           if (!trimmed) return;
           const autoCommitMsg = repo.isDirty
             ? tr(
-                `节点「${whatIfSeed.title}」分叉前自动保存`,
-                `Auto-save before forking from "${whatIfSeed.title}"`
+                `节点「${whatIfSeed.title}」分叉前自动存里程碑`,
+                `Auto-milestone before forking from "${whatIfSeed.title}"`
               )
             : undefined;
           void (async () => {
@@ -52,19 +55,19 @@ export const WhatIfModal: React.FC = () => {
         </div>
         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tr(
-            '将基于当前剧情创建一个独立的新分支，你可以大胆尝试截然不同的转折与结局，随时切回原线或在「剧情分支」页并排比较。',
-            'Creates an independent story branch from the current state so you can explore alternate twists and endings, then switch back or compare side by side in Branches.'
+            '适合推演整本书的另一条剧情走向与结局（每条线草稿独立保留，随时切换或逐条挑拣合并）。如果只是想为这一场戏多写一版不同视角/循环写法，直接在场景内用「同场多版」更轻量。',
+            'Best for exploring an alternate storyline or ending across the whole book (drafts stay separated per branch). To try alternate takes of just this single scene, use "Scene variants" inside the scene instead.'
           )}
         </p>
         <div>
           <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
-            {tr('新剧情分支名称', 'New branch name')}
+            {tr('新平行剧情线名称', 'New story branch name')}
           </label>
           <input
             value={branchName}
             onChange={(e) => setBranchName(e.target.value)}
-            placeholder={tr('例如：what-if/alternate-ending', 'e.g. what-if/alternate-ending')}
-            className="w-full px-3 py-2 rounded-xl text-xs font-mono-code outline-none ink-field"
+            placeholder={tr('例如：大团圆结局、主角黑化线', 'e.g. happy-ending, dark-arc')}
+            className="w-full px-3 py-2 rounded-xl text-xs outline-none ink-field"
             autoFocus
           />
         </div>

@@ -61,8 +61,8 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
           <GitCompare className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
           <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
             {tr(
-              '同分异构场景：想写同一事件的细微变体（如循环、他视角、记忆偏差）并关联对照？',
-              'Scene isomers: create a subtly different twin scene (loop, alternate POV, distorted memory) linked for side-by-side comparison.'
+              '同场多版（场景变体）：同一事件想试写不同版本（如二次循环、他视角、记忆偏差）？若要推演整条剧情走向改写，建议点顶部「What-If 分叉」。',
+              'Scene variants: write multiple versions of this same scene (loop, alternate POV, memory shift). To fork the entire storyline, use "What-If" above.'
             )}
           </span>
         </div>
@@ -116,7 +116,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
               }}
             >
               <CopyPlus className="w-3 h-3" />
-              {tr('派生同分异构版', 'Create isomer variant')}
+              {tr('新建同场多版', 'Create scene variant')}
             </button>
           )}
 
@@ -174,8 +174,8 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             style={{ color: 'var(--accent-indigo)' }}
           >
             {tr(
-              `同分异构场景组（共 ${siblings.length} 个变体）`,
-              `Scene isomer group (${siblings.length} variants)`
+              `同场多版（共 ${siblings.length} 个版本）`,
+              `Scene variants (${siblings.length} versions)`
             )}
           </span>
         </div>
@@ -237,7 +237,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
                   border: '1px solid var(--border-ink)',
                   color: 'var(--text-muted)',
                 }}
-                title={tr('把另一个已有场景也归入此同构组', 'Link another existing scene into this group')}
+                title={tr('把另一个已有场景也归入此多版本组', 'Link another existing scene into this variant group')}
               >
                 <Link2 className="w-3 h-3" />
                 {tr('关联', 'Link')}
@@ -248,7 +248,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             type="button"
             onClick={onUnlinkVariant}
             className="p-1 rounded-lg hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
-            title={tr('将当前场景移出同构组（不删除场景）', 'Unlink this scene from isomer group')}
+            title={tr('将当前场景移出多版本组（不删除场景）', 'Unlink this scene from variant group')}
           >
             <Unlink className="w-3.5 h-3.5" />
           </button>

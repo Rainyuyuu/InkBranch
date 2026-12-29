@@ -298,12 +298,12 @@ const SceneLibraryList: React.FC = () => {
               border: `1px solid ${variantsOnly ? 'var(--accent-amber)' : 'var(--border-ink)'}`,
             }}
             title={tr(
-              '仅筛选并按同构组归类显示同分异构场景',
-              'Filter and group scene isomer variants'
+              '仅筛选并按组归类显示同场多版场景',
+              'Filter and group scene variants'
             )}
           >
             <GitCompare className="w-3 h-3" />
-            {tr(`同构变体 (${variantGroupMap.size}组)`, `Isomers (${variantGroupMap.size})`)}
+            {tr(`同场多版 (${variantGroupMap.size}组)`, `Variants (${variantGroupMap.size})`)}
           </button>
         )}
       </div>
@@ -453,14 +453,14 @@ const SceneLibraryList: React.FC = () => {
                             color: 'var(--accent-amber)',
                           }}
                           title={tr(
-                            `同分异构组（${variantMembers.map((m) => m.variantLabel || m.title).join(' / ')}）· 点击并排对比`,
-                            `Isomer group (${variantMembers.length} variants) · Click to compare`
+                            `同场多版（${variantMembers.map((m) => m.variantLabel || m.title).join(' / ')}）· 点击并排对比`,
+                            `Scene variants (${variantMembers.length} versions) · Click to compare`
                           )}
                         >
                           <GitCompare className="w-2.5 h-2.5" />
                           {sc.variantLabel
                             ? sc.variantLabel
-                            : tr(`同构 ×${variantMembers.length}`, `Isomer ×${variantMembers.length}`)}
+                            : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
                         </button>
                       )}
                     </div>

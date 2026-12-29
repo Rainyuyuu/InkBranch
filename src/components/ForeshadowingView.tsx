@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkCheck,
@@ -103,12 +103,25 @@ export const ForeshadowingView: React.FC = () => {
     deleteForeshadowingMilestone,
     setInspector,
     setViewMode,
+    focusedItem,
+    clearFocusedItem,
     notify,
   } = useNovel();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | ForeshadowingStatus | 'warning'>('all');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (focusedItem?.kind === 'foreshadowing') {
+      setStatusFilter('all');
+      setSearch('');
+      setSelectedId(focusedItem.id);
+      setMobilePane('detail');
+      clearFocusedItem();
+    }
+  }, [focusedItem, clearFocusedItem]);
 
   // Add milestone quick state
   const [newSceneId, setNewSceneId] = useState('');
@@ -349,11 +362,42 @@ export const ForeshadowingView: React.FC = () => {
         </div>
       </header>
 
+      {/* Narrow/mobile pane switcher */}
+      <div
+        className="md:hidden px-4 py-2 border-b flex gap-1.5 shrink-0"
+        style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane('list')}
+          className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+          style={{
+            background: mobilePane === 'list' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+            color: mobilePane === 'list' ? '#fff' : 'var(--text-muted)',
+          }}
+        >
+          {tr(`伏笔列表 (${filteredThreads.length})`, `Threads (${filteredThreads.length})`)}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('detail')}
+          className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+          style={{
+            background: mobilePane === 'detail' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+            color: mobilePane === 'detail' ? '#fff' : 'var(--text-muted)',
+          }}
+        >
+          {tr('详情与回收链', 'Details & chain')}
+        </button>
+      </div>
+
       {/* Split Workspace */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Left: Thread List */}
         <aside
-          className="w-80 shrink-0 border-r overflow-y-auto p-3 space-y-2"
+          className={`${
+            mobilePane === 'list' ? 'block' : 'hidden md:block'
+          } w-full md:w-72 xl:w-80 shrink-0 md:border-r overflow-y-auto p-3 space-y-2 flex-1 md:flex-none`}
           style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
         >
           {filteredThreads.length === 0 ? (
@@ -377,7 +421,10 @@ export const ForeshadowingView: React.FC = () => {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setSelectedId(t.id)}
+                  onClick={() => {
+                    setSelectedId(t.id);
+                    setMobilePane('detail');
+                  }}
                   className="w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1.5 relative overflow-hidden"
                   style={{
                     background: isSelected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
@@ -432,7 +479,11 @@ export const ForeshadowingView: React.FC = () => {
         </aside>
 
         {/* Right: Active Thread Editor & Timeline Chain */}
-        <section className="flex-1 overflow-y-auto p-6">
+        <section
+          className={`${
+            mobilePane === 'detail' ? 'block' : 'hidden md:block'
+          } flex-1 overflow-y-auto p-4 sm:p-6 min-w-0`}
+        >
           {!activeThread || !activeHealth ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-center">
               <Sparkles className="w-8 h-8 opacity-30" />

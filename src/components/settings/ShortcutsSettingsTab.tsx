@@ -40,8 +40,13 @@ const SHORTCUTS: ShortcutItem[] = [
   },
   {
     keys: ['Ctrl', 'S'],
-    zh: '快速弹出提交快照（Git Commit）窗口',
-    en: 'Open commit snapshot dialog',
+    zh: '立即校验并落盘自动保存当前草稿',
+    en: 'Flush auto-save immediately and confirm saved',
+  },
+  {
+    keys: ['Ctrl', 'Shift', 'S'],
+    zh: '保存命名里程碑快照（便于回看历史版本与双线对比）',
+    en: 'Save a named milestone snapshot for history & comparison',
   },
   {
     keys: ['@', '[['],

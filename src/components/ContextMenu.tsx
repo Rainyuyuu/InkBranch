@@ -39,6 +39,7 @@ import {
   Users,
 } from 'lucide-react';
 import { formatSceneOutlineForWriting, isSceneUnassigned } from '../lib/storyAnalytics';
+import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { getVariantGroupMembers } from '../lib/textDiff';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
@@ -669,7 +670,7 @@ export function useContextMenu(): ContextMenuContextValue {
  */
 export function useSceneContextMenu() {
   const confirm = useConfirm();
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
   const { openContextMenu } = useContextMenu();
   const {
     repo,
@@ -788,7 +789,7 @@ export function useSceneContextMenu() {
           label: tr('从这里分叉平行剧情线', 'Branch alternate timeline from here'),
           icon: <GitFork className="w-3.5 h-3.5" style={{ color: 'var(--accent-vermilion)' }} />,
           onClick: () => {
-            openWhatIfModal(card.title, `alt/${card.title.slice(0, 10) || 'branch'}`);
+            openWhatIfModal(card.title, suggestWhatIfBranchName(card.title, locale));
           },
         },
         {

@@ -32,7 +32,16 @@ export interface WorkbenchUIActionsValue {
   setSceneSubView: (v: SceneSubView) => void;
   openScenesView: (sub?: SceneSubView) => void;
   setInspector: React.Dispatch<React.SetStateAction<InspectorTarget>>;
+  jumpToEntityFromScene: (
+    target: Exclude<InspectorTarget, null | { kind: 'plot'; id: string }>,
+    fromSceneId: string
+  ) => void;
+  returnToPreviousScene: () => void;
+  clearReturnScene: () => void;
+  focusViewItem: (kind: 'inspiration' | 'foreshadowing', id: string) => void;
+  clearFocusedItem: () => void;
   notify: (text: string, tone?: ToastMessage['tone']) => void;
+  dismissToast: () => void;
   setVaultModalOpen: (open: boolean) => void;
   openWhatIfModal: (title: string, suggestedBranch: string) => void;
   closeWhatIfModal: () => void;
@@ -40,10 +49,18 @@ export interface WorkbenchUIActionsValue {
   closeVariantCompare: () => void;
 }
 
+export interface FocusedViewItem {
+  kind: 'inspiration' | 'foreshadowing';
+  id: string;
+  seq: number;
+}
+
 export interface WorkbenchUIContextValue extends WorkbenchUIActionsValue {
   viewMode: ViewMode;
   sceneSubView: SceneSubView;
   inspector: InspectorTarget;
+  returnToSceneId: string | null;
+  focusedItem: FocusedViewItem | null;
   toast: ToastMessage | null;
   vaultModalOpen: boolean;
   whatIfSeed: WhatIfSeed | null;
@@ -61,7 +78,9 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [sceneSubView, setSceneSubView] = useState<SceneSubView>(
     () => settings.defaultSceneSubView || 'timeline'
   );
-  const [inspector, setInspector] = useState<InspectorTarget>(null);
+  const [inspector, setInspectorState] = useState<InspectorTarget>(null);
+  const [returnToSceneId, setReturnToSceneId] = useState<string | null>(null);
+  const [focusedItem, setFocusedItem] = useState<FocusedViewItem | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const [whatIfSeed, setWhatIfSeed] = useState<WhatIfSeed | null>(null);
@@ -69,10 +88,65 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const toastTimerRef = useRef<number | null>(null);
   const toastSeqRef = useRef(0);
+  const focusSeqRef = useRef(0);
+
+  const setInspector: React.Dispatch<React.SetStateAction<InspectorTarget>> = useCallback(
+    (action) => {
+      setInspectorState((prev) => {
+        const next = typeof action === 'function' ? action(prev) : action;
+        if (!next || next.kind === 'plot') {
+          setReturnToSceneId(null);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const jumpToEntityFromScene = useCallback(
+    (
+      target: Exclude<InspectorTarget, null | { kind: 'plot'; id: string }>,
+      fromSceneId: string
+    ) => {
+      setReturnToSceneId(fromSceneId);
+      setInspectorState(target);
+    },
+    []
+  );
+
+  const returnToPreviousScene = useCallback(() => {
+    setReturnToSceneId((sceneId) => {
+      if (sceneId) {
+        setInspectorState({ kind: 'plot', id: sceneId });
+      }
+      return null;
+    });
+  }, []);
+
+  const clearReturnScene = useCallback(() => {
+    setReturnToSceneId(null);
+  }, []);
+
+  const focusViewItem = useCallback((kind: 'inspiration' | 'foreshadowing', id: string) => {
+    focusSeqRef.current += 1;
+    setFocusedItem({ kind, id, seq: focusSeqRef.current });
+  }, []);
+
+  const clearFocusedItem = useCallback(() => {
+    setFocusedItem(null);
+  }, []);
 
   const openScenesView = useCallback((sub?: SceneSubView) => {
     setViewMode('scenes');
     if (sub) setSceneSubView(sub);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
   }, []);
 
   const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -83,10 +157,12 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     toastSeqRef.current += 1;
     const id = Date.now() * 1000 + (toastSeqRef.current % 1000);
     setToast({ id, text, tone });
+    // 错误提示停留更久（12 秒），用户也可随时手动点关闭，避免来不及看清原因
+    const duration = tone === 'error' ? 12000 : 3400;
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
       setToast((cur) => (cur?.id === id ? null : cur));
-    }, 3400);
+    }, duration);
   }, []);
 
   useEffect(() => {
@@ -124,14 +200,34 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setSceneSubView,
       openScenesView,
       setInspector,
+      jumpToEntityFromScene,
+      returnToPreviousScene,
+      clearReturnScene,
+      focusViewItem,
+      clearFocusedItem,
       notify,
+      dismissToast,
       setVaultModalOpen,
       openWhatIfModal,
       closeWhatIfModal,
       openVariantCompare,
       closeVariantCompare,
     }),
-    [openScenesView, notify, openWhatIfModal, closeWhatIfModal, openVariantCompare, closeVariantCompare]
+    [
+      openScenesView,
+      setInspector,
+      jumpToEntityFromScene,
+      returnToPreviousScene,
+      clearReturnScene,
+      focusViewItem,
+      clearFocusedItem,
+      notify,
+      dismissToast,
+      openWhatIfModal,
+      closeWhatIfModal,
+      openVariantCompare,
+      closeVariantCompare,
+    ]
   );
 
   const value = useMemo<WorkbenchUIContextValue>(
@@ -143,8 +239,16 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       openScenesView,
       inspector,
       setInspector,
+      returnToSceneId,
+      jumpToEntityFromScene,
+      returnToPreviousScene,
+      clearReturnScene,
+      focusedItem,
+      focusViewItem,
+      clearFocusedItem,
       toast,
       notify,
+      dismissToast,
       vaultModalOpen,
       setVaultModalOpen,
       whatIfSeed,
@@ -159,8 +263,17 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       sceneSubView,
       openScenesView,
       inspector,
+      setInspector,
+      returnToSceneId,
+      jumpToEntityFromScene,
+      returnToPreviousScene,
+      clearReturnScene,
+      focusedItem,
+      focusViewItem,
+      clearFocusedItem,
       toast,
       notify,
+      dismissToast,
       vaultModalOpen,
       whatIfSeed,
       openWhatIfModal,

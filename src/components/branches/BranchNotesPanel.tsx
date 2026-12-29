@@ -1,5 +1,6 @@
 import React from 'react';
 import { Feather, GitMerge } from 'lucide-react';
+import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { BranchEvaluation } from '../../types/novel';
 
@@ -24,7 +25,7 @@ export const BranchNotesPanel: React.FC<BranchNotesPanelProps> = ({
   onCheckoutBranch,
   onAdoptAndMerge,
 }) => {
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
 
   const cards =
     baseRef === compareRef
@@ -75,7 +76,9 @@ export const BranchNotesPanel: React.FC<BranchNotesPanelProps> = ({
               >
                 {badge}
               </span>
-              <h3 className="font-mono-code font-bold text-base mt-1.5">{refName}</h3>
+              <h3 className="font-serif-editorial font-bold text-base mt-1.5">
+                {formatBranchDisplayName(refName, locale)}
+              </h3>
             </div>
             <Feather className="w-4 h-4 mt-1 opacity-60" style={{ color: accent }} />
           </div>

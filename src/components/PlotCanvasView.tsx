@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { FolderPlus, Link2, Maximize2, Plus, Wand2 } from 'lucide-react';
 import { buildVariantGroupMap } from '../lib/textDiff';
+import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { PlotCard } from '../types/novel';
@@ -26,7 +27,7 @@ import {
 import { useCanvasInteraction } from './canvas/useCanvasInteraction';
 
 export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
   const {
     repo,
     inspector,
@@ -125,9 +126,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
   const handleForkWhatIf = useCallback(
     (card: PlotCard) => {
-      openWhatIfModal(card.title, `alt/whatif-${card.id.slice(-4)}`);
+      openWhatIfModal(card.title, suggestWhatIfBranchName(card.title, locale));
     },
-    [openWhatIfModal]
+    [locale, openWhatIfModal]
   );
 
   const sortedActs = useMemo(

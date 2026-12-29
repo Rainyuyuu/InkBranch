@@ -227,6 +227,8 @@ export interface GitBranchInfo {
   name: string;
   commitHash: string;
   isCurrent: boolean;
+  /** Whether this branch currently has an auto-stashed working draft differing from its tip snapshot */
+  hasDraft?: boolean;
 }
 
 export interface RepoSnapshot {
@@ -329,6 +331,8 @@ export interface InkBranchInspirationBridge {
 
 export interface ObsidianHostBridge {
   isObsidian: true;
+  /** Returns true only when InkBranch is the currently active Obsidian view (via getActiveViewOfType) */
+  isActiveView?: () => boolean;
   getRootFolder: () => string;
   getDraftsFolder: () => string;
   shouldFollowObsidianTheme: () => boolean;

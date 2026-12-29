@@ -11,6 +11,7 @@ import type {
 } from '../../types/novel';
 
 interface ChapterScenePoolPanelProps {
+  mobileVisible?: boolean;
   data: NovelData;
   colLabel: string;
   poolFilter: 'unassigned' | 'all';
@@ -35,6 +36,7 @@ interface ChapterScenePoolPanelProps {
 }
 
 export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
+  mobileVisible = true,
   data,
   colLabel,
   poolFilter,
@@ -61,7 +63,9 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
 
   return (
     <div
-      className="w-[340px] shrink-0 border-r flex flex-col overflow-hidden"
+      className={`${
+        mobileVisible ? 'flex' : 'hidden md:flex'
+      } w-full md:w-[300px] xl:w-[340px] shrink-0 md:border-r flex-col overflow-hidden flex-1 md:flex-none`}
       style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
     >
       <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
@@ -261,15 +265,15 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                           color: 'var(--accent-amber)',
                         }}
                         title={tr(
-                          `同分异构组（共 ${variantMembers.length} 版）· 点击并排对比细微差异`,
-                          `Scene isomer group (${variantMembers.length} variants) · Click to compare`
+                          `同场多版（共 ${variantMembers.length} 版）· 点击并排对比差异`,
+                          `Scene variants (${variantMembers.length} versions) · Click to compare`
                         )}
                       >
                         <GitCompare className="w-2.5 h-2.5" />
                         <span>
                           {sc.variantLabel
-                            ? tr(`同构·${sc.variantLabel}`, `Isomer·${sc.variantLabel}`)
-                            : tr(`同构 ×${variantMembers.length}`, `Isomer ×${variantMembers.length}`)}
+                            ? tr(`多版·${sc.variantLabel}`, `Var·${sc.variantLabel}`)
+                            : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
                         </span>
                       </button>
                     )}

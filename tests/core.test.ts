@@ -43,9 +43,11 @@ import {
 } from '../src/lib/textDiff';
 import {
   DAG_LANE_COLORS,
+  formatBranchDisplayName,
   getForeshadowingKindLabel,
   getForeshadowingStatusLabel,
   getPlotStatusLabel,
+  suggestWhatIfBranchName,
 } from '../src/lib/storyConstants';
 import {
   createCanvasFrameEntity,
@@ -1382,4 +1384,71 @@ test('canvas computeAutoLayout prevents card overlap and refits grouping frames 
   );
   // Frame 1 and Frame 2 do not collide horizontally
   assert.ok(f1.x + f1.width < f2.x);
+});
+
+test('VaultMiniGit per-branch auto-drafts preserve edits across checkouts without data loss', async () => {
+  const adapter = new MemoryVaultAdapter();
+  const miniGit = new VaultMiniGit(adapter, 'InkBranch');
+  const bookDir = 'InkBranch/草稿保留测试';
+  const base = createSampleNovel('草稿保留测试');
+
+  const initSnap = await miniGit.createProject(bookDir, base);
+  await miniGit.createBranch(bookDir, 'alt/twist');
+  const twistCommitted = clone(base);
+  twistCommitted.meta.subtitle = '反转线初始里程碑';
+  const twistCommitSnap = await miniGit.commit(bookDir, '反转线定稿', twistCommitted);
+
+  // Switch back to main and make uncommitted draft edits (including a draft-only image ref)
+  await miniGit.checkoutBranch(bookDir, 'main', false);
+  const mainDraft = clone(base);
+  mainDraft.meta.subtitle = '主线未存里程碑的珍贵草稿';
+  mainDraft.plotCards[0].images = ['vault:InkBranch/materials/draft-only.png'];
+  const savedMain = await miniGit.saveWorkingData(bookDir, mainDraft);
+  assert.equal(savedMain.isDirty, true);
+
+  // Checkout alt/twist WITHOUT committing or discarding -> main draft must be auto-stashed
+  const onTwist = await miniGit.checkoutBranch(bookDir, 'alt/twist', false);
+  assert.equal(onTwist.currentBranch, 'alt/twist');
+  assert.equal(onTwist.isDirty, false);
+  assert.equal(onTwist.data.meta.subtitle, '反转线初始里程碑');
+  assert.equal(onTwist.branches.find((b) => b.name === 'main')?.hasDraft, true);
+
+  // Also edit draft on alt/twist
+  const twistDraft = clone(onTwist.data);
+  twistDraft.meta.subtitle = '反转线未存里程碑的草稿';
+  await miniGit.saveWorkingData(bookDir, twistDraft);
+
+  // Media collector must protect images referenced inside stashed drafts
+  const mediaRefs = await miniGit.collectAllBookMediaRefs();
+  assert.ok(mediaRefs.includes('vault:InkBranch/materials/draft-only.png'));
+
+  // Switch back to main -> main draft is seamlessly restored and alt/twist keeps hasDraft=true
+  const backToMain = await miniGit.checkoutBranch(bookDir, 'main', false);
+  assert.equal(backToMain.currentBranch, 'main');
+  assert.equal(backToMain.isDirty, true);
+  assert.equal(backToMain.data.meta.subtitle, '主线未存里程碑的珍贵草稿');
+  assert.equal(backToMain.branches.find((b) => b.name === 'alt/twist')?.hasDraft, true);
+
+  // Historical milestone snapshot can still be read directly by commit hash for read-only preview/compare
+  const historicalTwist = await miniGit.readRefData(bookDir, twistCommitSnap.headHash);
+  assert.equal(historicalTwist.meta.subtitle, '反转线初始里程碑');
+  const historicalInit = await miniGit.readRefData(bookDir, initSnap.headHash);
+  assert.equal(historicalInit.meta.subtitle, base.meta.subtitle);
+
+  // Committing on main clears main draft; deleting alt/twist clears its stashed draft cleanly
+  const committedMain = await miniGit.commit(bookDir, '保存主线里程碑', backToMain.data);
+  assert.equal(committedMain.isDirty, false);
+  assert.equal(committedMain.branches.find((b) => b.name === 'main')?.hasDraft, false);
+
+  const afterDelete = await miniGit.deleteBranch(bookDir, 'alt/twist');
+  assert.equal(afterDelete.branches.some((b) => b.name === 'alt/twist'), false);
+
+  // Writer-friendly branch display names preserve compatibility with legacy main / alt/* keys
+  assert.equal(formatBranchDisplayName('main', 'zh'), '主线');
+  assert.equal(formatBranchDisplayName('main', 'en'), 'Main');
+  assert.equal(formatBranchDisplayName('alt/dark-clockwork', 'zh'), '暗黑宿命线');
+  assert.equal(formatBranchDisplayName('alt/rebellion', 'zh'), '群像反叛线');
+  assert.equal(formatBranchDisplayName('alt/happy-end', 'zh'), '支线 · happy-end');
+  assert.equal(formatBranchDisplayName('大团圆结局', 'zh'), '大团圆结局');
+  assert.equal(suggestWhatIfBranchName('钟楼对峙', 'zh'), '钟楼对峙-另一走向');
 });

@@ -15,6 +15,8 @@ export const InspectorDrawer: React.FC = () => {
     repo,
     inspector,
     setInspector,
+    returnToSceneId,
+    returnToPreviousScene,
     updateCharacter,
     deleteCharacter,
     updateWorldEntry,
@@ -30,6 +32,10 @@ export const InspectorDrawer: React.FC = () => {
   // Scenes are handled by the two-column SceneWorkbenchModal.
   if (inspector.kind === 'plot') return null;
 
+  const returnScene = returnToSceneId
+    ? data.plotCards.find((p) => p.id === returnToSceneId) ?? null
+    : null;
+
   if (inspector.kind === 'character') {
     const ch = data.characters.find((c) => c.id === inspector.id);
     if (!ch) return null;
@@ -39,6 +45,8 @@ export const InspectorDrawer: React.FC = () => {
         character={ch}
         data={data}
         inputStyle={INPUT_STYLE}
+        returnSceneTitle={returnScene?.title}
+        onReturnToScene={returnScene ? returnToPreviousScene : undefined}
         resolveAssetUrl={resolveAssetUrl}
         uploadAsset={uploadAsset}
         onUpdateCharacter={updateCharacter}
@@ -57,6 +65,8 @@ export const InspectorDrawer: React.FC = () => {
       entry={entry}
       data={data}
       inputStyle={INPUT_STYLE}
+      returnSceneTitle={returnScene?.title}
+      onReturnToScene={returnScene ? returnToPreviousScene : undefined}
       resolveAssetUrl={resolveAssetUrl}
       uploadAsset={uploadAsset}
       onUpdateWorldEntry={updateWorldEntry}

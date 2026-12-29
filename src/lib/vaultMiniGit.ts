@@ -46,6 +46,7 @@ const META_FILE = 'meta.json';
 const WORKING_FILE = 'working.json';
 const OUTLINE_FILE = 'OUTLINE.md';
 const COMMITS_DIR = 'commits';
+const DRAFTS_DIR = 'drafts';
 const ASSETS_DIR = 'assets';
 
 export function normalizeVaultPath(p: string): string {
@@ -188,6 +189,45 @@ export class VaultMiniGit {
 
   private commitFilePath(bookDir: string, hash: string): string {
     return joinVaultPath(bookDir, COMMITS_DIR, `${hash}.json`);
+  }
+
+  private branchDraftFilePath(bookDir: string, branchName: string): string {
+    return joinVaultPath(bookDir, DRAFTS_DIR, `${stableHashHex(`branch:${branchName}`)}.json`);
+  }
+
+  private async writeBranchDraft(
+    bookDir: string,
+    branchName: string,
+    data: NovelData
+  ): Promise<void> {
+    const normalized = validateAndNormalizeNovelData(data);
+    await this.ensureDir(joinVaultPath(bookDir, DRAFTS_DIR));
+    await this.adapter.write(
+      this.branchDraftFilePath(bookDir, branchName),
+      JSON.stringify(normalized, null, 2)
+    );
+  }
+
+  private async readBranchDraft(bookDir: string, branchName: string): Promise<NovelData | null> {
+    const p = this.branchDraftFilePath(bookDir, branchName);
+    if (!(await this.adapter.exists(p))) return null;
+    try {
+      const raw = await this.adapter.read(p);
+      return validateAndNormalizeNovelData(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  private async removeBranchDraft(bookDir: string, branchName: string): Promise<void> {
+    const p = this.branchDraftFilePath(bookDir, branchName);
+    if (await this.adapter.exists(p)) {
+      await this.adapter.remove(p);
+    }
+  }
+
+  private async hasBranchDraft(bookDir: string, branchName: string): Promise<boolean> {
+    return this.adapter.exists(this.branchDraftFilePath(bookDir, branchName));
   }
 
   private cacheKey(bookDir: string, hash: string): string {
@@ -432,11 +472,15 @@ export class VaultMiniGit {
       (meta.headHash ? await this.readCommitData(normDir, meta.headHash) : data);
     const isDirty = normalizeJsonComparable(data) !== normalizeJsonComparable(headData);
 
-    const branches: GitBranchInfo[] = Object.entries(meta.branches).map(([name, commitHash]) => ({
-      name,
-      commitHash,
-      isCurrent: name === meta.currentBranch,
-    }));
+    const branches: GitBranchInfo[] = await Promise.all(
+      Object.entries(meta.branches).map(async ([name, commitHash]) => ({
+        name,
+        commitHash,
+        isCurrent: name === meta.currentBranch,
+        hasDraft:
+          name === meta.currentBranch ? isDirty : await this.hasBranchDraft(normDir, name),
+      }))
+    );
 
     return {
       projectPath: normDir,
@@ -656,12 +700,13 @@ export class VaultMiniGit {
 
     if (isSameAsHead && headData) {
       await this.writeWorking(normDir, normalized);
+      await this.removeBranchDraft(normDir, meta.currentBranch);
       return this.buildSnapshot(normDir, meta, normalized, headData);
     }
 
     const parents = [meta.headHash, ...extraParents].filter(Boolean);
     const date = new Date().toISOString();
-    const msg = message.trim() || '更新大纲快照';
+    const msg = message.trim() || '保存大纲里程碑';
     const hash = stableHashHex(
       `${parents.join(',')}|${date}|${msg}|${Math.random()}|${JSON.stringify(normalized).length}`
     );
@@ -669,6 +714,7 @@ export class VaultMiniGit {
 
     await this.writeImmutableCommit(normDir, hash, normalized);
     await this.writeWorking(normDir, normalized);
+    await this.removeBranchDraft(normDir, meta.currentBranch);
     await this.writeOutline(normDir, normalized, meta.currentBranch);
 
     meta.commits[hash] = {
@@ -705,6 +751,18 @@ export class VaultMiniGit {
       if (meta.branches[safeName]) {
         throw new Error(`剧情分支「${safeName}」已存在`);
       }
+
+      // 若原分支存在未打快照的草稿，在切往新分支前自动为原分支保留独立草稿，避免丢失
+      if (!dataToCommit && meta.headHash && (await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
+        const curWorking = await this.readWorking(normDir);
+        const curHead = await this.readCommitData(normDir, meta.headHash);
+        if (normalizeJsonComparable(curWorking) !== normalizeJsonComparable(curHead)) {
+          await this.writeBranchDraft(normDir, meta.currentBranch, curWorking);
+        } else {
+          await this.removeBranchDraft(normDir, meta.currentBranch);
+        }
+      }
+
       const startHash = fromRef ? this.resolveRefToHash(meta, fromRef) : meta.headHash;
       const startData = await this.readCommitData(normDir, startHash);
 
@@ -733,22 +791,37 @@ export class VaultMiniGit {
         throw new Error(`找不到剧情分支：${safeName}`);
       }
 
-      if (!discardChanges && meta.headHash) {
+      if (meta.currentBranch === safeName) {
+        return this.buildSnapshot(normDir, meta);
+      }
+
+      // 切换离开当前分支：默认自动按分支暂存草稿（零丢稿）；仅当显式 discardChanges=true 时清理当前草稿
+      if (discardChanges) {
+        await this.removeBranchDraft(normDir, meta.currentBranch);
+      } else if (meta.headHash && (await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
         const curWorking = await this.readWorking(normDir);
         const curHead = await this.readCommitData(normDir, meta.headHash);
         if (normalizeJsonComparable(curWorking) !== normalizeJsonComparable(curHead)) {
-          throw new Error('当前分支有未提交的改动，请先提交快照或确认放弃改动后再切换。');
+          await this.writeBranchDraft(normDir, meta.currentBranch, curWorking);
+        } else {
+          await this.removeBranchDraft(normDir, meta.currentBranch);
         }
       }
 
-      const targetData = await this.readCommitData(normDir, targetHash);
+      const targetHeadData = await this.readCommitData(normDir, targetHash);
+      const savedDraft = await this.readBranchDraft(normDir, safeName);
+      const targetWorkingData = savedDraft ?? targetHeadData;
+      if (savedDraft && normalizeJsonComparable(savedDraft) === normalizeJsonComparable(targetHeadData)) {
+        await this.removeBranchDraft(normDir, safeName);
+      }
+
       meta.currentBranch = safeName;
       meta.headHash = targetHash;
       await this.writeMeta(normDir, meta);
-      await this.writeWorking(normDir, targetData);
-      await this.writeOutline(normDir, targetData, safeName);
+      await this.writeWorking(normDir, targetWorkingData);
+      await this.writeOutline(normDir, targetWorkingData, safeName);
 
-      return this.buildSnapshot(normDir, meta, targetData, targetData);
+      return this.buildSnapshot(normDir, meta, targetWorkingData, targetHeadData);
     });
   }
 
@@ -764,6 +837,7 @@ export class VaultMiniGit {
         throw new Error(`找不到剧情分支：${safeName}`);
       }
       delete meta.branches[safeName];
+      await this.removeBranchDraft(normDir, safeName);
       await this.writeMeta(normDir, meta);
       return this.buildSnapshot(normDir, meta);
     });
@@ -774,6 +848,7 @@ export class VaultMiniGit {
       const normDir = normalizeVaultPath(bookDir);
       const meta = await this.readMeta(normDir);
       const headData = await this.readCommitData(normDir, meta.headHash);
+      await this.removeBranchDraft(normDir, meta.currentBranch);
       await this.writeWorking(normDir, headData);
       await this.writeOutline(normDir, headData, meta.currentBranch);
       return this.buildSnapshot(normDir, meta, headData, headData);
@@ -963,6 +1038,22 @@ export class VaultMiniGit {
           }
         } catch {
           // Ignore unreadable commits dir
+        }
+      }
+      const draftsDir = joinVaultPath(book.path, DRAFTS_DIR);
+      if (await this.adapter.exists(draftsDir)) {
+        try {
+          const listed = await this.adapter.list(draftsDir);
+          for (const draftFile of listed.files) {
+            if (!draftFile.endsWith('.json')) continue;
+            try {
+              extractFromNovel(JSON.parse(await this.adapter.read(draftFile)) as unknown);
+            } catch {
+              // Ignore malformed draft file
+            }
+          }
+        } catch {
+          // Ignore unreadable drafts dir
         }
       }
     }

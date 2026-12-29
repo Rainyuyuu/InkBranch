@@ -298,6 +298,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
 
     const obsBridge: ObsidianHostBridge = {
       isObsidian: true,
+      isActiveView: () => Boolean(this.app.workspace.getActiveViewOfType(InkBranchView)),
       getRootFolder: () => this.settings.rootFolder,
       getDraftsFolder: () => this.settings.draftsFolder,
       shouldFollowObsidianTheme: () => this.settings.followObsidianTheme,

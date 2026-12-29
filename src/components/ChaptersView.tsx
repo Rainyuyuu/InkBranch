@@ -41,6 +41,7 @@ export const ChaptersView: React.FC = () => {
   } = useNovel();
 
   const [subMode, setSubMode] = useState<'compose' | 'write'>('compose');
+  const [mobileComposePane, setMobileComposePane] = useState<'chapters' | 'pool'>('chapters');
   const [poolFilter, setPoolFilter] = useState<'unassigned' | 'all'>('all');
   const [actFilter, setActFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -346,8 +347,39 @@ export const ChaptersView: React.FC = () => {
         />
       ) : (
         /* MODE B: COMPOSE CHAPTERS FROM SCENES */
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          <div
+            className="md:hidden px-4 py-2 border-b flex gap-1.5 shrink-0"
+            style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileComposePane('chapters')}
+              className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background:
+                  mobileComposePane === 'chapters' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+                color: mobileComposePane === 'chapters' ? '#fff' : 'var(--text-muted)',
+              }}
+            >
+              {tr(`章节目录 (${chapters.length})`, `Chapters (${chapters.length})`)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileComposePane('pool')}
+              className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background:
+                  mobileComposePane === 'pool' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+                color: mobileComposePane === 'pool' ? '#fff' : 'var(--text-muted)',
+              }}
+            >
+              {tr(`待选场景池 (${poolScenes.length})`, `Scene pool (${poolScenes.length})`)}
+            </button>
+          </div>
+
           <ChapterScenePoolPanel
+            mobileVisible={mobileComposePane === 'pool'}
             data={data}
             colLabel={colLabel}
             poolFilter={poolFilter}
@@ -375,6 +407,7 @@ export const ChaptersView: React.FC = () => {
           />
 
           <ChapterListSidebar
+            mobileVisible={mobileComposePane === 'chapters'}
             chapters={chapters}
             targetChapter={targetChapter}
             sceneMap={sceneMap}

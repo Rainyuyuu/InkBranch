@@ -146,3 +146,42 @@ export function getForeshadowingKindLabel(
   if (!meta) return String(kind);
   return locale === 'en' ? meta.en : meta.zh;
 }
+
+const KNOWN_BRANCH_LABELS: Record<string, { zh: string; en: string }> = {
+  main: { zh: '主线', en: 'Main' },
+  'alt/dark-clockwork': { zh: '暗黑宿命线', en: 'Dark Clockwork' },
+  'alt/rebellion': { zh: '群像反叛线', en: 'Rebellion' },
+};
+
+/**
+ * 将底层分支标识（如 main、alt/dark-clockwork、what-if/xxx）转为创作者友好的显示名，
+ * 保留底层 key 完全向后兼容旧作品目录。
+ */
+export function formatBranchDisplayName(name: string, locale: Locale = 'zh'): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return locale === 'en' ? 'Main' : '主线';
+  const preset = KNOWN_BRANCH_LABELS[trimmed];
+  if (preset) return locale === 'en' ? preset.en : preset.zh;
+  if (/^alt\//i.test(trimmed)) {
+    const rest = trimmed.slice(4).trim();
+    if (!rest) return locale === 'en' ? 'Branch' : '平行线';
+    return locale === 'en' ? `Branch · ${rest}` : `支线 · ${rest}`;
+  }
+  if (/^what-if\//i.test(trimmed)) {
+    const rest = trimmed.slice(8).trim();
+    if (!rest) return locale === 'en' ? 'What-If' : '设想线';
+    return locale === 'en' ? `What-If · ${rest}` : `设想 · ${rest}`;
+  }
+  return trimmed;
+}
+
+export function suggestWhatIfBranchName(sceneTitle: string, locale: Locale = 'zh'): string {
+  const clean = sceneTitle
+    .trim()
+    .replace(/[\s/\\:?*[\]@{~^]+/g, '')
+    .slice(0, 10);
+  if (locale === 'en') {
+    return clean ? `${clean}-alternate` : 'alternate-arc';
+  }
+  return clean ? `${clean}-另一走向` : '另一走向';
+}

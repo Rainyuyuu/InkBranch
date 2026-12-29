@@ -48,6 +48,7 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
 }) => {
   const { locale, tr } = useI18n();
   const [refTab, setRefTab] = useState<'scenes' | 'chars' | 'world'>('scenes');
+  const [mobilePane, setMobilePane] = useState<'draft' | 'ref'>('draft');
 
   if (!targetChapter) {
     return (
@@ -85,10 +86,41 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
   const pct = Math.min(100, Math.round((wordCount / Math.max(1, targetWords)) * 100));
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+      {/* Narrow/mobile switcher between draft and outline reference */}
+      <div
+        className="md:hidden px-4 py-2 border-b flex gap-1.5 shrink-0"
+        style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane('draft')}
+          className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+          style={{
+            background: mobilePane === 'draft' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+            color: mobilePane === 'draft' ? '#fff' : 'var(--text-muted)',
+          }}
+        >
+          {tr('细纲与草稿', 'Outline & draft')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('ref')}
+          className="flex-1 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+          style={{
+            background: mobilePane === 'ref' ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+            color: mobilePane === 'ref' ? '#fff' : 'var(--text-muted)',
+          }}
+        >
+          {tr(`参考栏 (${chapScenes.length})`, `Reference (${chapScenes.length})`)}
+        </button>
+      </div>
+
       {/* Left Reference Pane: Chapter Selector + Scene Outlines + Characters/World */}
       <aside
-        className="w-[380px] shrink-0 border-r flex flex-col overflow-hidden"
+        className={`${
+          mobilePane === 'ref' ? 'flex' : 'hidden md:flex'
+        } w-full md:w-[320px] xl:w-[380px] shrink-0 md:border-r flex-col overflow-hidden flex-1 md:flex-none`}
         style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
       >
         {/* Chapter dropdown picker */}
@@ -366,7 +398,9 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
 
       {/* Right Distraction-Free Drafting / Detailed Outline Pane */}
       <section
-        className="flex-1 flex flex-col overflow-hidden"
+        className={`${
+          mobilePane === 'draft' ? 'flex' : 'hidden md:flex'
+        } flex-1 flex-col overflow-hidden min-w-0`}
         style={{ background: 'var(--bg-canvas)' }}
       >
         <div
@@ -428,8 +462,21 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-8 py-6">
-          <div className="max-w-3xl mx-auto space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 sm:py-6">
+          <div className="max-w-3xl mx-auto space-y-3.5">
+            <div
+              className="px-3.5 py-2 rounded-xl text-[11.5px] leading-relaxed"
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px dashed var(--border-strong)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {tr(
+                '这里适合展开本章细纲、关键台词与试写片段；若要在 Obsidian 中撰写完整长篇正文，推荐回到「章节编排」点「分屏写正文」联动独立 Markdown 稿件。',
+                'Great for chapter beats, key lines, and quick excerpts. For full prose in Obsidian, use "Write in split pane" in Chapters to link a dedicated Markdown note.'
+              )}
+            </div>
             <input
               value={targetChapter.notes}
               onChange={(e) => onUpdateChapter(targetChapter.id, { notes: e.target.value })}

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Sparkles, Upload } from 'lucide-react';
 import { parseObsidianDropPayload } from '../lib/dropParser';
 import { useInspirations } from '../store/InspirationContext';
@@ -61,6 +61,8 @@ export const InspirationsView: React.FC = () => {
     setViewMode,
     openScenesView,
     setInspector,
+    focusedItem,
+    clearFocusedItem,
     notify,
   } = useNovel();
 
@@ -78,7 +80,37 @@ export const InspirationsView: React.FC = () => {
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dropCardId, setDropCardId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const dragDepthRef = useRef(0);
+  const cardElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    if (focusedItem?.kind !== 'inspiration') return;
+    const targetId = focusedItem.id;
+    setSearch('');
+    setKindFilter('all');
+    setMediaFilter('all');
+    setActiveTag('all');
+    setLayout('cards');
+    const matched = items.find((i) => i.id === targetId);
+    if (matched?.archived) setScope('all');
+    else setScope('active');
+    setHighlightedId(targetId);
+    clearFocusedItem();
+    const scrollTimer = window.setTimeout(() => {
+      const el = cardElMapRef.current.get(targetId);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedId((cur) => (cur === targetId ? null : cur));
+    }, 2600);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusedItem, items, clearFocusedItem]);
 
   const currentBookTitle = repo?.data.meta.title || tr('当前作品', 'Current project');
 
@@ -824,34 +856,48 @@ export const InspirationsView: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
             {filtered.map((item) => (
-              <InspirationCard
+              <div
                 key={item.id}
-                item={item}
-                currentBookTitle={currentBookTitle}
-                isCopied={copiedId === item.id}
-                adoptMenuOpen={adoptMenuId === item.id}
-                isDropTarget={dropCardId === item.id}
-                resolveMediaUrl={resolveMediaUrl}
-                onToggleAdoptMenu={setAdoptMenuId}
-                onDragEnterCard={handleDragEnterCard}
-                onDragLeaveCard={handleDragLeaveCard}
-                onDropOnCard={handleDropOnCard}
-                onEdit={setEditingItem}
-                onCopy={copyItemText}
-                onToggleKind={handleToggleKind}
-                onTogglePin={togglePin}
-                onToggleArchive={toggleArchive}
-                onDelete={handleDeleteItem}
-                onSelectTag={setActiveTag}
-                onPreviewImage={setLightboxSrc}
-                onOpenVaultNote={handleOpenVaultNote}
-                onOpenExternalLink={handleOpenExternal}
-                onAdoptNewScene={adoptAsNewScene}
-                onAdoptAppendScene={setAppendTargetItem}
-                onAdoptForeshadowing={adoptAsForeshadowing}
-                onAdoptWorld={adoptAsWorld}
-                onAdoptCharacter={adoptAsCharacter}
-              />
+                ref={(el) => {
+                  if (el) cardElMapRef.current.set(item.id, el);
+                  else cardElMapRef.current.delete(item.id);
+                }}
+                className="rounded-2xl transition-shadow"
+                style={{
+                  boxShadow:
+                    highlightedId === item.id
+                      ? '0 0 0 3px var(--accent-indigo), 0 8px 24px rgba(0,0,0,0.12)'
+                      : undefined,
+                }}
+              >
+                <InspirationCard
+                  item={item}
+                  currentBookTitle={currentBookTitle}
+                  isCopied={copiedId === item.id}
+                  adoptMenuOpen={adoptMenuId === item.id}
+                  isDropTarget={dropCardId === item.id}
+                  resolveMediaUrl={resolveMediaUrl}
+                  onToggleAdoptMenu={setAdoptMenuId}
+                  onDragEnterCard={handleDragEnterCard}
+                  onDragLeaveCard={handleDragLeaveCard}
+                  onDropOnCard={handleDropOnCard}
+                  onEdit={setEditingItem}
+                  onCopy={copyItemText}
+                  onToggleKind={handleToggleKind}
+                  onTogglePin={togglePin}
+                  onToggleArchive={toggleArchive}
+                  onDelete={handleDeleteItem}
+                  onSelectTag={setActiveTag}
+                  onPreviewImage={setLightboxSrc}
+                  onOpenVaultNote={handleOpenVaultNote}
+                  onOpenExternalLink={handleOpenExternal}
+                  onAdoptNewScene={adoptAsNewScene}
+                  onAdoptAppendScene={setAppendTargetItem}
+                  onAdoptForeshadowing={adoptAsForeshadowing}
+                  onAdoptWorld={adoptAsWorld}
+                  onAdoptCharacter={adoptAsCharacter}
+                />
+              </div>
             ))}
           </div>
         )}

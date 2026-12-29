@@ -1,7 +1,7 @@
 import React from 'react';
+import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
-import { useI18n, useSettings } from '../../store/SettingsContext';
-import { useConfirm } from '../ConfirmDialog';
+import { useI18n } from '../../store/SettingsContext';
 
 export interface BranchSwitcherMenuProps {
   open: boolean;
@@ -14,39 +14,21 @@ export const BranchSwitcherMenu: React.FC<BranchSwitcherMenuProps> = ({
   onClose,
   align = 'left',
 }) => {
-  const confirm = useConfirm();
-  const { tr } = useI18n();
-  const { settings } = useSettings();
+  const { locale, tr } = useI18n();
   const { repo, checkoutBranch } = useNovelData();
   const { setViewMode } = useWorkbenchUI();
 
   if (!open || !repo) return null;
 
   const positionClass =
-    align === 'right' ? 'top-9 right-0 w-60' : 'top-10 left-0 w-64';
+    align === 'right' ? 'top-9 right-0 w-64' : 'top-10 left-0 w-64';
 
   const handleSelectBranch = (branchName: string, isCurrent: boolean) => {
     void (async () => {
       onClose();
       if (isCurrent) return;
-      if (repo.isDirty) {
-        if (settings.confirmBeforeDiscard) {
-          const ok = await confirm({
-            title: tr('放弃未提交改动并切换分支', 'Discard uncommitted changes and switch branch'),
-            message: tr(
-              `当前分支有未提交改动，是否放弃改动并切换至「${branchName}」？`,
-              `The current branch has uncommitted changes. Discard them and switch to "${branchName}"?`
-            ),
-            confirmText: tr('放弃并切换', 'Discard and switch'),
-            cancelText: tr('取消', 'Cancel'),
-            danger: true,
-          });
-          if (!ok) return;
-        }
-        await checkoutBranch(branchName, true);
-      } else {
-        await checkoutBranch(branchName, false);
-      }
+      // 底层自动为各分支保留独立草稿，切分支零丢稿、无需警告打断
+      await checkoutBranch(branchName, false);
     })();
   };
 
@@ -56,28 +38,48 @@ export const BranchSwitcherMenu: React.FC<BranchSwitcherMenuProps> = ({
       onMouseLeave={onClose}
     >
       <div
-        className="px-2 py-1 text-[10.5px] font-semibold"
+        className="px-2 py-1 text-[10.5px] font-semibold flex items-center justify-between"
         style={{ color: 'var(--text-faint)' }}
       >
-        {tr('快速切换平行剧情线', 'Switch story branch')}
+        <span>{tr('快速切换平行剧情线', 'Switch story branch')}</span>
+        <span className="font-normal opacity-80">{tr('草稿自动保留', 'Drafts kept')}</span>
       </div>
-      {repo.branches.map((b) => (
-        <button
-          key={b.name}
-          type="button"
-          onClick={() => handleSelectBranch(b.name, b.isCurrent)}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono-code cursor-pointer hover:bg-[var(--bg-hover)]"
-          style={{
-            background: b.isCurrent ? 'var(--accent-indigo-soft)' : 'transparent',
-            color: b.isCurrent ? 'var(--accent-text)' : 'var(--text-ink)',
-          }}
-        >
-          <span className="truncate">{b.name}</span>
-          {b.isCurrent && (
-            <span className="text-[10px] shrink-0">{tr('当前', 'Current')}</span>
-          )}
-        </button>
-      ))}
+      {repo.branches.map((b) => {
+        const displayName = formatBranchDisplayName(b.name, locale);
+        return (
+          <button
+            key={b.name}
+            type="button"
+            onClick={() => handleSelectBranch(b.name, b.isCurrent)}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{
+              background: b.isCurrent ? 'var(--accent-indigo-soft)' : 'transparent',
+              color: b.isCurrent ? 'var(--accent-text)' : 'var(--text-ink)',
+            }}
+          >
+            <span className="truncate flex items-center gap-1.5">
+              {b.hasDraft && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ background: 'var(--accent-amber)' }}
+                  title={tr('该剧情线有尚未存里程碑的自动草稿', 'Has auto-saved draft changes')}
+                />
+              )}
+              <span className="truncate">{displayName}</span>
+            </span>
+            <span
+              className="text-[10px] shrink-0"
+              style={{ color: b.isCurrent ? 'var(--accent-text)' : 'var(--text-faint)' }}
+            >
+              {b.isCurrent
+                ? tr('当前', 'Current')
+                : b.hasDraft
+                  ? tr('有草稿', 'Draft')
+                  : ''}
+            </span>
+          </button>
+        );
+      })}
       <div className="pt-1 border-t" style={{ borderColor: 'var(--border-ink)' }}>
         <button
           type="button"
@@ -88,7 +90,7 @@ export const BranchSwitcherMenu: React.FC<BranchSwitcherMenuProps> = ({
           className="block w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           style={{ color: 'var(--accent-text)' }}
         >
-          {tr('打开分支对比与挑拣合并 →', 'Open branch diff & selective merge →')}
+          {tr('打开剧情对比与挑拣合并 →', 'Open branch compare & selective merge →')}
         </button>
       </div>
     </div>

@@ -444,6 +444,9 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
             e.preventDefault();
             applyCandidate(filtered[activeIdx] || filtered[0]);
           } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
             setTrigger(null);
           }
         }}
