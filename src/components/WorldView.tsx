@@ -116,7 +116,7 @@ export const WorldView: React.FC = () => {
       id: `pin-${Date.now()}`,
       x: Math.round(x * 10) / 10,
       y: Math.round(y * 10) / 10,
-      label: `地标 ${activePins.length + 1}`,
+      label: tr(`地标 ${activePins.length + 1}`, `Landmark ${activePins.length + 1}`),
       color: PIN_COLORS[activePins.length % PIN_COLORS.length],
     };
     updateWorldEntry(activeMapEntry.id, { mapPins: [...activePins, newPin] });
@@ -148,6 +148,7 @@ export const WorldView: React.FC = () => {
             style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
           >
             <button
+              type="button"
               onClick={() => setSubMode('cards')}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
               style={{
@@ -163,6 +164,7 @@ export const WorldView: React.FC = () => {
               {tr('设定百科', 'Codex')}
             </button>
             <button
+              type="button"
               onClick={() => setSubMode('map')}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
               style={{
@@ -197,19 +199,20 @@ export const WorldView: React.FC = () => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={tr('检索设定词条…', 'Search world entries…')}
-                className="w-full bg-transparent text-xs outline-none border-0 !shadow-none"
+                className="w-full bg-transparent text-xs outline-none border-0 shadow-none"
                 style={{ color: 'var(--text-ink)' }}
               />
             </div>
           )}
 
           <button
+            type="button"
             onClick={() => addWorldEntry({ category: catFilter === 'all' ? '' : catFilter })}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs"
             style={{ background: 'var(--accent-indigo)' }}
           >
             <Plus className="w-3.5 h-3.5" />
-            {tr('新建设定', 'New Entry')}
+            {tr('新建设定', 'New entry')}
           </button>
         </div>
       </header>
@@ -224,7 +227,7 @@ export const WorldView: React.FC = () => {
           >
             <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
               <label className="text-[11px] font-semibold block" style={{ color: 'var(--text-muted)' }}>
-                选择要挂载地图的词条
+                {tr('选择要挂载地图的词条', 'Select entry for map')}
               </label>
               <select
                 value={activeMapEntry?.id ?? ''}
@@ -237,7 +240,10 @@ export const WorldView: React.FC = () => {
               >
                 {data.worldEntries.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.title} {w.mapImage ? `（${(w.mapPins ?? []).length} 钉点）` : '（未传图）'}
+                    {w.title}{' '}
+                    {w.mapImage
+                      ? tr(`（${(w.mapPins ?? []).length} 钉点）`, `(${(w.mapPins ?? []).length} pins)`)
+                      : tr('（未传图）', '(no map)')}
                   </option>
                 ))}
               </select>
@@ -258,13 +264,16 @@ export const WorldView: React.FC = () => {
                 }}
               />
               <button
+                type="button"
                 disabled={!activeMapEntry}
                 onClick={() => mapUploadRef.current?.click()}
                 className="w-full py-2 rounded-xl text-xs font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                 style={{ background: 'var(--accent-indigo)' }}
               >
                 <Upload className="w-3.5 h-3.5" />
-                {activeMapEntry?.mapImage ? '更换当前词条地图底图' : '上传本地地图图片'}
+                {activeMapEntry?.mapImage
+                  ? tr('更换当前词条地图底图', 'Replace map image')
+                  : tr('上传本地地图图片', 'Upload map image')}
               </button>
             </div>
 
@@ -275,13 +284,17 @@ export const WorldView: React.FC = () => {
                   style={{ background: 'var(--bg-canvas)', borderColor: 'var(--accent-indigo)' }}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold flex items-center gap-1" style={{ color: 'var(--accent-indigo)' }}>
-                      <MapPinIcon className="w-3.5 h-3.5" /> 编辑钉点
+                    <span
+                      className="font-semibold flex items-center gap-1"
+                      style={{ color: 'var(--accent-indigo)' }}
+                    >
+                      <MapPinIcon className="w-3.5 h-3.5" /> {tr('编辑钉点', 'Edit pin')}
                     </span>
                     <button
+                      type="button"
                       onClick={() => deletePin(selectedPin.id)}
                       className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
-                      title="删除钉点"
+                      title={tr('删除钉点', 'Delete pin')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -289,17 +302,18 @@ export const WorldView: React.FC = () => {
                   <input
                     value={selectedPin.label}
                     onChange={(e) => updatePin(selectedPin.id, { label: e.target.value })}
-                    placeholder="地标名称"
+                    placeholder={tr('地标名称', 'Landmark name')}
                     className="w-full px-2.5 py-1.5 rounded-lg outline-none font-medium"
                     style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
                   />
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                      颜色：
+                      {tr('颜色：', 'Color:')}
                     </span>
                     {PIN_COLORS.map((c) => (
                       <button
                         key={c}
+                        type="button"
                         onClick={() => updatePin(selectedPin.id, { color: c })}
                         className="w-5 h-5 rounded-full cursor-pointer"
                         style={{
@@ -314,13 +328,16 @@ export const WorldView: React.FC = () => {
                     rows={2}
                     value={selectedPin.note ?? ''}
                     onChange={(e) => updatePin(selectedPin.id, { note: e.target.value })}
-                    placeholder="备注（如：这里发生过什么、地形特点…）"
+                    placeholder={tr(
+                      '备注（如：这里发生过什么、地形特点…）',
+                      'Notes (e.g. key events, terrain details…)'
+                    )}
                     className="w-full px-2.5 py-1.5 rounded-lg outline-none resize-none"
                     style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
                   />
                   <div>
                     <label className="text-[11px] block mb-1" style={{ color: 'var(--text-muted)' }}>
-                      关联场景 / 词条 / 角色（点击直达）
+                      {tr('关联场景 / 词条 / 角色（点击直达）', 'Link to scene / entry / character')}
                     </label>
                     <select
                       value={selectedPin.targetId ? `${selectedPin.targetKind}:${selectedPin.targetId}` : ''}
@@ -339,25 +356,25 @@ export const WorldView: React.FC = () => {
                       className="w-full px-2 py-1.5 rounded-lg outline-none"
                       style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
                     >
-                      <option value="">不关联</option>
-                      <optgroup label="场景">
+                      <option value="">{tr('不关联', 'Not linked')}</option>
+                      <optgroup label={tr('场景', 'Scenes')}>
                         {data.plotCards.map((p) => (
                           <option key={p.id} value={`plot:${p.id}`}>
-                            [场景] {p.title}
+                            {tr('[场景]', '[Scene]')} {p.title}
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="世界观设定">
+                      <optgroup label={tr('世界观设定', 'Worldbuilding')}>
                         {data.worldEntries.map((w) => (
                           <option key={w.id} value={`world:${w.id}`}>
-                            [设定] {w.title}
+                            {tr('[设定]', '[World]')} {w.title}
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="角色">
+                      <optgroup label={tr('角色', 'Characters')}>
                         {data.characters.map((c) => (
                           <option key={c.id} value={`character:${c.id}`}>
-                            [角色] {c.name}
+                            {tr('[角色]', '[Character]')} {c.name}
                           </option>
                         ))}
                       </optgroup>
@@ -366,6 +383,7 @@ export const WorldView: React.FC = () => {
 
                   {selectedPin.targetKind && selectedPin.targetId && (
                     <button
+                      type="button"
                       onClick={() =>
                         setInspector({
                           kind: selectedPin.targetKind!,
@@ -375,23 +393,27 @@ export const WorldView: React.FC = () => {
                       className="w-full py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
                       style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
                     >
-                      打开关联档案 <ExternalLink className="w-3 h-3" />
+                      {tr('打开关联档案', 'Open linked entry')} <ExternalLink className="w-3 h-3" />
                     </button>
                   )}
                 </div>
               ) : (
                 <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  点击右侧地图任意位置即可放置新钉点；拖动钉点可微调位置；点击钉点可在左侧编辑名称、备注和关联场景/设定。
+                  {tr(
+                    '点击右侧地图任意位置即可放置新钉点；拖动钉点可微调位置；点击钉点可在左侧编辑名称、备注和关联场景/设定。',
+                    'Click anywhere on the map to place a pin. Drag pins to reposition, or click a pin to edit its label, notes, and linked entry.'
+                  )}
                 </p>
               )}
 
               <div className="space-y-1.5">
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--text-faint)' }}>
-                  当前地图钉点列表 ({activePins.length})
+                  {tr(`当前地图钉点列表 (${activePins.length})`, `Map pins (${activePins.length})`)}
                 </div>
                 {activePins.map((pin) => (
                   <button
                     key={pin.id}
+                    type="button"
                     onClick={() => setSelectedPinId(pin.id)}
                     className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left cursor-pointer transition hover:bg-[var(--bg-hover)]"
                     style={{
@@ -422,18 +444,24 @@ export const WorldView: React.FC = () => {
               <div className="text-center space-y-3 p-10 paper-surface rounded-2xl max-w-md">
                 <MapIcon className="w-10 h-10 mx-auto opacity-30" style={{ color: 'var(--accent-indigo)' }} />
                 <h3 className="font-serif-editorial font-semibold text-base">
-                  {activeMapEntry ? `「${activeMapEntry.title}」还没有上传地图` : '请先新建设定词条'}
+                  {activeMapEntry
+                    ? tr(`「${activeMapEntry.title}」还没有上传地图`, `"${activeMapEntry.title}" has no map yet`)
+                    : tr('请先新建设定词条', 'Create a world entry first')}
                 </h3>
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  上传任意世界地图、城市平面图或势力分布图，即可直接在图上点击添加钉点，把场景卡和地点设定关联到真实空间坐标。
+                  {tr(
+                    '上传任意世界地图、城市平面图或势力分布图，即可直接在图上点击添加钉点，把场景卡和地点设定关联到真实空间坐标。',
+                    'Upload any world map, city plan, or faction chart to place interactive pins linked directly to scenes, characters, and locations.'
+                  )}
                 </p>
                 {activeMapEntry && (
                   <button
+                    type="button"
                     onClick={() => mapUploadRef.current?.click()}
                     className="px-4 py-2 rounded-xl text-xs font-medium text-white cursor-pointer"
                     style={{ background: 'var(--accent-indigo)' }}
                   >
-                    上传本地地图图片
+                    {tr('上传本地地图图片', 'Upload map image')}
                   </button>
                 )}
               </div>
@@ -473,7 +501,9 @@ export const WorldView: React.FC = () => {
                       }}
                       className="absolute -translate-x-1/2 -translate-y-full cursor-grab active:cursor-grabbing group"
                       style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
-                      title={`${pin.label}${pin.note ? `：${pin.note}` : ''}${pin.targetId ? '（双击跳转关联档案）' : ''}`}
+                      title={`${pin.label}${pin.note ? tr(`：${pin.note}`, `: ${pin.note}`) : ''}${
+                        pin.targetId ? tr('（双击跳转关联档案）', ' (double-click to open linked entry)') : ''
+                      }`}
                     >
                       <div
                         className="px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap shadow-md flex items-center gap-1 transition-transform"
@@ -506,6 +536,7 @@ export const WorldView: React.FC = () => {
               style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
             >
               <button
+                type="button"
                 onClick={() => setCatFilter('all')}
                 className="px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition shrink-0"
                 style={{
@@ -514,7 +545,7 @@ export const WorldView: React.FC = () => {
                   border: '1px solid var(--border-ink)',
                 }}
               >
-                全部词条 ({data.worldEntries.length})
+                {tr(`全部词条 (${data.worldEntries.length})`, `All entries (${data.worldEntries.length})`)}
               </button>
               {categories.map((cat) => {
                 const color = catColorMap.get(cat) ?? '#2B4C7E';
@@ -523,6 +554,7 @@ export const WorldView: React.FC = () => {
                 return (
                   <button
                     key={cat}
+                    type="button"
                     onClick={() => setCatFilter(cat)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition shrink-0"
                     style={{
@@ -544,9 +576,14 @@ export const WorldView: React.FC = () => {
             {filtered.length === 0 ? (
               <div className="h-64 flex flex-col items-center justify-center text-center">
                 <BookOpen className="w-10 h-10 mb-3 opacity-30" />
-                <p className="text-sm font-medium">暂无匹配的设定词条</p>
+                <p className="text-sm font-medium">
+                  {tr('暂无匹配的设定词条', 'No matching world entries')}
+                </p>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                  点击右上角「新建设定词条」自由创建分类与内容
+                  {tr(
+                    '点击右上角「新建设定」自由创建分类与内容',
+                    'Click "New entry" in the top right to create custom categories and lore'
+                  )}
                 </p>
               </div>
             ) : (
@@ -580,12 +617,13 @@ export const WorldView: React.FC = () => {
                           </span>
                         ) : (
                           <span className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
-                            未分类
+                            {tr('未分类', 'Uncategorized')}
                           </span>
                         )}
                         <div className="flex items-center gap-2">
                           {entry.mapImage && (
                             <button
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setActiveMapEntryId(entry.id);
@@ -594,16 +632,20 @@ export const WorldView: React.FC = () => {
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer"
                               style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
                             >
-                              <MapIcon className="w-3 h-3" /> 地图 ({(entry.mapPins ?? []).length})
+                              <MapIcon className="w-3 h-3" />{' '}
+                              {tr(`地图 (${(entry.mapPins ?? []).length})`, `Map (${(entry.mapPins ?? []).length})`)}
                             </button>
                           )}
                           {(entry.images?.length ?? 0) > 0 && !entry.mapImage && (
-                            <span className="inline-flex items-center gap-0.5 text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10.5px]"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
                               <ImageIcon className="w-3 h-3" /> {entry.images?.length}
                             </span>
                           )}
                           <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                            引用 {linkedPlots.length} 场
+                            {tr(`引用 ${linkedPlots.length} 场`, `${linkedPlots.length} scenes`)}
                           </span>
                         </div>
                       </div>
@@ -640,10 +682,13 @@ export const WorldView: React.FC = () => {
                       {presence.perAct.length > 0 && (
                         <div className="space-y-1 pt-1">
                           <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--text-faint)' }}>
-                            <span>跨卷出场分布</span>
+                            <span>{tr('跨卷出场分布', 'Presence across acts')}</span>
                             {presence.isMissingLong && (
                               <span style={{ color: 'var(--accent-ochre)' }}>
-                                连续 {presence.trailingGapActs} 卷未提及
+                                {tr(
+                                  `连续 ${presence.trailingGapActs} 卷未提及`,
+                                  `Absent for ${presence.trailingGapActs} acts`
+                                )}
                               </span>
                             )}
                           </div>
@@ -656,7 +701,7 @@ export const WorldView: React.FC = () => {
                                   background: a.count > 0 ? color : 'var(--bg-subtle)',
                                   opacity: a.count > 0 ? 0.35 + (a.count / maxActCount) * 0.65 : 1,
                                 }}
-                                title={`${a.actName}：引用 ${a.count} 场`}
+                                title={tr(`${a.actName}：引用 ${a.count} 场`, `${a.actName}: ${a.count} scenes`)}
                               />
                             ))}
                           </div>
@@ -671,7 +716,8 @@ export const WorldView: React.FC = () => {
                           {entry.attributes.slice(0, 3).map((attr, idx) => (
                             <div key={idx} className="flex items-start gap-2">
                               <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
-                                {attr.key}：
+                                {attr.key}
+                                {tr('：', ':')}
                               </span>
                               <span className="truncate">{attr.value}</span>
                             </div>
@@ -684,6 +730,7 @@ export const WorldView: React.FC = () => {
                           {linkedPlots.map((p) => (
                             <button
                               key={p.id}
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setInspector({ kind: 'plot', id: p.id });

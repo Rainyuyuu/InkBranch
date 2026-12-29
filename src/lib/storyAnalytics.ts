@@ -216,14 +216,14 @@ export function formatSceneOutlineForWriting(scene: PlotCard, data: NovelData): 
   const lines: string[] = [];
   const act = data.acts.find((a) => a.id === scene.actId);
   const track = data.tracks.find((t) => t.id === scene.trackId);
-  const chapter = (data.chapters ?? []).find((ch) => ch.sceneIds.includes(scene.id));
+  const chapters = (data.chapters ?? []).filter((ch) => ch.sceneIds.includes(scene.id));
 
   lines.push(`【场景】${scene.title}`);
   const locParts = [
     act ? act.name : '待安排',
     track ? track.name : '',
     scene.timeLabel || '',
-    chapter ? `所属章节：${chapter.title}` : '',
+    chapters.length > 0 ? `所属章节：${chapters.map((ch) => ch.title).join(' / ')}` : '',
   ].filter(Boolean);
   if (locParts.length > 0) {
     lines.push(`位置：${locParts.join(' · ')}`);

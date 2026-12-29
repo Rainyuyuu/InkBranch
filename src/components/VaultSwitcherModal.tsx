@@ -112,7 +112,7 @@ export const VaultSwitcherModal: React.FC = () => {
       }
       return;
     }
-    if (repo.isElectron) {
+    if (repo.hasHostBackend) {
       let targetParent = parentDir;
       if (!targetParent) {
         const picked = await selectFolder('create');
@@ -156,7 +156,9 @@ export const VaultSwitcherModal: React.FC = () => {
         >
           <div className="p-3.5 border-b space-y-2.5" style={{ borderColor: 'var(--border-ink)' }}>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold tracking-wide">我的作品库（Vaults）</span>
+              <span className="text-xs font-semibold tracking-wide">
+                {tr('我的作品库（Vaults）', 'My novels (vaults)')}
+              </span>
               <span className="text-[11px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
                 {vaults.length}
               </span>
@@ -169,7 +171,7 @@ export const VaultSwitcherModal: React.FC = () => {
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder="筛选作品库或路径…"
+                placeholder={tr('筛选作品库或路径…', 'Filter novels or paths…')}
                 className="w-full pl-8 pr-2.5 py-1.5 rounded-lg text-xs outline-none"
                 style={{
                   background: 'var(--bg-canvas)',
@@ -184,8 +186,11 @@ export const VaultSwitcherModal: React.FC = () => {
             {filteredVaults.length === 0 ? (
               <div className="py-12 px-4 text-center text-xs" style={{ color: 'var(--text-faint)' }}>
                 {vaults.length === 0
-                  ? '暂无已记录的本地作品库，可在右侧新建或打开文件夹。'
-                  : '未找到匹配的作品库'}
+                  ? tr(
+                      '暂无已记录的本地作品库，可在右侧新建或打开文件夹。',
+                      'No novels recorded yet. Create a new novel or open a folder on the right.'
+                    )
+                  : tr('未找到匹配的作品库', 'No matching novels found')}
               </div>
             ) : (
               filteredVaults.map((v) => {
@@ -283,7 +288,7 @@ export const VaultSwitcherModal: React.FC = () => {
                           >
                             <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
                           </button>
-                          {repo.isElectron && (
+                          {repo.hasHostBackend && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -339,17 +344,21 @@ export const VaultSwitcherModal: React.FC = () => {
               </div>
               <div>
                 <h2 className="font-serif-editorial text-lg font-bold tracking-wide">
-                  墨枝 InkBranch
+                  {tr('墨枝 InkBranch', 'InkBranch')}
                 </h2>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  每部长篇小说独立对应一个本地文件夹与 Git 仓库
+                  {tr(
+                    '每部长篇小说独立对应一个本地文件夹与 Git 仓库',
+                    'Each novel is stored in its own folder with independent branch history'
+                  )}
                 </p>
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setVaultModalOpen(false)}
               className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
-              title="关闭"
+              title={tr('关闭', 'Close')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -359,28 +368,37 @@ export const VaultSwitcherModal: React.FC = () => {
             {creating ? (
               /* Create New Vault inline step (Obsidian style) */
               <form
-                onSubmit={(e) => { void handleCreateSubmit(e); }}
+                onSubmit={(e) => {
+                  void handleCreateSubmit(e);
+                }}
                 className="rounded-xl p-4 space-y-4"
                 style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-serif-editorial font-semibold text-sm">创建新作品库</span>
+                  <span className="font-serif-editorial font-semibold text-sm">
+                    {tr('创建新作品库', 'Create new novel')}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setCreating(false)}
                     className="text-xs hover:underline cursor-pointer"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    ← 返回
+                    {tr('← 返回', '← Back')}
                   </button>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium mb-1">作品名称</label>
+                  <label className="block text-xs font-medium mb-1">
+                    {tr('作品名称', 'Novel title')}
+                  </label>
                   <input
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="例如：长安雪夜录（将以此创建独立文件夹）"
+                    placeholder={tr(
+                      '例如：长安雪夜录（将以此创建独立文件夹）',
+                      'e.g. Chronicles of Mistport (creates a dedicated folder)'
+                    )}
                     className="w-full px-3 py-2 rounded-lg text-sm font-serif-editorial outline-none"
                     style={{
                       background: 'var(--bg-elevated)',
@@ -391,9 +409,11 @@ export const VaultSwitcherModal: React.FC = () => {
                   />
                 </div>
 
-                {repo.isElectron && !isRunningInObsidian() && (
+                {repo.hasHostBackend && !isRunningInObsidian() && (
                   <div>
-                    <label className="block text-xs font-medium mb-1">存放位置</label>
+                    <label className="block text-xs font-medium mb-1">
+                      {tr('存放位置', 'Location')}
+                    </label>
                     <div className="flex gap-2">
                       <div
                         className="flex-1 px-3 py-2 rounded-lg text-xs font-mono-code truncate"
@@ -403,7 +423,7 @@ export const VaultSwitcherModal: React.FC = () => {
                           color: parentDir ? 'var(--text-ink)' : 'var(--text-faint)',
                         }}
                       >
-                        {parentDir || '请选择父文件夹…'}
+                        {parentDir || tr('请选择父文件夹…', 'Select parent folder…')}
                       </div>
                       <button
                         type="button"
@@ -416,7 +436,7 @@ export const VaultSwitcherModal: React.FC = () => {
                         className="px-3 py-2 rounded-lg text-xs font-medium cursor-pointer shrink-0"
                         style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
                       >
-                        浏览…
+                        {tr('浏览…', 'Browse…')}
                       </button>
                     </div>
                   </div>
@@ -429,7 +449,7 @@ export const VaultSwitcherModal: React.FC = () => {
                     className="px-3.5 py-1.5 rounded-lg text-xs cursor-pointer"
                     style={{ background: 'var(--bg-subtle)' }}
                   >
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                   <button
                     type="submit"
@@ -437,7 +457,7 @@ export const VaultSwitcherModal: React.FC = () => {
                     className="px-4 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-45"
                     style={{ background: 'var(--accent-indigo)' }}
                   >
-                    {busy ? '正在创建…' : '创建并打开'}
+                    {busy ? tr('正在创建…', 'Creating…') : tr('创建并打开', 'Create & open')}
                   </button>
                 </div>
               </form>
@@ -451,49 +471,61 @@ export const VaultSwitcherModal: React.FC = () => {
                   <div className="flex items-start gap-3">
                     <FolderPlus className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
                     <div>
-                      <div className="text-sm font-semibold">创建新作品库</div>
+                      <div className="text-sm font-semibold">{tr('创建新作品库', 'Create new novel')}</div>
                       <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        在指定位置新建独立作品文件夹，并自动初始化 Git 分支仓库。
+                        {tr(
+                          '在指定位置新建独立作品文件夹，并自动初始化 Git 分支仓库。',
+                          'Create a dedicated novel folder and initialize branch history automatically.'
+                        )}
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setCreating(true)}
                     disabled={busy}
                     className="px-4 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shrink-0"
                     style={{ background: 'var(--accent-indigo)' }}
                   >
-                    创建
+                    {tr('创建', 'Create')}
                   </button>
                 </div>
 
                 {/* Row 2: Open local folder as vault (desktop standalone only) */}
                 {!isRunningInObsidian() && (
-                <div
-                  className="rounded-xl p-4 flex items-center justify-between gap-4"
-                  style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
-                >
-                  <div className="flex items-start gap-3">
-                    <FolderOpen className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-sage)' }} />
-                    <div>
-                      <div className="text-sm font-semibold">打开本地文件夹作为作品库</div>
-                      <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        选择已有的墨枝作品目录，或把任意本地空文件夹初始化为新作品库。
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => { void handleOpenFolder(); }}
-                    disabled={busy || !repo.isElectron}
-                    className="px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer shrink-0 disabled:opacity-45"
-                    style={{
-                      background: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-strong)',
-                    }}
+                  <div
+                    className="rounded-xl p-4 flex items-center justify-between gap-4"
+                    style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
                   >
-                    打开
-                  </button>
-                </div>
+                    <div className="flex items-start gap-3">
+                      <FolderOpen className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-sage)' }} />
+                      <div>
+                        <div className="text-sm font-semibold">
+                          {tr('打开本地文件夹作为作品库', 'Open local folder as novel')}
+                        </div>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          {tr(
+                            '选择已有的墨枝作品目录，或把任意本地空文件夹初始化为新作品库。',
+                            'Open an existing InkBranch folder or initialize any empty folder as a new novel.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleOpenFolder();
+                      }}
+                      disabled={busy || !repo.hasHostBackend}
+                      className="px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer shrink-0 disabled:opacity-45"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                      }}
+                    >
+                      {tr('打开', 'Open')}
+                    </button>
+                  </div>
                 )}
 
                 {/* Row 3: Open Demo Vault */}
@@ -504,13 +536,19 @@ export const VaultSwitcherModal: React.FC = () => {
                   <div className="flex items-start gap-3">
                     <Sparkles className="w-5 h-5 mt-0.5 shrink-0" style={{ color: 'var(--accent-amber)' }} />
                     <div>
-                      <div className="text-sm font-semibold">打开内置演示作品库</div>
+                      <div className="text-sm font-semibold">
+                        {tr('打开内置演示作品库', 'Open built-in demo novel')}
+                      </div>
                       <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        切换回《潮汐钟表匠》多分支示例作品，随时参考用法。
+                        {tr(
+                          '切换回《潮汐钟表匠》多分支示例作品，随时参考用法。',
+                          'Switch to the sample multi-branch novel to explore features and workflows.'
+                        )}
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => {
                       void (async () => {
                         setBusy(true);
@@ -526,7 +564,7 @@ export const VaultSwitcherModal: React.FC = () => {
                       border: '1px solid var(--border-strong)',
                     }}
                   >
-                    切换
+                    {tr('切换', 'Switch')}
                   </button>
                 </div>
 
@@ -539,17 +577,20 @@ export const VaultSwitcherModal: React.FC = () => {
                     <div className="flex items-center gap-1.5 min-w-0">
                       <BookOpen className="w-3.5 h-3.5 shrink-0" />
                       <span className="font-mono-code text-[11px] truncate" title={repo.projectPath}>
-                        当前目录：{repo.projectPath}
+                        {tr(`当前目录：${repo.projectPath}`, `Current folder: ${repo.projectPath}`)}
                       </span>
                     </div>
-                    {repo.isElectron && (
+                    {repo.hasHostBackend && (
                       <button
-                        onClick={() => void revealVaultFolder(repo.projectPath!)}
+                        type="button"
+                        onClick={() => {
+                          void revealVaultFolder(repo.projectPath!);
+                        }}
                         className="shrink-0 text-[11px] hover:underline cursor-pointer flex items-center gap-1"
                         style={{ color: 'var(--accent-indigo)' }}
                       >
                         <ExternalLink className="w-3 h-3" />
-                        定位目录
+                        {tr('定位目录', 'Reveal folder')}
                       </button>
                     )}
                   </div>

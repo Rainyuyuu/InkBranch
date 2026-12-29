@@ -65,6 +65,10 @@ export interface PlotCard {
   images?: string[];
   links?: SceneReferenceLink[];
   linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
+  /** 同分异构场景组 ID：共享同一 ID 的多个场景互为同分异构变体，方便组织关联与并排对比 */
+  variantGroupId?: string;
+  /** 本变体的细微差异标注（例如：初次发生 / 二次循环 / 沈砚视角 / 记忆扭曲版） */
+  variantLabel?: string;
   position: Point2D;
 }
 
@@ -228,7 +232,7 @@ export interface GitBranchInfo {
 export interface RepoSnapshot {
   projectPath: string | null;
   projectName: string;
-  isElectron: boolean;
+  hasHostBackend: boolean;
   currentBranch: string;
   headHash: string;
   isDirty: boolean;
@@ -270,8 +274,8 @@ export interface VaultRecord {
   lastOpenedAt: string;
 }
 
-export interface InkBranchElectronAPI {
-  isElectron: true;
+export interface InkBranchHostAPI {
+  hasHostBackend: true;
   isObsidian?: boolean;
   getRootFolder?: () => string;
   listVaultBooks?: () => Promise<{ path: string; name: string }[]>;
@@ -344,7 +348,7 @@ export interface ObsidianHostBridge {
 
 declare global {
   interface Window {
-    inkbranchAPI?: InkBranchElectronAPI;
+    inkbranchAPI?: InkBranchHostAPI;
     inkbranchInspirations?: InkBranchInspirationBridge;
     inkbranchObsidian?: ObsidianHostBridge;
   }

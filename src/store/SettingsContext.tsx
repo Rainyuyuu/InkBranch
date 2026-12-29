@@ -276,28 +276,40 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setSettings((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed }));
   }, []);
 
-  return (
-    <SettingsContext.Provider
-      value={{
-        settings,
-        updateSettings,
-        resetSettings,
-        settingsOpen,
-        setSettingsOpen,
-        settingsTab,
-        setSettingsTab,
-        openSettingsAtTab,
-        cycleLightDark,
-        toggleSidebar,
-        isDark,
-        locale,
-        isEn,
-        tr,
-      }}
-    >
-      {children}
-    </SettingsContext.Provider>
+  const value = useMemo<SettingsContextValue>(
+    () => ({
+      settings,
+      updateSettings,
+      resetSettings,
+      settingsOpen,
+      setSettingsOpen,
+      settingsTab,
+      setSettingsTab,
+      openSettingsAtTab,
+      cycleLightDark,
+      toggleSidebar,
+      isDark,
+      locale,
+      isEn,
+      tr,
+    }),
+    [
+      settings,
+      updateSettings,
+      resetSettings,
+      settingsOpen,
+      settingsTab,
+      openSettingsAtTab,
+      cycleLightDark,
+      toggleSidebar,
+      isDark,
+      locale,
+      isEn,
+      tr,
+    ]
   );
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 };
 
 export function useSettings(): SettingsContextValue {
@@ -308,5 +320,5 @@ export function useSettings(): SettingsContextValue {
 
 export function useI18n() {
   const { locale, isEn, tr } = useSettings();
-  return { locale, isEn, tr };
+  return useMemo(() => ({ locale, isEn, tr }), [locale, isEn, tr]);
 }

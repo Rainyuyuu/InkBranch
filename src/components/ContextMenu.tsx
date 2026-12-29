@@ -15,10 +15,12 @@ import {
   ClipboardPaste,
   Command,
   Copy,
+  CopyPlus,
   FileEdit,
   Flag,
   FolderOpen,
   GitCommitHorizontal,
+  GitCompare,
   GitFork,
   Inbox,
   Layers,
@@ -37,11 +39,12 @@ import {
   Users,
 } from 'lucide-react';
 import { formatSceneOutlineForWriting, isSceneUnassigned } from '../lib/storyAnalytics';
-import { useConfirm } from './ConfirmDialog';
+import { getVariantGroupMembers } from '../lib/textDiff';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
-import { useSettings } from '../store/SettingsContext';
+import { useI18n, useSettings } from '../store/SettingsContext';
 import type { PlotCard } from '../types/novel';
+import { useConfirm } from './ConfirmDialog';
 
 function setReactInputValue(
   el: HTMLInputElement | HTMLTextAreaElement,
@@ -97,6 +100,7 @@ export const ContextMenuProvider: React.FC<{
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
 
+  const { tr } = useI18n();
   const {
     repo,
     viewMode,
@@ -135,21 +139,36 @@ export const ContextMenuProvider: React.FC<{
     []
   );
 
-  // Clamp position inside viewport after render
+  // Clamp position inside the containing viewport (Obsidian root leaf or browser window)
+  // and flip upward/leftward when near bottom/right edges so items are never clipped.
   useLayoutEffect(() => {
     if (!menu) return;
     const el = menuRef.current;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const w = el ? el.offsetWidth : 220;
-    const h = el ? el.offsetHeight : 260;
+    const rootEl = el?.closest('.inkbranch-obsidian-root');
+    const rootRect = rootEl ? rootEl.getBoundingClientRect() : null;
+
+    const originX = rootRect ? rootRect.left : 0;
+    const originY = rootRect ? rootRect.top : 0;
+    const boundW = rootRect ? rootRect.width : window.innerWidth;
+    const boundH = rootRect ? rootRect.height : window.innerHeight;
+
+    const localX = menu.x - originX;
+    const localY = menu.y - originY;
+
     const pad = 10;
-    const left = Math.max(pad, Math.min(menu.x, vw - w - pad));
-    const top = Math.max(pad, Math.min(menu.y, vh - h - pad));
+    const maxH = Math.max(160, boundH - pad * 2);
+    const w = el ? el.offsetWidth : 220;
+    const h = el ? Math.min(el.offsetHeight, maxH) : 260;
+
+    const preferredLeft = localX + w + pad > boundW ? localX - w : localX;
+    const preferredTop = localY + h + pad > boundH ? localY - h : localY;
+
+    const left = Math.max(pad, Math.min(preferredLeft, Math.max(pad, boundW - w - pad)));
+    const top = Math.max(pad, Math.min(preferredTop, Math.max(pad, boundH - h - pad)));
     setPos({ left, top });
   }, [menu]);
 
-  // Dismiss on outside click, escape, scroll, or resize
+  // Dismiss on outside click, escape, scroll outside menu, or resize
   useEffect(() => {
     if (!menu) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -159,17 +178,21 @@ export const ContextMenuProvider: React.FC<{
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenu(null);
     };
+    const onWheel = (e: WheelEvent) => {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) return;
+      setMenu(null);
+    };
     const onDismiss = () => setMenu(null);
 
     window.addEventListener('mousedown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onDismiss);
-    window.addEventListener('wheel', onDismiss, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
     return () => {
       window.removeEventListener('mousedown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onDismiss);
-      window.removeEventListener('wheel', onDismiss);
+      window.removeEventListener('wheel', onWheel);
     };
   }, [menu]);
 
@@ -206,7 +229,7 @@ export const ContextMenuProvider: React.FC<{
 
         const items: ContextMenuItem[] = [
           {
-            label: '剪切',
+            label: tr('剪切', 'Cut'),
             shortcut: 'Ctrl+X',
             icon: <Scissors className="w-3.5 h-3.5" />,
             disabled: !selectedText,
@@ -225,7 +248,7 @@ export const ContextMenuProvider: React.FC<{
             },
           },
           {
-            label: '复制',
+            label: tr('复制', 'Copy'),
             shortcut: 'Ctrl+C',
             icon: <ClipboardCopy className="w-3.5 h-3.5" />,
             disabled: !selectedText,
@@ -237,7 +260,7 @@ export const ContextMenuProvider: React.FC<{
             },
           },
           {
-            label: '粘贴',
+            label: tr('粘贴', 'Paste'),
             shortcut: 'Ctrl+V',
             icon: <ClipboardPaste className="w-3.5 h-3.5" />,
             onClick: () => {
@@ -260,7 +283,7 @@ export const ContextMenuProvider: React.FC<{
             },
           },
           {
-            label: '全选',
+            label: tr('全选', 'Select all'),
             shortcut: 'Ctrl+A',
             icon: <TextSelect className="w-3.5 h-3.5" />,
             onClick: () => {
@@ -284,7 +307,7 @@ export const ContextMenuProvider: React.FC<{
           items.push(
             { type: 'divider' },
             {
-              label: '将选中内容存为全局灵感',
+              label: tr('将选中内容存为全局灵感', 'Save selection to inspirations'),
               icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
               onClick: () => {
                 openQuickCapture({
@@ -296,29 +319,29 @@ export const ContextMenuProvider: React.FC<{
           );
         }
 
-        setMenu({ x: e.clientX, y: e.clientY, header: '文本编辑', items });
+        setMenu({ x: e.clientX, y: e.clientY, header: tr('文本编辑', 'Text editing'), items });
         return;
       }
 
       // Case 2: Non-editable text selection on page
       const pageSelection = window.getSelection()?.toString().trim() || '';
       const pageItems: ContextMenuItem[] = [];
-      let header = '墨枝工作台';
+      let header = tr('墨枝工作台', 'InkBranch workbench');
 
       if (pageSelection) {
         pageItems.push(
           {
-            label: '复制选中文字',
+            label: tr('复制选中文字', 'Copy selected text'),
             shortcut: 'Ctrl+C',
             icon: <ClipboardCopy className="w-3.5 h-3.5" />,
             onClick: () => {
               void navigator.clipboard.writeText(pageSelection).then(() => {
-                notify('已复制选中文字', 'success');
+                notify(tr('已复制选中文字', 'Copied selected text'), 'success');
               });
             },
           },
           {
-            label: '将选中内容存为全局灵感',
+            label: tr('将选中内容存为全局灵感', 'Save selection to inspirations'),
             icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
             onClick: () => {
               openQuickCapture({
@@ -333,96 +356,130 @@ export const ContextMenuProvider: React.FC<{
 
       // Page-aware primary actions
       if (viewMode === 'inspirations') {
-        header = '全局灵感库';
+        header = tr('全局灵感库', 'Global inspirations');
         pageItems.push({
-          label: '记一条新灵感',
+          label: tr('记一条新灵感', 'Capture new spark'),
           shortcut: 'Ctrl+Shift+N',
           icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
-          onClick: () => openQuickCapture(),
+          onClick: () => {
+            openQuickCapture();
+          },
         });
         if (storageDir) {
           pageItems.push({
-            label: '在资源管理器中打开灵感目录',
+            label: tr('在资源管理器中打开灵感目录', 'Reveal inspirations folder'),
             icon: <FolderOpen className="w-3.5 h-3.5" />,
-            onClick: () => void revealFolder(),
+            onClick: () => {
+              void revealFolder();
+            },
           });
         }
       } else if (viewMode === 'scenes') {
-        header = '场景工作区';
+        header = tr('场景工作区', 'Scenes workspace');
         pageItems.push(
           {
-            label: '新建待安排场景（进游离池）',
+            label: tr('新建待安排场景（进游离池）', 'New unassigned scene'),
             icon: <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
-            onClick: () => addPlotCard({ actId: '', trackId: '', title: '新待安排场景' }),
+            onClick: () => {
+              addPlotCard({
+                actId: '',
+                trackId: '',
+                title: tr('新待安排场景', 'New unassigned scene'),
+              });
+            },
           },
           {
-            label: '新建场景',
+            label: tr('新建场景', 'New scene'),
             icon: <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
-            onClick: () => addPlotCard(),
+            onClick: () => {
+              addPlotCard();
+            },
           },
           { type: 'divider' },
           {
-            label: '切换：场景库 · 列表',
+            label: tr('切换：场景库 · 列表', 'Switch: Library list'),
             active: sceneSubView === 'list',
             icon: <LayoutList className="w-3.5 h-3.5" />,
-            onClick: () => setSceneSubView('list'),
+            onClick: () => {
+              setSceneSubView('list');
+            },
           },
           {
-            label: '切换：场景线 · 网格',
+            label: tr('切换：场景线 · 网格', 'Switch: Matrix grid'),
             active: sceneSubView === 'timeline',
             icon: <Layers className="w-3.5 h-3.5" />,
-            onClick: () => setSceneSubView('timeline'),
+            onClick: () => {
+              setSceneSubView('timeline');
+            },
           },
           {
-            label: '切换：场景画布 · 连线',
+            label: tr('切换：场景画布 · 连线', 'Switch: Freeform canvas'),
             active: sceneSubView === 'canvas',
             icon: <Network className="w-3.5 h-3.5" />,
-            onClick: () => setSceneSubView('canvas'),
+            onClick: () => {
+              setSceneSubView('canvas');
+            },
           }
         );
       } else if (viewMode === 'chapters') {
-        header = '章节编排';
+        header = tr('章节编排', 'Chapters');
         pageItems.push(
           {
-            label: '新建章节',
+            label: tr('新建章节', 'New chapter'),
             icon: <BookMarked className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
-            onClick: () => addChapter(),
+            onClick: () => {
+              addChapter();
+            },
           },
           {
-            label: '新建待安排场景',
+            label: tr('新建待安排场景', 'New unassigned scene'),
             icon: <Plus className="w-3.5 h-3.5" />,
-            onClick: () => addPlotCard({ actId: '', trackId: '', title: '新待安排场景' }),
+            onClick: () => {
+              addPlotCard({
+                actId: '',
+                trackId: '',
+                title: tr('新待安排场景', 'New unassigned scene'),
+              });
+            },
           }
         );
       } else if (viewMode === 'characters') {
-        header = '角色关系';
+        header = tr('角色关系', 'Characters');
         pageItems.push({
-          label: '新建角色',
+          label: tr('新建角色', 'New character'),
           icon: <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
-          onClick: () => addCharacter(),
+          onClick: () => {
+            addCharacter();
+          },
         });
       } else if (viewMode === 'world') {
-        header = '设定地图';
+        header = tr('设定地图', 'Worldbuilding');
         pageItems.push({
-          label: '新建设定词条',
+          label: tr('新建设定词条', 'New world entry'),
           icon: <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
-          onClick: () => addWorldEntry(),
+          onClick: () => {
+            addWorldEntry();
+          },
         });
       } else if (viewMode === 'foreshadowing') {
-        header = '伏笔坑位';
+        header = tr('伏笔坑位', 'Foreshadowing');
         pageItems.push({
-          label: '新建伏笔坑位',
+          label: tr('新建伏笔坑位', 'New thread'),
           icon: <Flag className="w-3.5 h-3.5" style={{ color: 'var(--accent-vermilion)' }} />,
-          onClick: () => addForeshadowing(),
+          onClick: () => {
+            addForeshadowing();
+          },
         });
       } else if (viewMode === 'branches') {
-        header = '剧情分支';
+        header = tr('剧情分支', 'Story branches');
         if (onOpenCommitModal) {
           pageItems.push({
-            label: '提交剧情快照（Git Commit）',
+            label: tr('提交剧情快照（Git Commit）', 'Commit story snapshot'),
             shortcut: 'Ctrl+S',
             icon: <GitCommitHorizontal className="w-3.5 h-3.5" />,
-            onClick: onOpenCommitModal,
+            onClick: () => {
+              onOpenCommitModal();
+            },
           });
         }
       }
@@ -431,48 +488,62 @@ export const ContextMenuProvider: React.FC<{
       pageItems.push({ type: 'divider' });
       if (viewMode !== 'inspirations') {
         pageItems.push({
-          label: '随手记一条灵感',
+          label: tr('随手记一条灵感', 'Quick capture spark'),
           shortcut: 'Ctrl+Shift+N',
           icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
-          onClick: () => openQuickCapture(),
+          onClick: () => {
+            openQuickCapture();
+          },
         });
       }
       pageItems.push(
         {
-          label: '撤销大纲改动',
+          label: tr('撤销大纲改动', 'Undo'),
           shortcut: 'Ctrl+Z',
           icon: <Undo2 className="w-3.5 h-3.5" />,
           disabled: !canUndo,
-          onClick: undo,
+          onClick: () => {
+            undo();
+          },
         },
         {
-          label: '重做大纲改动',
+          label: tr('重做大纲改动', 'Redo'),
           shortcut: 'Ctrl+Y',
           icon: <Redo2 className="w-3.5 h-3.5" />,
           disabled: !canRedo,
-          onClick: redo,
+          onClick: () => {
+            redo();
+          },
         }
       );
       if (onOpenCommandPalette) {
         pageItems.push({
-          label: '打开全局命令面板',
+          label: tr('打开全局命令面板', 'Open command palette'),
           shortcut: 'Ctrl+K',
           icon: <Command className="w-3.5 h-3.5" />,
-          onClick: onOpenCommandPalette,
+          onClick: () => {
+            onOpenCommandPalette();
+          },
         });
       }
       pageItems.push(
         { type: 'divider' },
         {
-          label: isDark ? '切换为浅色外观' : '切换为深色外观',
+          label: isDark
+            ? tr('切换为浅色外观', 'Switch to light theme')
+            : tr('切换为深色外观', 'Switch to dark theme'),
           icon: isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />,
-          onClick: cycleLightDark,
+          onClick: () => {
+            cycleLightDark();
+          },
         },
         {
-          label: '打开设置中心',
+          label: tr('打开设置中心', 'Open settings'),
           shortcut: 'Ctrl+,',
           icon: <Settings className="w-3.5 h-3.5" />,
-          onClick: () => setSettingsOpen(true),
+          onClick: () => {
+            setSettingsOpen(true);
+          },
         }
       );
 
@@ -502,6 +573,7 @@ export const ContextMenuProvider: React.FC<{
     setSceneSubView,
     setSettingsOpen,
     storageDir,
+    tr,
     undo,
     viewMode,
   ]);
@@ -517,7 +589,7 @@ export const ContextMenuProvider: React.FC<{
             e.preventDefault();
             e.stopPropagation();
           }}
-          className="fixed z-[100] min-w-[208px] max-w-[280px] rounded-xl p-1.5 paper-elevated select-none"
+          className="fixed z-[100] min-w-[208px] max-w-[280px] max-h-[calc(100%-20px)] overflow-y-auto rounded-xl p-1.5 paper-elevated select-none"
           style={{
             left: pos.left,
             top: pos.top,
@@ -597,13 +669,16 @@ export function useContextMenu(): ContextMenuContextValue {
  */
 export function useSceneContextMenu() {
   const confirm = useConfirm();
+  const { tr } = useI18n();
   const { openContextMenu } = useContextMenu();
   const {
     repo,
     setInspector,
     updatePlotCard,
     deletePlotCard,
+    createSceneVariant,
     openWhatIfModal,
+    openVariantCompare,
     notify,
   } = useNovel();
   const { openQuickCapture } = useInspirations();
@@ -613,84 +688,131 @@ export function useSceneContextMenu() {
       const data = repo?.data;
       if (!data) return;
       const unassigned = isSceneUnassigned(card, data);
+      const variantSiblings = getVariantGroupMembers(data.plotCards, card);
 
       const items: ContextMenuItem[] = [
         {
-          label: '打开场景工作台',
+          label: tr('打开场景工作台', 'Open scene workbench'),
           icon: <FileEdit className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
-          onClick: () => setInspector({ kind: 'plot', id: card.id }),
+          onClick: () => {
+            setInspector({ kind: 'plot', id: card.id });
+          },
         },
         {
-          label: '复制细纲去写作软件',
+          label: tr('复制细纲去写作软件', 'Copy scene outline brief'),
           icon: <Copy className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
           onClick: () => {
             const text = formatSceneOutlineForWriting(card, data);
             void navigator.clipboard
               .writeText(text)
-              .then(() => notify(`已复制「${card.title}」细纲单`, 'success'))
-              .catch(() => notify('复制失败，请检查剪贴板权限', 'error'));
+              .then(() =>
+                notify(
+                  tr(`已复制「${card.title}」细纲单`, `Copied brief for "${card.title}"`),
+                  'success'
+                )
+              )
+              .catch(() =>
+                notify(
+                  tr('复制失败，请检查剪贴板权限', 'Copy failed — check clipboard permissions'),
+                  'error'
+                )
+              );
           },
         },
         ...(extraItems && extraItems.length > 0 ? [{ type: 'divider' as const }, ...extraItems] : []),
         { type: 'divider' },
         {
-          label: '状态：细纲',
+          label: tr('状态：细纲', 'Status: Outline'),
           active: card.status === 'draft',
           icon: <Check className="w-3.5 h-3.5" />,
-          onClick: () => updatePlotCard(card.id, { status: 'draft' }),
+          onClick: () => {
+            updatePlotCard(card.id, { status: 'draft' });
+          },
         },
         {
-          label: '状态：已写完',
+          label: tr('状态：已写完', 'Status: Written'),
           active: card.status === 'locked',
           icon: <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent-sage)' }} />,
-          onClick: () => updatePlotCard(card.id, { status: 'locked' }),
+          onClick: () => {
+            updatePlotCard(card.id, { status: 'locked' });
+          },
         },
         {
-          label: '状态：弃稿',
+          label: tr('状态：弃稿', 'Status: Cut'),
           active: card.status === 'cut',
           icon: <Check className="w-3.5 h-3.5" />,
-          onClick: () => updatePlotCard(card.id, { status: 'cut' }),
+          onClick: () => {
+            updatePlotCard(card.id, { status: 'cut' });
+          },
         },
         ...(!unassigned
           ? [
               {
-                label: '退回待安排池（取消排期）',
+                label: tr('退回待安排池（取消排期）', 'Move to unassigned inbox'),
                 icon: <Inbox className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
                 onClick: () => {
                   updatePlotCard(card.id, { actId: '', trackId: '' });
-                  notify(`已将「${card.title}」移入待安排池`, 'info');
+                  notify(
+                    tr(`已将「${card.title}」移入待安排池`, `Moved "${card.title}" to inbox`),
+                    'info'
+                  );
                 },
               } as ContextMenuItem,
             ]
           : []),
         { type: 'divider' },
         {
-          label: '从这里分叉平行剧情线',
+          label: tr('派生同分异构场景版', 'Create scene isomer variant'),
+          icon: <CopyPlus className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
+          onClick: () => {
+            createSceneVariant(card.id);
+          },
+        },
+        ...(variantSiblings.length >= 2 && card.variantGroupId
+          ? [
+              {
+                label: tr(
+                  `并排对比同分异构变体（共 ${variantSiblings.length} 版）`,
+                  `Compare scene variants (${variantSiblings.length})`
+                ),
+                icon: <GitCompare className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
+                onClick: () => {
+                  if (card.variantGroupId) {
+                    openVariantCompare(card.variantGroupId, card.id);
+                  }
+                },
+              } as ContextMenuItem,
+            ]
+          : []),
+        {
+          label: tr('从这里分叉平行剧情线', 'Branch alternate timeline from here'),
           icon: <GitFork className="w-3.5 h-3.5" style={{ color: 'var(--accent-vermilion)' }} />,
-          onClick: () =>
-            openWhatIfModal(card.title, `alt/${card.title.slice(0, 10) || 'branch'}`),
+          onClick: () => {
+            openWhatIfModal(card.title, `alt/${card.title.slice(0, 10) || 'branch'}`);
+          },
         },
         {
-          label: '抽存素材到全局灵感库',
+          label: tr('抽存素材到全局灵感库', 'Save excerpt to global inspirations'),
           icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
-          onClick: () =>
+          onClick: () => {
             openQuickCapture({
               title: card.title,
               content: [card.summary, card.notes].filter(Boolean).join('\n\n'),
               tags: [...card.tags],
               bookScope: data.meta.title,
-            }),
+            });
+          },
         },
         { type: 'divider' },
         {
-          label: '删除场景',
+          label: tr('删除场景', 'Delete scene'),
           danger: true,
           icon: <Trash2 className="w-3.5 h-3.5" />,
           onClick: () => {
             void confirm({
-              title: '删除场景',
-              message: `确定删除场景「${card.title}」吗？`,
-              confirmText: '删除',
+              title: tr('删除场景', 'Delete scene'),
+              message: tr(`确定删除场景「${card.title}」吗？`, `Delete scene "${card.title}"?`),
+              confirmText: tr('删除', 'Delete'),
               danger: true,
             }).then((ok) => {
               if (ok) deletePlotCard(card.id);
@@ -699,17 +821,20 @@ export function useSceneContextMenu() {
         },
       ];
 
-      openContextMenu(e, items, `场景：${card.title}`);
+      openContextMenu(e, items, tr(`场景：${card.title}`, `Scene: ${card.title}`));
     },
     [
       confirm,
+      createSceneVariant,
       deletePlotCard,
       notify,
       openContextMenu,
       openQuickCapture,
+      openVariantCompare,
       openWhatIfModal,
       repo?.data,
       setInspector,
+      tr,
       updatePlotCard,
     ]
   );

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { useI18n } from '../store/SettingsContext';
 
 export interface ConfirmOptions {
   title?: string;
@@ -14,6 +15,7 @@ type ConfirmFn = (options: ConfirmOptions | string) => Promise<boolean>;
 const ConfirmContext = createContext<ConfirmFn | null>(null);
 
 export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { tr } = useI18n();
   const [dialog, setDialog] = useState<ConfirmOptions | null>(null);
   const resolverRef = useRef<((value: boolean) => void) | null>(null);
 
@@ -76,7 +78,9 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 <AlertTriangle className="w-4 h-4" />
               </div>
               <div className="flex-1 min-w-0">
-                <h3 className="font-semibold text-sm">{dialog.title || '请确认操作'}</h3>
+                <h3 className="font-semibold text-sm">
+                  {dialog.title || tr('请确认操作', 'Confirm action')}
+                </h3>
                 <p
                   className="text-xs leading-relaxed mt-1.5 whitespace-pre-wrap"
                   style={{ color: 'var(--text-muted)' }}
@@ -100,7 +104,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 className="px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition"
                 style={{ background: 'var(--bg-subtle)', color: 'var(--text-ink)' }}
               >
-                {dialog.cancelText || '取消'}
+                {dialog.cancelText || tr('取消', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -111,7 +115,7 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   background: dialog.danger ? 'var(--accent-vermilion)' : 'var(--accent-indigo)',
                 }}
               >
-                {dialog.confirmText || '确定'}
+                {dialog.confirmText || tr('确认', 'Confirm')}
               </button>
             </div>
           </div>

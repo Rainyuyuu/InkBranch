@@ -7,7 +7,7 @@ import {
 } from '../data/demoNovel';
 import type {
   EvaluationMap,
-  InkBranchElectronAPI,
+  InkBranchHostAPI,
   MergeResult,
   NovelData,
   RepoSnapshot,
@@ -18,11 +18,11 @@ import { loadVaultStorage, removeVaultStorage, saveVaultStorage } from './storag
 
 const LAST_PROJECT_KEY = 'inkbranch_last_project_path';
 
-function detectBackend(): InkBranchElectronAPI | null {
+function detectBackend(): InkBranchHostAPI | null {
   return getHostAPI() ?? null;
 }
 
-async function seedLocalDemoRepo(api: InkBranchElectronAPI, dirPath: string): Promise<RepoSnapshot> {
+async function seedLocalDemoRepo(api: InkBranchHostAPI, dirPath: string): Promise<RepoSnapshot> {
   try {
     return await api.openProject(dirPath);
   } catch {
@@ -37,8 +37,8 @@ async function seedLocalDemoRepo(api: InkBranchElectronAPI, dirPath: string): Pr
 }
 
 export const repoClient = {
-  isElectron(): boolean {
-    return Boolean(getHostAPI()?.isElectron);
+  hasHostBackend(): boolean {
+    return Boolean(getHostAPI()?.hasHostBackend);
   },
 
   isObsidian(): boolean {
@@ -185,7 +185,7 @@ export const repoClient = {
     if (api && projectPath) {
       return api.saveEvaluations(projectPath, evaluations);
     }
-    virtualGit.saveEvaluations(evaluations);
+    return virtualGit.saveEvaluations(evaluations);
   },
 
   async commit(projectPath: string | null, message: string, data: NovelData): Promise<RepoSnapshot> {
@@ -218,7 +218,7 @@ export const repoClient = {
     if (api && projectPath) {
       return api.checkoutBranch(projectPath, branchName, discardChanges);
     }
-    return virtualGit.checkoutBranch(branchName);
+    return virtualGit.checkoutBranch(branchName, discardChanges);
   },
 
   async deleteBranch(projectPath: string | null, branchName: string): Promise<RepoSnapshot> {

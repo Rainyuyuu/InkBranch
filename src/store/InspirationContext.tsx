@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { getObsidianHost } from '../lib/hostBridge';
 import { inspirationClient } from '../lib/inspirationClient';
 import type {
@@ -69,22 +77,62 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const itemsRef = useRef<InspirationItem[]>([]);
   itemsRef.current = items;
   const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{
+    items: InspirationItem[];
+    candidateCleanupRefs: string[];
+  } | null>(null);
+  const mountedRef = useRef(true);
 
-  const persistItems = useCallback((next: InspirationItem[], candidateCleanupRefs?: string[]) => {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      inspirationClient
-        .save(next)
-        .then((dir) => {
-          if (dir) setStorageDir(dir);
-          if (candidateCleanupRefs && candidateCleanupRefs.length > 0) {
-            return inspirationClient.cleanupUnusedMedia(candidateCleanupRefs, next);
-          }
-          return [];
-        })
-        .catch((err) => console.error('Failed to save global inspirations', err));
-    }, 180);
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    void inspirationClient
+      .save(pending.items)
+      .then((dir) => {
+        if (mountedRef.current && dir) setStorageDir(dir);
+        if (pending.candidateCleanupRefs.length > 0) {
+          return inspirationClient.cleanupUnusedMedia(
+            pending.candidateCleanupRefs,
+            pending.items
+          );
+        }
+        return [];
+      })
+      .catch((err) => console.error('Failed to save global inspirations', err));
   }, []);
+
+  const persistItems = useCallback(
+    (next: InspirationItem[], candidateCleanupRefs?: string[]) => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const prevRefs = pendingSaveRef.current?.candidateCleanupRefs ?? [];
+      const mergedRefs =
+        candidateCleanupRefs && candidateCleanupRefs.length > 0
+          ? Array.from(new Set([...prevRefs, ...candidateCleanupRefs]))
+          : prevRefs;
+      pendingSaveRef.current = { items: next, candidateCleanupRefs: mergedRefs };
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        flushPendingSave();
+      }, 180);
+    },
+    [flushPendingSave]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +165,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       active = false;
       window.removeEventListener('inkbranch:reload-inspirations', onReload);
     };
-  }, [persistItems]);
+  }, []);
 
   const mutate = useCallback(
     (
@@ -306,36 +354,61 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     await inspirationClient.revealFolder();
   }, []);
 
+  const value = useMemo<InspirationContextValue>(
+    () => ({
+      items,
+      storageDir,
+      materialsDir,
+      loading,
+      quickModalOpen,
+      quickSeed,
+      openQuickCapture,
+      closeQuickCapture,
+      addInspiration,
+      updateInspiration,
+      deleteInspiration,
+      togglePin,
+      toggleArchive,
+      recordAdoption,
+      uploadImage,
+      cleanupUnusedMedia,
+      scanOrphanMedia,
+      removeOrphanMedia,
+      resolveMediaUrl,
+      openExternalLink,
+      listVaultMarkdownNotes,
+      openVaultNote,
+      revealFolder,
+    }),
+    [
+      items,
+      storageDir,
+      materialsDir,
+      loading,
+      quickModalOpen,
+      quickSeed,
+      openQuickCapture,
+      closeQuickCapture,
+      addInspiration,
+      updateInspiration,
+      deleteInspiration,
+      togglePin,
+      toggleArchive,
+      recordAdoption,
+      uploadImage,
+      cleanupUnusedMedia,
+      scanOrphanMedia,
+      removeOrphanMedia,
+      resolveMediaUrl,
+      openExternalLink,
+      listVaultMarkdownNotes,
+      openVaultNote,
+      revealFolder,
+    ]
+  );
+
   return (
-    <InspirationContext.Provider
-      value={{
-        items,
-        storageDir,
-        materialsDir,
-        loading,
-        quickModalOpen,
-        quickSeed,
-        openQuickCapture,
-        closeQuickCapture,
-        addInspiration,
-        updateInspiration,
-        deleteInspiration,
-        togglePin,
-        toggleArchive,
-        recordAdoption,
-        uploadImage,
-        cleanupUnusedMedia,
-        scanOrphanMedia,
-        removeOrphanMedia,
-        resolveMediaUrl,
-        openExternalLink,
-        listVaultMarkdownNotes,
-        openVaultNote,
-        revealFolder,
-      }}
-    >
-      {children}
-    </InspirationContext.Provider>
+    <InspirationContext.Provider value={value}>{children}</InspirationContext.Provider>
   );
 };
 

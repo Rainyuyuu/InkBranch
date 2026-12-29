@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { computeSemanticDiff } from '../lib/diffEngine';
+import { useI18n } from '../store/SettingsContext';
 import type { NovelData } from '../types/novel';
 
 type ChoiceAdded = 'take' | 'skip';
@@ -36,17 +37,22 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const { locale, tr } = useI18n();
+
   const diff = useMemo(
-    () => computeSemanticDiff(currentData, sourceData),
-    [currentData, sourceData]
+    () => computeSemanticDiff(currentData, sourceData, locale),
+    [currentData, sourceData, locale]
   );
 
-  // Key format: `${section}:${kind}:${id}`
+  // Key format: `${section}:${id}`
   const [addedChoice, setAddedChoice] = useState<Record<string, ChoiceAdded>>({});
   const [removedChoice, setRemovedChoice] = useState<Record<string, ChoiceRemoved>>({});
   const [modifiedChoice, setModifiedChoice] = useState<Record<string, ChoiceModified>>({});
-  const [commitMsg, setCommitMsg] = useState(
-    `挑拣合并：从「${sourceBranch}」采纳选定剧情至「${currentBranch}」`
+  const [commitMsg, setCommitMsg] = useState(() =>
+    tr(
+      `挑拣合并：从「${sourceBranch}」采纳选定剧情至「${currentBranch}」`,
+      `Selective merge: adopt selected changes from "${sourceBranch}" into "${currentBranch}"`
+    )
   );
   const [submitting, setSubmitting] = useState(false);
 
@@ -129,7 +135,10 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
       } else if (ch === 'both') {
         const dup = clone(item.after);
         dup.id = `${dup.id}-from-${sourceBranch.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString(36)}`;
-        dup.title = `${dup.title}（来自 ${sourceBranch}）`;
+        dup.title = tr(
+          `${dup.title}（来自 ${sourceBranch}）`,
+          `${dup.title} (from ${sourceBranch})`
+        );
         dup.position = { x: dup.position.x + 40, y: dup.position.y + 40 };
         next.plotCards.push(dup);
       }
@@ -217,7 +226,9 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
     }
     for (const item of diff.foreshadowings.modified) {
       if (getModified(`fore:${item.id}`) === 'incoming') {
-        next.foreshadowings = next.foreshadowings.map((f) => (f.id === item.id ? clone(item.after) : f));
+        next.foreshadowings = next.foreshadowings.map((f) =>
+          f.id === item.id ? clone(item.after) : f
+        );
       }
     }
 
@@ -230,7 +241,12 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
     ed: {
       added: T[];
       removed: T[];
-      modified: { id: string; before: T; after: T; changes: { label: string; before: string; after: string }[] }[];
+      modified: {
+        id: string;
+        before: T;
+        after: T;
+        changes: { label: string; before: string; after: string }[];
+      }[];
     },
     getLabel: (item: T) => string,
     allowBoth = false
@@ -246,7 +262,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
             className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded-full"
             style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
           >
-            {count} 处差异
+            {tr(`${count} 处差异`, `${count} changes`)}
           </span>
         </h4>
 
@@ -267,7 +283,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                   className="text-[10px] px-1.5 py-0.5 rounded"
                   style={{ background: 'var(--accent-sage-soft)', color: 'var(--accent-sage)' }}
                 >
-                  {sourceBranch} 新增
+                  {tr(`${sourceBranch} 新增`, `Added in ${sourceBranch}`)}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -279,7 +295,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                     color: choice === 'take' ? '#fff' : 'var(--text-muted)',
                   }}
                 >
-                  引入当前线
+                  {tr('引入当前线', 'Adopt')}
                 </button>
                 <button
                   onClick={() => setAddedChoice((p) => ({ ...p, [k]: 'skip' }))}
@@ -289,7 +305,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                     color: choice === 'skip' ? '#fff' : 'var(--text-muted)',
                   }}
                 >
-                  跳过不引入
+                  {tr('跳过不引入', 'Skip')}
                 </button>
               </div>
             </div>
@@ -312,9 +328,12 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                   <span className="font-semibold">{getLabel(item.after)}</span>
                   <span
                     className="text-[10px] px-1.5 py-0.5 rounded"
-                    style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
+                    style={{
+                      background: 'var(--accent-indigo-soft)',
+                      color: 'var(--accent-indigo)',
+                    }}
                   >
-                    双方有改动
+                    {tr('双方有改动', 'Modified in both')}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -326,17 +345,18 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                       color: choice === 'current' ? '#fff' : 'var(--text-muted)',
                     }}
                   >
-                    保留 {currentBranch}
+                    {tr(`保留 ${currentBranch}`, `Keep ${currentBranch}`)}
                   </button>
                   <button
                     onClick={() => setModifiedChoice((p) => ({ ...p, [k]: 'incoming' }))}
                     className="px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
                     style={{
-                      background: choice === 'incoming' ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
+                      background:
+                        choice === 'incoming' ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
                       color: choice === 'incoming' ? '#fff' : 'var(--text-muted)',
                     }}
                   >
-                    采纳 {sourceBranch}
+                    {tr(`采纳 ${sourceBranch}`, `Use ${sourceBranch}`)}
                   </button>
                   {allowBoth && (
                     <button
@@ -347,7 +367,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                         color: choice === 'both' ? '#fff' : 'var(--text-muted)',
                       }}
                     >
-                      <CopyPlus className="w-3 h-3" /> 两者都留
+                      <CopyPlus className="w-3 h-3" /> {tr('两者都留', 'Keep both')}
                     </button>
                   )}
                 </div>
@@ -361,16 +381,28 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                     style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
                   >
                     <div>
-                      <div className="text-[10px] font-semibold mb-0.5" style={{ color: 'var(--accent-indigo)' }}>
-                        当前（{currentBranch}）· {c.label}
+                      <div
+                        className="text-[10px] font-semibold mb-0.5"
+                        style={{ color: 'var(--accent-indigo)' }}
+                      >
+                        {tr(
+                          `当前（${currentBranch}）· ${c.label}`,
+                          `Current (${currentBranch}) · ${c.label}`
+                        )}
                       </div>
                       <div className="line-clamp-3" style={{ color: 'var(--text-muted)' }}>
                         {c.before}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] font-semibold mb-0.5" style={{ color: 'var(--accent-vermilion)' }}>
-                        对方（{sourceBranch}）· {c.label}
+                      <div
+                        className="text-[10px] font-semibold mb-0.5"
+                        style={{ color: 'var(--accent-vermilion)' }}
+                      >
+                        {tr(
+                          `对方（${sourceBranch}）· ${c.label}`,
+                          `Incoming (${sourceBranch}) · ${c.label}`
+                        )}
                       </div>
                       <div className="line-clamp-3" style={{ color: 'var(--text-ink)' }}>
                         {c.after}
@@ -394,13 +426,19 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <MinusCircle className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-vermilion)' }} />
+                <MinusCircle
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: 'var(--accent-vermilion)' }}
+                />
                 <span className="font-semibold truncate">{getLabel(item)}</span>
                 <span
                   className="text-[10px] px-1.5 py-0.5 rounded"
-                  style={{ background: 'var(--accent-vermilion-soft)', color: 'var(--accent-vermilion)' }}
+                  style={{
+                    background: 'var(--accent-vermilion-soft)',
+                    color: 'var(--accent-vermilion)',
+                  }}
                 >
-                  仅当前线存在（对方已删）
+                  {tr('仅当前线存在（对方已删）', 'Only in current (deleted in source)')}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -412,17 +450,18 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                     color: choice === 'keep' ? '#fff' : 'var(--text-muted)',
                   }}
                 >
-                  继续保留
+                  {tr('继续保留', 'Keep')}
                 </button>
                 <button
                   onClick={() => setRemovedChoice((p) => ({ ...p, [k]: 'delete' }))}
                   className="px-2.5 py-1 rounded-lg font-medium cursor-pointer transition"
                   style={{
-                    background: choice === 'delete' ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
+                    background:
+                      choice === 'delete' ? 'var(--accent-vermilion)' : 'var(--bg-subtle)',
                     color: choice === 'delete' ? '#fff' : 'var(--text-muted)',
                   }}
                 >
-                  跟随删除
+                  {tr('跟随删除', 'Delete')}
                 </button>
               </div>
             </div>
@@ -449,10 +488,16 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
           <div>
             <h3 className="font-serif-editorial font-bold text-base flex items-center gap-2">
               <GitMerge className="w-4 h-4" style={{ color: 'var(--accent-sage)' }} />
-              可视化挑拣合并：{sourceBranch} → {currentBranch}
+              {tr(
+                `可视化挑拣合并：${sourceBranch} → ${currentBranch}`,
+                `Selective merge: ${sourceBranch} → ${currentBranch}`
+              )}
             </h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              像拼装乐高一样逐条挑选你要保留或采纳的场景、角色命运、设定与伏笔（共发现 {diff.totalChanges} 处差异）
+              {tr(
+                `像拼装乐高一样逐条挑选你要保留或采纳的场景、角色命运、设定与伏笔（共发现 ${diff.totalChanges} 处差异）`,
+                `Cherry-pick scenes, characters, worldbuilding, and foreshadowing item by item (${diff.totalChanges} changes found)`
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -461,16 +506,20 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               className="px-2.5 py-1 rounded-lg text-xs cursor-pointer"
               style={{ background: 'var(--bg-subtle)' }}
             >
-              全部采纳对方
+              {tr('全部采纳对方', 'Use all incoming')}
             </button>
             <button
               onClick={selectAllCurrent}
               className="px-2.5 py-1 rounded-lg text-xs cursor-pointer"
               style={{ background: 'var(--bg-subtle)' }}
             >
-              全部保留当前
+              {tr('全部保留当前', 'Keep all current')}
             </button>
-            <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer">
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
+              title={tr('关闭', 'Close')}
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -480,16 +529,36 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {diff.totalChanges === 0 ? (
             <div className="py-16 text-center text-xs" style={{ color: 'var(--text-faint)' }}>
-              两条分支内容完全一致，无需合并。
+              {tr('两条分支内容完全一致，无需合并。', 'Both branches are identical. Nothing to merge.')}
             </div>
           ) : (
             <>
-              {renderSection('plot', '场景差异', diff.plotCards, (p) => p.title, true)}
-              {renderSection('chap', '章节差异', diff.chapters, (c) => c.title)}
-              {renderSection('char', '角色与命运结局差异', diff.characters, (c) => c.name)}
-              {renderSection('rel', '人物关系差异', diff.relations, (r) => r.label || '人物关系')}
-              {renderSection('world', '世界观设定差异', diff.worldEntries, (w) => w.title)}
-              {renderSection('fore', '伏笔 / 坑位差异', diff.foreshadowings, (f) => f.title)}
+              {renderSection('plot', tr('场景差异', 'Scene changes'), diff.plotCards, (p) => p.title, true)}
+              {renderSection('chap', tr('章节差异', 'Chapter changes'), diff.chapters, (c) => c.title)}
+              {renderSection(
+                'char',
+                tr('角色与命运结局差异', 'Character & fate changes'),
+                diff.characters,
+                (c) => c.name
+              )}
+              {renderSection(
+                'rel',
+                tr('人物关系差异', 'Character relation changes'),
+                diff.relations,
+                (r) => r.label || tr('人物关系', 'Relation')
+              )}
+              {renderSection(
+                'world',
+                tr('世界观设定差异', 'Worldbuilding changes'),
+                diff.worldEntries,
+                (w) => w.title
+              )}
+              {renderSection(
+                'fore',
+                tr('伏笔 / 坑位差异', 'Foreshadowing changes'),
+                diff.foreshadowings,
+                (f) => f.title
+              )}
             </>
           )}
         </div>
@@ -502,7 +571,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
           <input
             value={commitMsg}
             onChange={(e) => setCommitMsg(e.target.value)}
-            placeholder="合并提交说明…"
+            placeholder={tr('合并提交说明…', 'Merge commit message…')}
             className="flex-1 min-w-[240px] px-3 py-1.5 rounded-xl text-xs outline-none"
             style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
           />
@@ -512,7 +581,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               className="px-3.5 py-1.5 rounded-xl text-xs cursor-pointer"
               style={{ background: 'var(--bg-subtle)' }}
             >
-              取消
+              {tr('取消', 'Cancel')}
             </button>
             <button
               disabled={diff.totalChanges === 0 || submitting}
@@ -532,7 +601,9 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               style={{ background: 'var(--accent-sage)' }}
             >
               <Check className="w-3.5 h-3.5" />
-              {submitting ? '正在合并提交…' : '应用挑拣结果并提交快照'}
+              {submitting
+                ? tr('正在合并提交…', 'Applying merge…')
+                : tr('应用挑拣结果并提交快照', 'Apply selection & commit')}
             </button>
           </div>
         </div>

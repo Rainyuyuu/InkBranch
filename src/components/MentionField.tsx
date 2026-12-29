@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { BookOpen, Sparkles, User } from 'lucide-react';
 import { getCharacterStateTimeline } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import type { Character, NovelData, WorldEntry } from '../types/novel';
 
 interface MentionCandidate {
@@ -12,7 +13,11 @@ interface MentionCandidate {
   color?: string;
 }
 
-function buildCandidates(data: NovelData): MentionCandidate[] {
+function buildCandidates(
+  data: NovelData,
+  charFallback: string,
+  worldFallback: string
+): MentionCandidate[] {
   const list: MentionCandidate[] = [];
   for (const c of data.characters) {
     if (c.name.trim()) {
@@ -20,7 +25,7 @@ function buildCandidates(data: NovelData): MentionCandidate[] {
         kind: 'character',
         id: c.id,
         label: c.name.trim(),
-        sub: [c.role, c.faction].filter(Boolean).join(' · ') || '角色',
+        sub: [c.role, c.faction].filter(Boolean).join(' · ') || charFallback,
         color: c.color,
       });
     }
@@ -31,7 +36,7 @@ function buildCandidates(data: NovelData): MentionCandidate[] {
         kind: 'world',
         id: w.id,
         label: w.title.trim(),
-        sub: w.category || '设定词条',
+        sub: w.category || worldFallback,
       });
     }
   }
@@ -50,6 +55,7 @@ interface HoverCardProps {
 }
 
 const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump }) => {
+  const { tr } = useI18n();
   const { resolveAssetUrl } = useNovel();
 
   if (kind === 'character') {
@@ -106,7 +112,7 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
         {latestStates.length > 0 && (
           <div className="pt-1.5 border-t space-y-1" style={{ borderColor: 'var(--border-ink)' }}>
             <div className="text-[10px] font-semibold" style={{ color: 'var(--text-faint)' }}>
-              近期状态变动
+              {tr('近期状态变动', 'Recent state changes')}
             </div>
             {latestStates.map((st) => (
               <div key={st.change.id} className="text-[10.5px] leading-snug">
@@ -127,7 +133,7 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
           className="w-full text-center text-[10.5px] py-1 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
           style={{ background: 'var(--bg-subtle)', color: 'var(--accent-indigo)' }}
         >
-          打开角色完整档案 →
+          {tr('打开角色完整档案 →', 'Open character profile →')}
         </button>
       </div>
     );
@@ -175,7 +181,7 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
         className="w-full text-center text-[10.5px] py-1 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
         style={{ background: 'var(--bg-subtle)', color: 'var(--accent-indigo)' }}
       >
-        打开设定词条详情 →
+        {tr('打开设定词条详情 →', 'Open world entry →')}
       </button>
     </div>
   );
@@ -249,12 +255,17 @@ export const MentionRichText: React.FC<{
   className?: string;
   style?: React.CSSProperties;
 }> = ({ text, className = '', style }) => {
+  const { tr } = useI18n();
   const { repo, setInspector } = useNovel();
   const data = repo?.data;
+  const charFallback = tr('角色', 'Character');
+  const worldFallback = tr('设定词条', 'World entry');
 
   const nodes = useMemo(() => {
     if (!data || !text) return [text];
-    const candidates = buildCandidates(data).filter((c) => c.label.length >= 2);
+    const candidates = buildCandidates(data, charFallback, worldFallback).filter(
+      (c) => c.label.length >= 2
+    );
     if (candidates.length === 0) return [text];
 
     // Sort by descending length so longer terms match before substrings
@@ -298,7 +309,7 @@ export const MentionRichText: React.FC<{
       result.push(text.slice(lastIndex));
     }
     return result;
-  }, [data, setInspector, text]);
+  }, [charFallback, data, setInspector, text, worldFallback]);
 
   return (
     <span className={className} style={style}>
@@ -332,9 +343,12 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   style,
   showDetectedBar = true,
 }) => {
+  const { tr } = useI18n();
   const { repo, setInspector } = useNovel();
   const data = repo?.data;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const charFallback = tr('角色', 'Character');
+  const worldFallback = tr('设定词条', 'World entry');
 
   const [trigger, setTrigger] = useState<{
     start: number;
@@ -343,7 +357,10 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   } | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
 
-  const candidates = useMemo(() => (data ? buildCandidates(data) : []), [data]);
+  const candidates = useMemo(
+    () => (data ? buildCandidates(data, charFallback, worldFallback) : []),
+    [charFallback, data, worldFallback]
+  );
 
   const filtered = useMemo(() => {
     if (!trigger) return [];
@@ -443,9 +460,9 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
         >
           <div className="px-2 py-1 text-[10px] flex items-center justify-between" style={{ color: 'var(--text-faint)' }}>
             <span className="flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> 插入角色 / 设定引用
+              <Sparkles className="w-3 h-3" /> {tr('插入角色 / 设定引用', 'Insert character / world mention')}
             </span>
-            <span>Enter 确认</span>
+            <span>{tr('Enter 确认', 'Enter')}</span>
           </div>
           {filtered.map((cand, idx) => (
             <button
@@ -480,7 +497,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
       {showDetectedBar && detectedRefs.length > 0 && data && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           <span className="text-[10px]" style={{ color: 'var(--text-faint)' }}>
-            提及速查：
+            {tr('提及速查：', 'Mentions:')}
           </span>
           {detectedRefs.map((cand) => (
             <span

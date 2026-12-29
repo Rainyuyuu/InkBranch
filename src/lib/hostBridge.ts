@@ -1,11 +1,11 @@
 import type {
-  InkBranchElectronAPI,
+  InkBranchHostAPI,
   InkBranchInspirationBridge,
   ObsidianHostBridge,
 } from '../types/novel';
 
 interface RegisteredHostBridges {
-  api?: InkBranchElectronAPI;
+  api?: InkBranchHostAPI;
   inspirations?: InkBranchInspirationBridge;
   obsidian?: ObsidianHostBridge;
 }
@@ -23,7 +23,7 @@ export function clearHostBridges(): void {
   registered = {};
 }
 
-export function getHostAPI(): InkBranchElectronAPI | undefined {
+export function getHostAPI(): InkBranchHostAPI | undefined {
   if (registered.api) return registered.api;
   if (typeof window !== 'undefined' && window.inkbranchAPI) {
     return window.inkbranchAPI;

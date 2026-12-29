@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
 import { clearHostBridges, setHostBridges } from '../src/lib/hostBridge';
 import type { InspirationItem } from '../src/types/inspiration';
-import type { InkBranchElectronAPI, ObsidianHostBridge } from '../src/types/novel';
+import type { InkBranchHostAPI, ObsidianHostBridge } from '../src/types/novel';
 import { VaultInspirations } from './vaultInspirations';
 import { VaultMiniGit, joinVaultPath, sanitizeFolderSegment } from './vaultMiniGit';
 
@@ -252,8 +252,8 @@ export default class InkBranchObsidianPlugin extends Plugin {
     const miniGit = this.miniGit;
     const vaultInsp = this.vaultInspirations;
 
-    const api: InkBranchElectronAPI = {
-      isElectron: true,
+    const api: InkBranchHostAPI = {
+      hasHostBackend: true,
       isObsidian: true,
       getDefaultDemoPath: async () => miniGit.getDefaultDemoPath(),
       getRootFolder: () => miniGit.getRootFolder(),

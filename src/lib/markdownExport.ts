@@ -6,13 +6,11 @@ import {
   getSortedActs,
   isSceneUnassigned,
 } from './storyAnalytics';
-
-const STATUS_LABEL: Record<string, string> = {
-  idea: '待构思',
-  draft: '细纲',
-  locked: '已写完',
-  cut: '弃稿',
-};
+import {
+  getForeshadowingKindLabel,
+  getForeshadowingStatusLabel,
+  getPlotStatusLabel,
+} from './storyConstants';
 
 export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): string {
   const lines: string[] = [];
@@ -32,7 +30,7 @@ export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): s
     lines.push('## 〇、章节编排（由场景组成）');
     lines.push('');
     for (const ch of sortedChapters) {
-      lines.push(`### ${ch.title}（${STATUS_LABEL[ch.status] ?? ch.status}）`);
+      lines.push(`### ${ch.title}（${getPlotStatusLabel(ch.status, 'zh')}）`);
       if (ch.notes) lines.push(`> 备注：${ch.notes}`);
       if (ch.sceneIds.length === 0) {
         lines.push('- _尚未编入场景_');
@@ -90,7 +88,7 @@ export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): s
       const worlds = card.worldIds.map((id) => worldMap.get(id)?.title).filter(Boolean).join('、');
       lines.push(`#### ${card.timeLabel ? `[${card.timeLabel}] ` : ''}${card.title}`);
       lines.push(
-        `- **${rowLabel}**：${trackName} | **状态**：${STATUS_LABEL[card.status] ?? card.status}`
+        `- **${rowLabel}**：${trackName} | **状态**：${getPlotStatusLabel(card.status, 'zh')}`
       );
       if (chars) lines.push(`- **出场角色**：${chars}`);
       if (worlds) lines.push(`- **关联设定**：${worlds}`);
@@ -159,26 +157,16 @@ export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): s
 
   const foreshadowings = data.foreshadowings ?? [];
   if (foreshadowings.length > 0) {
-    const FORE_STATUS: Record<string, string> = {
-      open: '待回收',
-      resolved: '已回收',
-      dropped: '已废弃',
-    };
-    const KIND_CN: Record<string, string> = {
-      plant: '埋坑',
-      hint: '推进',
-      payoff: '回收',
-    };
     lines.push('---');
     lines.push('## 四、伏笔与坑位追踪');
     lines.push('');
     for (const f of foreshadowings) {
-      lines.push(`### ${f.title}（${FORE_STATUS[f.status] ?? f.status}）`);
+      lines.push(`### ${f.title}（${getForeshadowingStatusLabel(f.status, 'zh')}）`);
       if (f.summary) lines.push(`> ${f.summary}`);
       if (f.authorNote) lines.push(`- **备注**：${f.authorNote}`);
       for (const m of f.milestones) {
         const sc = sceneMap.get(m.sceneId);
-        lines.push(`- [${KIND_CN[m.kind] ?? m.kind}] **${sc?.title ?? '（场景已删除）'}**：${m.note || '—'}`);
+        lines.push(`- [${getForeshadowingKindLabel(m.kind, 'zh')}] **${sc?.title ?? '（场景已删除）'}**：${m.note || '—'}`);
       }
       lines.push('');
     }
@@ -455,23 +443,17 @@ export function generateStoryBibleMarkdown(
   // Full Foreshadowing Archive
   const threads = data.foreshadowings ?? [];
   if (threads.length > 0) {
-    const FORE_STATUS: Record<string, string> = en
-      ? { open: 'Open', resolved: 'Resolved', dropped: 'Dropped' }
-      : { open: '待回收', resolved: '已回收', dropped: '已废弃' };
-    const KIND_TXT: Record<string, string> = en
-      ? { plant: 'Plant', hint: 'Hint', payoff: 'Payoff' }
-      : { plant: '埋坑', hint: '推进', payoff: '回收' };
     lines.push('---');
     lines.push(en ? '## All Foreshadowing Threads' : '## 全部伏笔与坑位归档');
     lines.push('');
     for (const f of threads) {
-      lines.push(`### ${f.title}（${FORE_STATUS[f.status] ?? f.status}）`);
+      lines.push(`### ${f.title}（${getForeshadowingStatusLabel(f.status, locale)}）`);
       if (f.summary) lines.push(`> ${f.summary}`);
       if (f.authorNote) lines.push(`- **${en ? 'Notes' : '备注'}**：${f.authorNote}`);
       for (const m of f.milestones) {
         const sc = sceneMap.get(m.sceneId);
         lines.push(
-          `- [${KIND_TXT[m.kind] ?? m.kind}] **${sc?.title ?? (en ? '(Deleted Scene)' : '（场景已删除）')}**：${m.note || '—'}`
+          `- [${getForeshadowingKindLabel(m.kind, locale)}] **${sc?.title ?? (en ? '(Deleted Scene)' : '（场景已删除）')}**：${m.note || '—'}`
         );
       }
       lines.push('');

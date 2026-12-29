@@ -7,6 +7,8 @@ import type {
   PlotCard,
   WorldEntry,
 } from '../types/novel';
+import type { Locale } from './i18n';
+import { getForeshadowingStatusLabel, getPlotStatusLabel } from './storyConstants';
 
 export interface FieldChange {
   field: string;
@@ -36,44 +38,58 @@ export interface SemanticNovelDiff {
   totalChanges: number;
 }
 
-function diffFields<T extends Record<string, unknown>>(
+function diffFields<T extends object>(
   before: T,
   after: T,
-  fields: { key: keyof T; label: string; format?: (v: unknown) => string }[]
+  fields: { key: keyof T; label: string; format?: (v: unknown) => string }[],
+  emptyLabel: string,
+  listSeparator: string
 ): FieldChange[] {
   const changes: FieldChange[] = [];
   for (const f of fields) {
-    const bv = before[f.key];
-    const av = after[f.key];
-    const bs = f.format ? f.format(bv) : Array.isArray(bv) ? bv.join('；') : String(bv ?? '');
-    const as = f.format ? f.format(av) : Array.isArray(av) ? av.join('；') : String(av ?? '');
+    const bv: unknown = before[f.key];
+    const av: unknown = after[f.key];
+    const bs = f.format
+      ? f.format(bv)
+      : Array.isArray(bv)
+        ? bv.join(listSeparator)
+        : String(bv ?? '');
+    const as = f.format
+      ? f.format(av)
+      : Array.isArray(av)
+        ? av.join(listSeparator)
+        : String(av ?? '');
     if (bs !== as) {
       changes.push({
         field: String(f.key),
         label: f.label,
-        before: bs || '（空）',
-        after: as || '（空）',
+        before: bs || emptyLabel,
+        after: as || emptyLabel,
       });
     }
   }
   return changes;
 }
 
-const STATUS_CN: Record<string, string> = {
-  idea: '待构思',
-  draft: '细纲',
-  locked: '已写完',
-  cut: '弃稿',
-};
+export function computeSemanticDiff(
+  base: NovelData,
+  compare: NovelData,
+  locale: Locale = 'zh'
+): SemanticNovelDiff {
+  const isEn = locale === 'en';
+  const t = (zh: string, en: string) => (isEn ? en : zh);
+  const emptyLabel = t('（空）', '(Empty)');
+  const listSep = t('；', '; ');
 
-export function computeSemanticDiff(base: NovelData, compare: NovelData): SemanticNovelDiff {
   const baseActName = new Map(base.acts.map((a) => [a.id, a.name]));
   const compActName = new Map(compare.acts.map((a) => [a.id, a.name]));
-  const baseTrackName = new Map(base.tracks.map((t) => [t.id, t.name]));
-  const compTrackName = new Map(compare.tracks.map((t) => [t.id, t.name]));
+  const baseTrackName = new Map(base.tracks.map((tr) => [tr.id, tr.name]));
+  const compTrackName = new Map(compare.tracks.map((tr) => [tr.id, tr.name]));
 
-  const colLabel = compare.axisLabels?.columnLabel || base.axisLabels?.columnLabel || '横轴分组';
-  const rowLabel = compare.axisLabels?.rowLabel || base.axisLabels?.rowLabel || '纵轴分组';
+  const colLabel =
+    compare.axisLabels?.columnLabel || base.axisLabels?.columnLabel || t('横轴分组', 'Column');
+  const rowLabel =
+    compare.axisLabels?.rowLabel || base.axisLabels?.rowLabel || t('纵轴分组', 'Row');
   const plotDiff: EntityDiff<PlotCard> = { added: [], removed: [], modified: [] };
   const basePlotMap = new Map(base.plotCards.map((p) => [p.id, p]));
   const compPlotMap = new Map(compare.plotCards.map((p) => [p.id, p]));
@@ -83,24 +99,36 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
     if (!bp) {
       plotDiff.added.push(p);
     } else {
-      const changes = diffFields(bp as unknown as Record<string, unknown>, p as unknown as Record<string, unknown>, [
-        { key: 'title', label: '场景标题' },
-        { key: 'timeLabel', label: '时间/地点' },
-        { key: 'summary', label: '场景概要' },
-        { key: 'status', label: '状态', format: (v) => STATUS_CN[String(v)] ?? String(v) },
-        {
-          key: 'actId',
-          label: `所属${colLabel}`,
-          format: (v) => compActName.get(String(v)) ?? baseActName.get(String(v)) ?? String(v),
-        },
-        {
-          key: 'trackId',
-          label: `所属${rowLabel}`,
-          format: (v) => compTrackName.get(String(v)) ?? baseTrackName.get(String(v)) ?? String(v),
-        },
-        { key: 'beats', label: '关键桥段' },
-        { key: 'notes', label: '备注' },
-      ]);
+      const changes = diffFields(
+        bp,
+        p,
+        [
+          { key: 'title', label: t('场景标题', 'Scene title') },
+          { key: 'variantLabel', label: t('同构变体标注', 'Variant label') },
+          { key: 'timeLabel', label: t('时间/地点', 'Time / location') },
+          { key: 'summary', label: t('场景概要', 'Summary') },
+          {
+            key: 'status',
+            label: t('状态', 'Status'),
+            format: (v) => getPlotStatusLabel(String(v), locale),
+          },
+          {
+            key: 'actId',
+            label: isEn ? colLabel : `所属${colLabel}`,
+            format: (v) => compActName.get(String(v)) ?? baseActName.get(String(v)) ?? String(v),
+          },
+          {
+            key: 'trackId',
+            label: isEn ? rowLabel : `所属${rowLabel}`,
+            format: (v) =>
+              compTrackName.get(String(v)) ?? baseTrackName.get(String(v)) ?? String(v),
+          },
+          { key: 'beats', label: t('关键桥段', 'Key beats') },
+          { key: 'notes', label: t('备注', 'Notes') },
+        ],
+        emptyLabel,
+        listSep
+      );
       if (changes.length > 0) {
         plotDiff.modified.push({ id: p.id, before: bp, after: p, changes });
       }
@@ -120,14 +148,20 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
     if (!bc) {
       charDiff.added.push(c);
     } else {
-      const changes = diffFields(bc as unknown as Record<string, unknown>, c as unknown as Record<string, unknown>, [
-        { key: 'name', label: '姓名' },
-        { key: 'role', label: '定位' },
-        { key: 'faction', label: '阵营' },
-        { key: 'fateInBranch', label: '本线去向 / 结局' },
-        { key: 'summary', label: '人物简介' },
-        { key: 'notes', label: '备注' },
-      ]);
+      const changes = diffFields(
+        bc,
+        c,
+        [
+          { key: 'name', label: t('姓名', 'Name') },
+          { key: 'role', label: t('定位', 'Role') },
+          { key: 'faction', label: t('阵营', 'Faction') },
+          { key: 'fateInBranch', label: t('本线去向 / 结局', 'Branch fate / ending') },
+          { key: 'summary', label: t('人物简介', 'Bio') },
+          { key: 'notes', label: t('备注', 'Notes') },
+        ],
+        emptyLabel,
+        listSep
+      );
       if (changes.length > 0) {
         charDiff.modified.push({ id: c.id, before: bc, after: c, changes });
       }
@@ -146,10 +180,16 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
     if (!br) {
       relDiff.added.push(r);
     } else {
-      const changes = diffFields(br as unknown as Record<string, unknown>, r as unknown as Record<string, unknown>, [
-        { key: 'label', label: '关系名称' },
-        { key: 'description', label: '关系说明' },
-      ]);
+      const changes = diffFields(
+        br,
+        r,
+        [
+          { key: 'label', label: t('关系名称', 'Relation label') },
+          { key: 'description', label: t('关系说明', 'Description') },
+        ],
+        emptyLabel,
+        listSep
+      );
       if (changes.length > 0) {
         relDiff.modified.push({ id: r.id, before: br, after: r, changes });
       }
@@ -168,11 +208,17 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
     if (!bw) {
       worldDiff.added.push(w);
     } else {
-      const changes = diffFields(bw as unknown as Record<string, unknown>, w as unknown as Record<string, unknown>, [
-        { key: 'title', label: '词条名称' },
-        { key: 'summary', label: '核心摘要' },
-        { key: 'details', label: '详细设定' },
-      ]);
+      const changes = diffFields(
+        bw,
+        w,
+        [
+          { key: 'title', label: t('词条名称', 'Entry title') },
+          { key: 'summary', label: t('核心摘要', 'Summary') },
+          { key: 'details', label: t('详细设定', 'Details') },
+        ],
+        emptyLabel,
+        listSep
+      );
       if (changes.length > 0) {
         worldDiff.modified.push({ id: w.id, before: bw, after: w, changes });
       }
@@ -192,15 +238,35 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
       chapDiff.added.push(ch);
     } else {
       const changes = diffFields(
-        bch as unknown as Record<string, unknown>,
-        ch as unknown as Record<string, unknown>,
+        bch,
+        ch,
         [
-          { key: 'title', label: '章节标题' },
-          { key: 'status', label: '状态', format: (v) => STATUS_CN[String(v)] ?? String(v) },
-          { key: 'sceneIds', label: '包含场景数', format: (v) => `${Array.isArray(v) ? v.length : 0} 场` },
-          { key: 'notes', label: '备注' },
-          { key: 'draft', label: '细纲/正文草稿', format: (v) => `${String(v ?? '').replace(/\s/g, '').length} 字` },
-        ]
+          { key: 'title', label: t('章节标题', 'Chapter title') },
+          {
+            key: 'status',
+            label: t('状态', 'Status'),
+            format: (v) => getPlotStatusLabel(String(v), locale),
+          },
+          {
+            key: 'sceneIds',
+            label: t('包含场景数', 'Scene count'),
+            format: (v) => {
+              const count = Array.isArray(v) ? v.length : 0;
+              return isEn ? `${count} scene(s)` : `${count} 场`;
+            },
+          },
+          { key: 'notes', label: t('备注', 'Notes') },
+          {
+            key: 'draft',
+            label: t('细纲/正文草稿', 'Outline / draft'),
+            format: (v) => {
+              const count = String(v ?? '').replace(/\s/g, '').length;
+              return isEn ? `${count} chars` : `${count} 字`;
+            },
+          },
+        ],
+        emptyLabel,
+        listSep
       );
       if (changes.length > 0) {
         chapDiff.modified.push({ id: ch.id, before: bch, after: ch, changes });
@@ -212,11 +278,6 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
   }
 
   // Foreshadowings diff
-  const FORE_STATUS_CN: Record<string, string> = {
-    open: '待回收',
-    resolved: '已回收',
-    dropped: '已废弃',
-  };
   const foreDiff: EntityDiff<ForeshadowingThread> = { added: [], removed: [], modified: [] };
   const baseForeMap = new Map((base.foreshadowings ?? []).map((f) => [f.id, f]));
   const compForeMap = new Map((compare.foreshadowings ?? []).map((f) => [f.id, f]));
@@ -226,19 +287,28 @@ export function computeSemanticDiff(base: NovelData, compare: NovelData): Semant
       foreDiff.added.push(f);
     } else {
       const changes = diffFields(
-        bf as unknown as Record<string, unknown>,
-        f as unknown as Record<string, unknown>,
+        bf,
+        f,
         [
-          { key: 'title', label: '伏笔名称' },
-          { key: 'status', label: '回收状态', format: (v) => FORE_STATUS_CN[String(v)] ?? String(v) },
-          { key: 'summary', label: '伏笔说明' },
-          { key: 'authorNote', label: '备注' },
+          { key: 'title', label: t('伏笔名称', 'Thread title') },
+          {
+            key: 'status',
+            label: t('回收状态', 'Status'),
+            format: (v) => getForeshadowingStatusLabel(String(v), locale),
+          },
+          { key: 'summary', label: t('伏笔说明', 'Summary') },
+          { key: 'authorNote', label: t('备注', 'Notes') },
           {
             key: 'milestones',
-            label: '节点数',
-            format: (v) => `${Array.isArray(v) ? v.length : 0} 个节点`,
+            label: t('节点数', 'Milestones'),
+            format: (v) => {
+              const count = Array.isArray(v) ? v.length : 0;
+              return isEn ? `${count} milestone(s)` : `${count} 个节点`;
+            },
           },
-        ]
+        ],
+        emptyLabel,
+        listSep
       );
       if (changes.length > 0) {
         foreDiff.modified.push({ id: f.id, before: bf, after: f, changes });

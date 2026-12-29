@@ -165,6 +165,88 @@ if (/\.style\./.test(mainTsx)) {
   pass('obsidian/main.tsx 零内联 DOM style 操作');
 }
 
+// 3b. Hardened source-level compliance audits across src/ and obsidian/
+function collectTsFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectTsFiles(full, out);
+    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function stripTsComments(content) {
+  return content
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+}
+
+const srcFiles = collectTsFiles(path.join(ROOT, 'src'));
+const obsidianFiles = collectTsFiles(path.join(ROOT, 'obsidian'));
+const allSourceFiles = [...srcFiles, ...obsidianFiles];
+
+const badWindowAssigns = [];
+const badDomHtmlWrites = [];
+const badDirectLocalStorage = [];
+const badNativeDialogs = [];
+
+for (const full of allSourceFiles) {
+  const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+  const code = stripTsComments(fs.readFileSync(full, 'utf8'));
+
+  if (
+    /\bwindow\.__INKBRANCH_[A-Za-z0-9_]*\s*=|\b__INKBRANCH_[A-Za-z0-9_]*\s*=|\bwindow\.inkbranch[A-Za-z0-9_]*\s*=/.test(
+      code
+    )
+  ) {
+    badWindowAssigns.push(rel);
+  }
+
+  if (/\.(?:innerHTML|outerHTML)\b|\bdocument\.write\s*\(/.test(code)) {
+    badDomHtmlWrites.push(rel);
+  }
+
+  if (
+    rel.startsWith('src/') &&
+    (/\bwindow\.localStorage\b/.test(code) || /(?<![.\w$])localStorage\s*(?:\.|\[)/.test(code))
+  ) {
+    badDirectLocalStorage.push(rel);
+  }
+
+  if (
+    /\b(?:window|globalThis)\.(?:alert|confirm|prompt)\s*\(/.test(code) ||
+    /(?<![.\w$])(?:alert|prompt)\s*\(/.test(code) ||
+    /(?<![.\w$])confirm\s*\(\s*['"`]/.test(code)
+  ) {
+    badNativeDialogs.push(rel);
+  }
+}
+
+if (badWindowAssigns.length > 0) {
+  fail(`存在向全局 window.__INKBRANCH_* / window.inkbranch* 赋值的文件：${badWindowAssigns.join(', ')}`);
+} else {
+  pass('src/ 与 obsidian/ 零全局 window.__INKBRANCH_* / window.inkbranch* 赋值');
+}
+
+if (badDomHtmlWrites.length > 0) {
+  fail(`存在禁止的 .innerHTML / .outerHTML / document.write( 调用：${badDomHtmlWrites.join(', ')}`);
+} else {
+  pass('src/ 与 obsidian/ 零 .innerHTML / .outerHTML / document.write(');
+}
+
+if (badDirectLocalStorage.length > 0) {
+  fail(`存在直接访问 localStorage 的文件（请改用 src/lib/storage.ts）：${badDirectLocalStorage.join(', ')}`);
+} else {
+  pass('src/ 全部通过 storage.ts 访问本地存储（零直接 localStorage 调用）');
+}
+
+if (badNativeDialogs.length > 0) {
+  fail(`存在原生浏览器弹窗 alert/confirm/prompt 调用（请改用 useConfirm / notify）：${badNativeDialogs.join(', ')}`);
+} else {
+  pass('src/ 与 obsidian/ 零原生 alert / confirm / prompt 弹窗调用');
+}
+
 // 4. Audit built bundle (main.js & styles.css)
 const builtMainPath = path.join(OUT_DIR, 'main.js');
 const builtCssPath = path.join(OUT_DIR, 'styles.css');
@@ -187,6 +269,13 @@ if (!fs.existsSync(builtMainPath) || !fs.existsSync(builtCssPath) || !fs.existsS
     fail('main.js 包含运行时 createElement("script")（会被 Obsidian 自动审核判定为代码混淆错误）');
   } else {
     pass('main.js 零运行时 createElement("script")');
+  }
+
+  // Verify zero eval() / new Function() in bundled main.js
+  if (/\beval\s*\(|\bnew\s+Function\s*\(/.test(builtMain)) {
+    fail('main.js 包含 eval() 或 new Function()（违反 Obsidian 插件安全审查规范）');
+  } else {
+    pass('main.js 零 eval() / new Function()');
   }
 
   // Verify zero innerHTML / eval in bundled obsidian plugin code

@@ -1,10 +1,84 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createBlankNovel } from '../data/demoNovel';
-import { makeId } from '../lib/id';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
+import {
+  createCanvasFrameEntity,
+  createChapterEntity,
+  createCharacterEntity,
+  createForeshadowingEntity,
+  createPlotCardEntity,
+  createWorldEntryEntity,
+  type CreateSceneVariantOptions,
+  mutateAddAct,
+  mutateAddCanvasFrame,
+  mutateAddChapter,
+  mutateAddCharacter,
+  mutateAddForeshadowing,
+  mutateAddForeshadowingMilestone,
+  mutateAddPlotCard,
+  mutateAddPlotEdge,
+  mutateAddRelation,
+  mutateAddSceneStateChange,
+  mutateAddSceneToChapter,
+  mutateAddTrack,
+  mutateAddWorldEntry,
+  mutateAssignSceneToChapter,
+  mutateAxisLabels,
+  mutateCreateSceneVariant,
+  mutateDeleteAct,
+  mutateDeleteCanvasFrame,
+  mutateDeleteChapter,
+  mutateDeleteCharacter,
+  mutateDeleteForeshadowing,
+  mutateDeleteForeshadowingMilestone,
+  mutateDeletePlotCard,
+  mutateDeletePlotEdge,
+  mutateDeleteRelation,
+  mutateDeleteSceneStateChange,
+  mutateDeleteTrack,
+  mutateDeleteWorldEntry,
+  mutateLinkSceneAsVariant,
+  mutateMoveAct,
+  mutateMoveChapter,
+  mutateMoveSceneBetweenChapters,
+  mutateMoveTrack,
+  mutateRemoveSceneFromChapter,
+  mutateReorderChapterToIndex,
+  mutateReorderSceneInChapter,
+  mutateUnlinkSceneVariant,
+  mutateUpdateAct,
+  mutateUpdateCanvasFrame,
+  mutateUpdateChapter,
+  mutateUpdateCharacter,
+  mutateUpdateForeshadowing,
+  mutateUpdateForeshadowingMilestone,
+  mutateUpdatePlotCard,
+  mutateUpdatePlotEdge,
+  mutateUpdateRelation,
+  mutateUpdateSceneStateChange,
+  mutateUpdateTrack,
+  mutateUpdateWorldEntry,
+} from './novelMutations';
 import { useSettings } from './SettingsContext';
+import { useNovelHistory } from './useNovelHistory';
+import {
+  WorkbenchUIProvider,
+  useWorkbenchUI,
+  useWorkbenchUIActions,
+  type ToastMessage,
+  type WhatIfSeed,
+  type WorkbenchUIContextValue,
+} from './WorkbenchUIContext';
 import type {
   AxisLabels,
   BranchEvaluation,
@@ -17,40 +91,23 @@ import type {
   ForeshadowingKind,
   ForeshadowingMilestone,
   ForeshadowingThread,
-  InspectorTarget,
   MergeResult,
   NovelData,
   PlotCard,
   PlotEdge,
   RepoSnapshot,
-  SceneSubView,
   TimelineAct,
   TimelineTrack,
   VaultRecord,
-  ViewMode,
   WorldEntry,
 } from '../types/novel';
 
-interface ToastMessage {
-  id: number;
-  text: string;
-  tone: 'info' | 'success' | 'error';
-}
+export { useWorkbenchUI };
+export type { ToastMessage, WhatIfSeed, WorkbenchUIContextValue };
 
-interface NovelContextValue {
+export interface NovelDataContextValue {
   repo: RepoSnapshot | null;
   loading: boolean;
-  viewMode: ViewMode;
-  setViewMode: (v: ViewMode) => void;
-  sceneSubView: SceneSubView;
-  setSceneSubView: (v: SceneSubView) => void;
-  openScenesView: (sub?: SceneSubView) => void;
-  inspector: InspectorTarget;
-  setInspector: (t: InspectorTarget) => void;
-  theme: 'light' | 'dark';
-  toggleTheme: () => void;
-  toast: ToastMessage | null;
-  notify: (text: string, tone?: ToastMessage['tone']) => void;
   saveStatus: 'saved' | 'saving' | 'error';
   saveError: string | null;
   retrySave: () => Promise<void>;
@@ -76,16 +133,37 @@ interface NovelContextValue {
   addPlotCard: (partial?: Partial<PlotCard>) => PlotCard | null;
   updatePlotCard: (id: string, patch: Partial<PlotCard>) => void;
   deletePlotCard: (id: string) => void;
-  addPlotEdge: (sourceId: string, targetId: string, label?: string, color?: string, dashed?: boolean) => void;
+  createSceneVariant: (
+    sourceId: string,
+    options?: CreateSceneVariantOptions & { openAfterCreate?: boolean }
+  ) => PlotCard | null;
+  linkSceneAsVariant: (sceneIdA: string, sceneIdB: string) => void;
+  unlinkSceneVariant: (sceneId: string) => void;
+  addPlotEdge: (
+    sourceId: string,
+    targetId: string,
+    label?: string,
+    color?: string,
+    dashed?: boolean
+  ) => void;
   updatePlotEdge: (id: string, patch: Partial<PlotEdge>) => void;
   deletePlotEdge: (id: string) => void;
 
-  // Chapters (composed of ordered scenes)
+  // Chapters (composed of ordered scenes; scenes may belong to multiple chapters)
   addChapter: (title?: string) => Chapter | null;
   updateChapter: (id: string, patch: Partial<Chapter>) => void;
   moveChapter: (id: string, dir: -1 | 1) => void;
+  reorderChapterToIndex: (chapterId: string, targetIndex: number) => void;
   deleteChapter: (id: string) => void;
   assignSceneToChapter: (sceneId: string, chapterId: string | null) => void;
+  addSceneToChapter: (sceneId: string, chapterId: string, targetIndex?: number) => void;
+  removeSceneFromChapter: (sceneId: string, chapterId: string) => void;
+  moveSceneBetweenChapters: (
+    sceneId: string,
+    fromChapterId: string,
+    toChapterId: string,
+    targetIndex?: number
+  ) => void;
   reorderSceneInChapter: (chapterId: string, sceneId: string, dir: -1 | 1) => void;
 
   addCharacter: (partial?: Partial<Character>) => Character | null;
@@ -124,8 +202,17 @@ interface NovelContextValue {
   deleteForeshadowingMilestone: (threadId: string, milestoneId: string) => void;
 
   // Scene character state changes
-  addSceneStateChange: (sceneId: string, characterId: string, category: string, detail: string) => void;
-  updateSceneStateChange: (sceneId: string, changeId: string, patch: Partial<CharacterStateChange>) => void;
+  addSceneStateChange: (
+    sceneId: string,
+    characterId: string,
+    category: string,
+    detail: string
+  ) => void;
+  updateSceneStateChange: (
+    sceneId: string,
+    changeId: string,
+    patch: Partial<CharacterStateChange>
+  ) => void;
   deleteSceneStateChange: (sceneId: string, changeId: string) => void;
 
   // Canvas frames
@@ -147,7 +234,11 @@ interface NovelContextValue {
   checkoutBranch: (branchName: string, discardChanges?: boolean) => Promise<void>;
   deleteBranch: (branchName: string) => Promise<void>;
   mergeBranch: (sourceBranch: string) => Promise<MergeResult | null>;
-  applySelectiveMerge: (mergedData: NovelData, sourceBranch: string, commitMessage?: string) => Promise<void>;
+  applySelectiveMerge: (
+    mergedData: NovelData,
+    sourceBranch: string,
+    commitMessage?: string
+  ) => Promise<void>;
   discardChanges: () => Promise<void>;
   readRefData: (ref: string) => Promise<NovelData>;
   openLocalProject: () => Promise<boolean>;
@@ -156,26 +247,19 @@ interface NovelContextValue {
   selectFolder: (mode?: 'open' | 'create') => Promise<string | null>;
   exportCurrentMarkdown: () => Promise<void>;
 
-  // Obsidian-style Vault Switcher
+  // Obsidian-style Vault Switcher data & actions
   vaults: VaultRecord[];
-  vaultModalOpen: boolean;
-  setVaultModalOpen: (open: boolean) => void;
   switchVault: (dirPath: string) => Promise<boolean>;
   renameVault: (dirPath: string, newTitle: string) => Promise<boolean>;
   openDemoVault: () => Promise<boolean>;
   removeVaultFromList: (dirPath: string) => void;
   revealVaultFolder: (dirPath: string) => Promise<void>;
-
-  // Quick modal triggers
-  whatIfSeed: { title: string; suggestedBranch: string } | null;
-  openWhatIfModal: (title: string, suggestedBranch: string) => void;
-  closeWhatIfModal: () => void;
 }
 
-const NovelContext = createContext<NovelContextValue | null>(null);
+export type NovelContextValue = NovelDataContextValue & WorkbenchUIContextValue;
 
-const TRACK_COLORS = ['#2B4C7E', '#C04A3A', '#4E7A65', '#B57B2C', '#735D78', '#3B6E8C'];
-const CHAR_COLORS = ['#2B4C7E', '#4E7A65', '#9E3A2F', '#B57B2C', '#735D78', '#2E6F7E'];
+const NovelCoreContext = createContext<NovelDataContextValue | null>(null);
+
 const VAULTS_STORAGE_KEY = 'inkbranch_vaults_v1';
 
 function loadSavedVaults(): VaultRecord[] {
@@ -193,31 +277,46 @@ function saveVaultsList(list: VaultRecord[]): void {
   saveVaultStorage(VAULTS_STORAGE_KEY, JSON.stringify(list));
 }
 
-export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { settings } = useSettings();
+const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { settings, tr } = useSettings();
+  const { notify, setInspector } = useWorkbenchUIActions();
+
+  const trRef = useRef(tr);
+  trRef.current = tr;
+
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    settings.defaultStartView === 'last' ? 'scenes' : settings.defaultStartView
-  );
-  const [sceneSubView, setSceneSubView] = useState<SceneSubView>(
-    () => settings.defaultSceneSubView || 'timeline'
-  );
-  const openScenesView = useCallback((sub?: SceneSubView) => {
-    setViewMode('scenes');
-    if (sub) setSceneSubView(sub);
-  }, []);
-  const [inspector, setInspector] = useState<InspectorTarget>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [whatIfSeed, setWhatIfSeed] = useState<{ title: string; suggestedBranch: string } | null>(null);
   const [vaults, setVaults] = useState<VaultRecord[]>(() => loadSavedVaults());
-  const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
 
-  const theme =
-    settings.themePreset === 'study-dark' || settings.themePreset === 'obsidian-dark'
-      ? 'dark'
-      : 'light';
-  const toggleTheme = useCallback(() => {}, []);
+  const mountedRef = useRef(true);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{ projectPath: string | null; data: NovelData } | null>(null);
+  const evalSaveTimerRef = useRef<number | null>(null);
+  const pendingEvalSaveRef = useRef<{
+    projectPath: string | null;
+    evaluations: EvaluationMap;
+  } | null>(null);
+  const repoRef = useRef<RepoSnapshot | null>(null);
+  repoRef.current = repo;
+
+  // 前端按 (projectPath, commitHash) 缓存不可变的分支快照，切换分支与 Diff 对比零延迟命中
+  const refDataCacheRef = useRef<Map<string, NovelData>>(new Map());
+  const editEpochRef = useRef<number>(0);
+  const pendingCheckoutRef = useRef<Promise<void> | null>(null);
+
+  const {
+    canUndo,
+    canRedo,
+    undoCount,
+    redoCount,
+    pushSnapshot,
+    undo: popUndo,
+    redo: popRedo,
+    clearHistory,
+  } = useNovelHistory();
 
   const rememberVault = useCallback((snap: RepoSnapshot) => {
     if (!snap.projectPath) return;
@@ -232,21 +331,6 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return next;
     });
   }, []);
-
-  const saveTimerRef = useRef<number | null>(null);
-  const pendingSaveRef = useRef<{ projectPath: string | null; data: NovelData } | null>(null);
-  const evalSaveTimerRef = useRef<number | null>(null);
-  const pendingEvalSaveRef = useRef<{ projectPath: string | null; evaluations: EvaluationMap } | null>(null);
-  const repoRef = useRef<RepoSnapshot | null>(null);
-  repoRef.current = repo;
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
-
-  // 前端按 (projectPath, commitHash) 缓存不可变的分支快照，切换分支与 Diff 对比零延迟命中
-  const refDataCacheRef = useRef<Map<string, NovelData>>(new Map());
-  const editEpochRef = useRef<number>(0);
-  const pendingCheckoutRef = useRef<Promise<void> | null>(null);
 
   const cacheKeyFor = useCallback((projectPath: string | null, commitHash: string) => {
     return `${(projectPath ?? '__virtual__').toLowerCase()}::${commitHash}`;
@@ -277,24 +361,11 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  // Multi-step Undo / Redo history stack
-  const [historyState, setHistoryState] = useState<{ past: NovelData[]; future: NovelData[] }>({
-    past: [],
-    future: [],
-  });
-  const lastHistoryPushRef = useRef<number>(0);
-
-  const clearHistory = useCallback(() => {
-    setHistoryState({ past: [], future: [] });
-    lastHistoryPushRef.current = 0;
-  }, []);
-
-  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
-    const id = Date.now();
-    setToast({ id, text, tone });
-    window.setTimeout(() => {
-      setToast((cur) => (cur?.id === id ? null : cur));
-    }, 3400);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -324,7 +395,11 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               for (const b of obsBooks) {
                 const k = b.path.toLowerCase();
                 if (!map.has(k)) {
-                  map.set(k, { path: b.path, name: b.name, lastOpenedAt: new Date().toISOString() });
+                  map.set(k, {
+                    path: b.path,
+                    name: b.name,
+                    lastOpenedAt: new Date().toISOString(),
+                  });
                 } else {
                   map.set(k, { ...map.get(k)!, name: b.name });
                 }
@@ -339,7 +414,11 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       })
       .catch((err) => {
         if (mounted) {
-          notify(`初始化项目失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+          const errMsg = err instanceof Error ? err.message : String(err);
+          notify(
+            trRef.current(`初始化项目失败：${errMsg}`, `Failed to initialize project: ${errMsg}`),
+            'error'
+          );
           setLoading(false);
         }
       });
@@ -394,7 +473,7 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [branchesSig, cacheKeyFor, putRefCache]);
 
   const cancelPendingSave = useCallback(() => {
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
@@ -402,35 +481,41 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const executeSaveNow = useCallback(async (projectPath: string | null, data: NovelData) => {
-    setSaveStatus('saving');
+    if (mountedRef.current) setSaveStatus('saving');
     try {
       const res = await repoClient.saveWorkingData(projectPath, data);
-      setSaveStatus('saved');
-      setSaveError(null);
-      setRepo((cur) =>
-        cur && cur.projectPath === projectPath ? { ...cur, isDirty: res.isDirty } : cur
-      );
+      if (mountedRef.current) {
+        setSaveStatus('saved');
+        setSaveError(null);
+        setRepo((cur) =>
+          cur && cur.projectPath === projectPath ? { ...cur, isDirty: res.isDirty } : cur
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setSaveStatus('error');
-      setSaveError(msg);
+      if (mountedRef.current) {
+        setSaveStatus('error');
+        setSaveError(msg);
+      }
       console.error('Failed to auto-save working data', err);
     }
   }, []);
 
   const flushPendingSave = useCallback(async () => {
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (evalSaveTimerRef.current) {
+    if (evalSaveTimerRef.current !== null) {
       window.clearTimeout(evalSaveTimerRef.current);
       evalSaveTimerRef.current = null;
     }
     const pendingEval = pendingEvalSaveRef.current;
     if (pendingEval) {
       pendingEvalSaveRef.current = null;
-      await repoClient.saveEvaluations(pendingEval.projectPath, pendingEval.evaluations).catch(() => {});
+      await repoClient
+        .saveEvaluations(pendingEval.projectPath, pendingEval.evaluations)
+        .catch(() => {});
     }
     const pending = pendingSaveRef.current;
     if (!pending) return;
@@ -442,17 +527,15 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cur = repoRef.current;
     if (!cur) return;
     pendingSaveRef.current = null;
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     await executeSaveNow(cur.projectPath, cur.data);
   }, [executeSaveNow]);
 
-  // 供 WinForms 关闭窗口时调用 & 浏览器 beforeunload 兜底保存
+  // 浏览器 beforeunload & 卸载兜底保存
   useEffect(() => {
-    const win = window as unknown as { __INKBRANCH_FLUSH__?: () => Promise<void> };
-    win.__INKBRANCH_FLUSH__ = flushPendingSave;
     const onBeforeUnload = () => {
       if (pendingSaveRef.current || pendingEvalSaveRef.current) {
         void flushPendingSave();
@@ -461,13 +544,24 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
-      delete win.__INKBRANCH_FLUSH__;
+      if (pendingSaveRef.current || pendingEvalSaveRef.current) {
+        void flushPendingSave();
+      } else {
+        if (saveTimerRef.current !== null) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        if (evalSaveTimerRef.current !== null) {
+          window.clearTimeout(evalSaveTimerRef.current);
+          evalSaveTimerRef.current = null;
+        }
+      }
     };
   }, [flushPendingSave]);
 
   const persistWorking = useCallback(
     (projectPath: string | null, nextData: NovelData) => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       pendingSaveRef.current = { projectPath, data: nextData };
       setSaveStatus('saving');
       saveTimerRef.current = window.setTimeout(() => {
@@ -494,76 +588,41 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         meta: { ...nextData.meta, updatedAt: new Date().toISOString() },
       };
 
-      const now = Date.now();
-      const shouldPushNew = now - lastHistoryPushRef.current > 650;
-      lastHistoryPushRef.current = now;
       editEpochRef.current += 1;
-
+      repoRef.current = { ...curRepo, data: stampedData, isDirty: true };
       setRepo((prev) => (prev ? { ...prev, data: stampedData, isDirty: true } : prev));
-      setHistoryState((h) => {
-        if (!shouldPushNew && h.past.length > 0) {
-          return { past: h.past, future: [] };
-        }
-        const nextPast = [...h.past, prevSnapshot];
-        if (nextPast.length > 60) nextPast.shift();
-        return { past: nextPast, future: [] };
-      });
+      pushSnapshot(prevSnapshot);
       persistWorking(curRepo.projectPath, stampedData);
     },
-    [persistWorking]
+    [persistWorking, pushSnapshot]
   );
 
   const undo = useCallback(() => {
     const curRepo = repoRef.current;
     if (!curRepo) return;
-    let restored: NovelData | null = null;
-    setHistoryState((h) => {
-      if (h.past.length === 0) return h;
-      restored = h.past[h.past.length - 1];
-      const nextPast = h.past.slice(0, -1);
-      const nextFuture = [curRepo.data, ...h.future].slice(0, 60);
-      lastHistoryPushRef.current = 0;
-      return { past: nextPast, future: nextFuture };
-    });
-    if (restored) {
-      const target = restored;
-      editEpochRef.current += 1;
-      setRepo((prev) => (prev ? { ...prev, data: target, isDirty: true } : prev));
-      persistWorking(curRepo.projectPath, target);
-    }
-  }, [persistWorking]);
+    const restored = popUndo(curRepo.data);
+    if (!restored) return;
+    editEpochRef.current += 1;
+    repoRef.current = { ...curRepo, data: restored, isDirty: true };
+    setRepo((prev) => (prev ? { ...prev, data: restored, isDirty: true } : prev));
+    persistWorking(curRepo.projectPath, restored);
+  }, [persistWorking, popUndo]);
 
   const redo = useCallback(() => {
     const curRepo = repoRef.current;
     if (!curRepo) return;
-    let restored: NovelData | null = null;
-    setHistoryState((h) => {
-      if (h.future.length === 0) return h;
-      const [nextData, ...restFuture] = h.future;
-      restored = nextData;
-      const nextPast = [...h.past, curRepo.data].slice(-60);
-      lastHistoryPushRef.current = 0;
-      return { past: nextPast, future: restFuture };
-    });
-    if (restored) {
-      const target = restored;
-      editEpochRef.current += 1;
-      setRepo((prev) => (prev ? { ...prev, data: target, isDirty: true } : prev));
-      persistWorking(curRepo.projectPath, target);
-    }
-  }, [persistWorking]);
+    const restored = popRedo(curRepo.data);
+    if (!restored) return;
+    editEpochRef.current += 1;
+    repoRef.current = { ...curRepo, data: restored, isDirty: true };
+    setRepo((prev) => (prev ? { ...prev, data: restored, isDirty: true } : prev));
+    persistWorking(curRepo.projectPath, restored);
+  }, [persistWorking, popRedo]);
 
   // Custom axis labels (horizontal columns & vertical rows)
   const updateAxisLabels = useCallback(
     (patch: Partial<AxisLabels>) => {
-      updateNovel((d) => ({
-        ...d,
-        axisLabels: {
-          columnLabel: d.axisLabels?.columnLabel || '卷 / 篇章',
-          rowLabel: d.axisLabels?.rowLabel || '线索 / 视角',
-          ...patch,
-        },
-      }));
+      updateNovel((d) => mutateAxisLabels(d, patch));
     },
     [updateNovel]
   );
@@ -571,62 +630,28 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Horizontal columns (acts)
   const addAct = useCallback(
     (name?: string) => {
-      updateNovel((d) => {
-        const idx = d.acts.length + 1;
-        const colLabel = d.axisLabels?.columnLabel || '卷';
-        const newAct: TimelineAct = {
-          id: makeId('act'),
-          name: name || `${colLabel} ${idx}`,
-          timeframe: '',
-          order: d.acts.length,
-          description: '',
-        };
-        return { ...d, acts: [...d.acts, newAct] };
-      });
+      updateNovel((d) => mutateAddAct(d, name));
     },
     [updateNovel]
   );
 
   const updateAct = useCallback(
     (id: string, patch: Partial<TimelineAct>) => {
-      updateNovel((d) => ({
-        ...d,
-        acts: d.acts.map((a) => (a.id === id ? { ...a, ...patch } : a)),
-      }));
+      updateNovel((d) => mutateUpdateAct(d, id, patch));
     },
     [updateNovel]
   );
 
   const moveAct = useCallback(
     (id: string, dir: -1 | 1) => {
-      updateNovel((d) => {
-        const sorted = [...d.acts].sort((a, b) => a.order - b.order);
-        const idx = sorted.findIndex((a) => a.id === id);
-        const targetIdx = idx + dir;
-        if (idx === -1 || targetIdx < 0 || targetIdx >= sorted.length) return d;
-        const [item] = sorted.splice(idx, 1);
-        sorted.splice(targetIdx, 0, item);
-        return {
-          ...d,
-          acts: sorted.map((a, i) => ({ ...a, order: i })),
-        };
-      });
+      updateNovel((d) => mutateMoveAct(d, id, dir));
     },
     [updateNovel]
   );
 
   const deleteAct = useCallback(
     (id: string) => {
-      updateNovel((d) => {
-        if (d.acts.length <= 1) return d;
-        const remaining = d.acts.filter((a) => a.id !== id);
-        const fallbackActId = remaining[0].id;
-        return {
-          ...d,
-          acts: remaining,
-          plotCards: d.plotCards.map((c) => (c.actId === id ? { ...c, actId: fallbackActId } : c)),
-        };
-      });
+      updateNovel((d) => mutateDeleteAct(d, id));
     },
     [updateNovel]
   );
@@ -634,61 +659,28 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Vertical rows (tracks)
   const addTrack = useCallback(
     (name?: string) => {
-      updateNovel((d) => {
-        const rowLabel = d.axisLabels?.rowLabel || '线索';
-        const newTrack: TimelineTrack = {
-          id: makeId('track'),
-          name: name || `${rowLabel} ${d.tracks.length + 1}`,
-          color: TRACK_COLORS[d.tracks.length % TRACK_COLORS.length],
-          order: d.tracks.length,
-          description: '',
-        };
-        return { ...d, tracks: [...d.tracks, newTrack] };
-      });
+      updateNovel((d) => mutateAddTrack(d, name));
     },
     [updateNovel]
   );
 
   const updateTrack = useCallback(
     (id: string, patch: Partial<TimelineTrack>) => {
-      updateNovel((d) => ({
-        ...d,
-        tracks: d.tracks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-      }));
+      updateNovel((d) => mutateUpdateTrack(d, id, patch));
     },
     [updateNovel]
   );
 
   const moveTrack = useCallback(
     (id: string, dir: -1 | 1) => {
-      updateNovel((d) => {
-        const sorted = [...d.tracks].sort((a, b) => a.order - b.order);
-        const idx = sorted.findIndex((t) => t.id === id);
-        const targetIdx = idx + dir;
-        if (idx === -1 || targetIdx < 0 || targetIdx >= sorted.length) return d;
-        const [item] = sorted.splice(idx, 1);
-        sorted.splice(targetIdx, 0, item);
-        return {
-          ...d,
-          tracks: sorted.map((t, i) => ({ ...t, order: i })),
-        };
-      });
+      updateNovel((d) => mutateMoveTrack(d, id, dir));
     },
     [updateNovel]
   );
 
   const deleteTrack = useCallback(
     (id: string) => {
-      updateNovel((d) => {
-        if (d.tracks.length <= 1) return d;
-        const remaining = d.tracks.filter((t) => t.id !== id);
-        const fallbackTrackId = remaining[0].id;
-        return {
-          ...d,
-          tracks: remaining,
-          plotCards: d.plotCards.map((c) => (c.trackId === id ? { ...c, trackId: fallbackTrackId } : c)),
-        };
-      });
+      updateNovel((d) => mutateDeleteTrack(d, id));
     },
     [updateNovel]
   );
@@ -698,120 +690,106 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (partial?: Partial<PlotCard>): PlotCard | null => {
       const current = repoRef.current?.data;
       if (!current) return null;
-      const actId = partial?.actId !== undefined ? partial.actId : (current.acts[0]?.id ?? '');
-      const trackId = partial?.trackId !== undefined ? partial.trackId : (current.tracks[0]?.id ?? '');
-      const actIndex = actId
-        ? Math.max(0, current.acts.findIndex((a) => a.id === actId))
-        : 0;
-      const trackIndex = trackId
-        ? Math.max(0, current.tracks.findIndex((t) => t.id === trackId))
-        : 0;
-      const siblings = current.plotCards.filter((c) => c.actId === actId && c.trackId === trackId);
-
-      const isUnassigned = !actId || !trackId;
-      const maxExistingY = current.plotCards.reduce(
-        (m, c) => Math.max(m, c.position?.y ?? 0),
-        0
-      );
-      const unassignedIndex = current.plotCards.filter((c) => !c.actId || !c.trackId).length;
-      const defaultPos = isUnassigned
-        ? {
-            x: 80 + (unassignedIndex % 4) * 300,
-            y: Math.max(580, maxExistingY + 210),
-          }
-        : {
-            x: 100 + actIndex * 320 + (siblings.length % 2) * 30,
-            y: 80 + trackIndex * 210 + siblings.length * 40,
-          };
-
-      const card: PlotCard = {
-        id: makeId('plot'),
-        title: partial?.title ?? '新场景',
-        summary: partial?.summary ?? '',
-        beats: partial?.beats ?? [],
-        notes: partial?.notes ?? '',
-        actId,
-        trackId,
-        order: partial?.order ?? siblings.length,
-        timeLabel: partial?.timeLabel ?? '',
-        status: partial?.status ?? 'idea',
-        characterIds: partial?.characterIds ?? [],
-        worldIds: partial?.worldIds ?? [],
-        tags: partial?.tags ?? [],
-        stateChanges: partial?.stateChanges ?? [],
-        images: partial?.images ?? [],
-        links: partial?.links ?? [],
-        position: partial?.position ?? defaultPos,
-      };
-
-      updateNovel((d) => ({ ...d, plotCards: [...d.plotCards, card] }));
+      const card = createPlotCardEntity(current, partial);
+      updateNovel((d) => mutateAddPlotCard(d, card));
       setInspector({ kind: 'plot', id: card.id });
       return card;
     },
-    [updateNovel]
+    [setInspector, updateNovel]
   );
 
   const updatePlotCard = useCallback(
     (id: string, patch: Partial<PlotCard>) => {
-      updateNovel((d) => ({
-        ...d,
-        plotCards: d.plotCards.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-      }));
+      updateNovel((d) => mutateUpdatePlotCard(d, id, patch));
     },
     [updateNovel]
   );
 
   const deletePlotCard = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        plotCards: d.plotCards.filter((c) => c.id !== id),
-        plotEdges: d.plotEdges.filter((e) => e.sourceId !== id && e.targetId !== id),
-        chapters: (d.chapters ?? []).map((ch) => ({
-          ...ch,
-          sceneIds: ch.sceneIds.filter((sid) => sid !== id),
-        })),
-      }));
+      updateNovel((d) => mutateDeletePlotCard(d, id));
       setInspector((cur) => (cur?.kind === 'plot' && cur.id === id ? null : cur));
     },
-    [updateNovel]
+    [setInspector, updateNovel]
+  );
+
+  const createSceneVariant = useCallback(
+    (
+      sourceId: string,
+      options?: CreateSceneVariantOptions & { openAfterCreate?: boolean }
+    ): PlotCard | null => {
+      const current = repoRef.current?.data;
+      if (!current) return null;
+      let created: PlotCard | null = null;
+      const sourceDefaultLabel = trRef.current('原版', 'Original');
+      updateNovel((d) => {
+        const res = mutateCreateSceneVariant(d, sourceId, {
+          sourceDefaultLabel,
+          ...options,
+        });
+        created = res.variant;
+        return res.data;
+      });
+      if (created) {
+        const createdCard: PlotCard = created;
+        if (options?.openAfterCreate !== false) {
+          setInspector({ kind: 'plot', id: createdCard.id });
+        }
+        notify(
+          trRef.current(
+            `已派生同分异构场景「${createdCard.title}」`,
+            `Created scene variant "${createdCard.title}"`
+          ),
+          'success'
+        );
+      }
+      return created;
+    },
+    [notify, setInspector, updateNovel]
+  );
+
+  const linkSceneAsVariant = useCallback(
+    (sceneIdA: string, sceneIdB: string) => {
+      const labelA = trRef.current('版本 1', 'Variant 1');
+      const labelB = trRef.current('版本 2', 'Variant 2');
+      updateNovel((d) => mutateLinkSceneAsVariant(d, sceneIdA, sceneIdB, labelA, labelB));
+      notify(
+        trRef.current('已关联为同分异构场景组', 'Linked as scene variants'),
+        'success'
+      );
+    },
+    [notify, updateNovel]
+  );
+
+  const unlinkSceneVariant = useCallback(
+    (sceneId: string) => {
+      updateNovel((d) => mutateUnlinkSceneVariant(d, sceneId));
+      notify(
+        trRef.current('已解除同分异构关联', 'Unlinked from variant group'),
+        'info'
+      );
+    },
+    [notify, updateNovel]
   );
 
   const addPlotEdge = useCallback(
     (sourceId: string, targetId: string, label = '', color = '#2B4C7E', dashed = false) => {
       if (sourceId === targetId) return;
-      updateNovel((d) => {
-        if (d.plotEdges.some((e) => e.sourceId === sourceId && e.targetId === targetId)) return d;
-        const edge: PlotEdge = {
-          id: makeId('edge'),
-          sourceId,
-          targetId,
-          label,
-          color,
-          dashed,
-        };
-        return { ...d, plotEdges: [...d.plotEdges, edge] };
-      });
+      updateNovel((d) => mutateAddPlotEdge(d, sourceId, targetId, label, color, dashed));
     },
     [updateNovel]
   );
 
   const updatePlotEdge = useCallback(
     (id: string, patch: Partial<PlotEdge>) => {
-      updateNovel((d) => ({
-        ...d,
-        plotEdges: d.plotEdges.map((e) => (e.id === id ? { ...e, ...patch } : e)),
-      }));
+      updateNovel((d) => mutateUpdatePlotEdge(d, id, patch));
     },
     [updateNovel]
   );
 
   const deletePlotEdge = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        plotEdges: d.plotEdges.filter((e) => e.id !== id),
-      }));
+      updateNovel((d) => mutateDeletePlotEdge(d, id));
     },
     [updateNovel]
   );
@@ -821,19 +799,8 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (title?: string): Chapter | null => {
       const current = repoRef.current?.data;
       if (!current) return null;
-      const existing = current.chapters ?? [];
-      const chap: Chapter = {
-        id: makeId('chap'),
-        title: title || `第${existing.length + 1}章`,
-        order: existing.length,
-        sceneIds: [],
-        status: 'idea',
-        notes: '',
-      };
-      updateNovel((d) => ({
-        ...d,
-        chapters: [...(d.chapters ?? []), chap],
-      }));
+      const chap = createChapterEntity(current, title);
+      updateNovel((d) => mutateAddChapter(d, chap));
       return chap;
     },
     [updateNovel]
@@ -841,73 +808,65 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateChapter = useCallback(
     (id: string, patch: Partial<Chapter>) => {
-      updateNovel((d) => ({
-        ...d,
-        chapters: (d.chapters ?? []).map((ch) => (ch.id === id ? { ...ch, ...patch } : ch)),
-      }));
+      updateNovel((d) => mutateUpdateChapter(d, id, patch));
     },
     [updateNovel]
   );
 
   const moveChapter = useCallback(
     (id: string, dir: -1 | 1) => {
-      updateNovel((d) => {
-        const sorted = [...(d.chapters ?? [])].sort((a, b) => a.order - b.order);
-        const idx = sorted.findIndex((c) => c.id === id);
-        const target = idx + dir;
-        if (idx === -1 || target < 0 || target >= sorted.length) return d;
-        const [item] = sorted.splice(idx, 1);
-        sorted.splice(target, 0, item);
-        return {
-          ...d,
-          chapters: sorted.map((c, i) => ({ ...c, order: i })),
-        };
-      });
+      updateNovel((d) => mutateMoveChapter(d, id, dir));
+    },
+    [updateNovel]
+  );
+
+  const reorderChapterToIndex = useCallback(
+    (chapterId: string, targetIndex: number) => {
+      updateNovel((d) => mutateReorderChapterToIndex(d, chapterId, targetIndex));
     },
     [updateNovel]
   );
 
   const deleteChapter = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        chapters: (d.chapters ?? []).filter((ch) => ch.id !== id),
-      }));
+      updateNovel((d) => mutateDeleteChapter(d, id));
     },
     [updateNovel]
   );
 
   const assignSceneToChapter = useCallback(
     (sceneId: string, chapterId: string | null) => {
-      updateNovel((d) => ({
-        ...d,
-        chapters: (d.chapters ?? []).map((ch) => {
-          const without = ch.sceneIds.filter((sid) => sid !== sceneId);
-          if (chapterId && ch.id === chapterId) {
-            return { ...ch, sceneIds: [...without, sceneId] };
-          }
-          return { ...ch, sceneIds: without };
-        }),
-      }));
+      updateNovel((d) => mutateAssignSceneToChapter(d, sceneId, chapterId));
+    },
+    [updateNovel]
+  );
+
+  const addSceneToChapter = useCallback(
+    (sceneId: string, chapterId: string, targetIndex?: number) => {
+      updateNovel((d) => mutateAddSceneToChapter(d, sceneId, chapterId, targetIndex));
+    },
+    [updateNovel]
+  );
+
+  const removeSceneFromChapter = useCallback(
+    (sceneId: string, chapterId: string) => {
+      updateNovel((d) => mutateRemoveSceneFromChapter(d, sceneId, chapterId));
+    },
+    [updateNovel]
+  );
+
+  const moveSceneBetweenChapters = useCallback(
+    (sceneId: string, fromChapterId: string, toChapterId: string, targetIndex?: number) => {
+      updateNovel((d) =>
+        mutateMoveSceneBetweenChapters(d, sceneId, fromChapterId, toChapterId, targetIndex)
+      );
     },
     [updateNovel]
   );
 
   const reorderSceneInChapter = useCallback(
     (chapterId: string, sceneId: string, dir: -1 | 1) => {
-      updateNovel((d) => ({
-        ...d,
-        chapters: (d.chapters ?? []).map((ch) => {
-          if (ch.id !== chapterId) return ch;
-          const next = [...ch.sceneIds];
-          const idx = next.indexOf(sceneId);
-          const target = idx + dir;
-          if (idx === -1 || target < 0 || target >= next.length) return ch;
-          const [item] = next.splice(idx, 1);
-          next.splice(target, 0, item);
-          return { ...ch, sceneIds: next };
-        }),
-      }));
+      updateNovel((d) => mutateReorderSceneInChapter(d, chapterId, sceneId, dir));
     },
     [updateNovel]
   );
@@ -917,61 +876,27 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (partial?: Partial<Character>): Character | null => {
       const current = repoRef.current?.data;
       if (!current) return null;
-      const idx = current.characters.length;
-      const ch: Character = {
-        id: makeId('char'),
-        name: partial?.name ?? '新角色',
-        alias: partial?.alias ?? '',
-        role: partial?.role ?? '',
-        color: partial?.color ?? CHAR_COLORS[idx % CHAR_COLORS.length],
-        avatar: partial?.avatar,
-        images: partial?.images ?? [],
-        archetype: partial?.archetype ?? '',
-        age: partial?.age ?? '',
-        faction: partial?.faction ?? '',
-        summary: partial?.summary ?? '',
-        motivation: partial?.motivation ?? '',
-        flaw: partial?.flaw ?? '',
-        arc: partial?.arc ?? '',
-        fateInBranch: partial?.fateInBranch ?? '',
-        notes: partial?.notes ?? '',
-        tags: partial?.tags ?? [],
-        position: partial?.position ?? {
-          x: 180 + (idx % 3) * 210,
-          y: 140 + Math.floor(idx / 3) * 180,
-        },
-      };
-      updateNovel((d) => ({ ...d, characters: [...d.characters, ch] }));
+      const ch = createCharacterEntity(current, partial);
+      updateNovel((d) => mutateAddCharacter(d, ch));
       setInspector({ kind: 'character', id: ch.id });
       return ch;
     },
-    [updateNovel]
+    [setInspector, updateNovel]
   );
 
   const updateCharacter = useCallback(
     (id: string, patch: Partial<Character>) => {
-      updateNovel((d) => ({
-        ...d,
-        characters: d.characters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-      }));
+      updateNovel((d) => mutateUpdateCharacter(d, id, patch));
     },
     [updateNovel]
   );
 
   const deleteCharacter = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        characters: d.characters.filter((c) => c.id !== id),
-        relations: d.relations.filter((r) => r.sourceId !== id && r.targetId !== id),
-        plotCards: d.plotCards.map((p) => ({
-          ...p,
-          characterIds: p.characterIds.filter((cid) => cid !== id),
-        })),
-      }));
+      updateNovel((d) => mutateDeleteCharacter(d, id));
       setInspector((cur) => (cur?.kind === 'character' && cur.id === id ? null : cur));
     },
-    [updateNovel]
+    [setInspector, updateNovel]
   );
 
   const addRelation = useCallback(
@@ -984,41 +909,23 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       description = ''
     ) => {
       if (sourceId === targetId) return;
-      updateNovel((d) => ({
-        ...d,
-        relations: [
-          ...d.relations,
-          {
-            id: makeId('rel'),
-            sourceId,
-            targetId,
-            label: label.trim() || '关系',
-            color,
-            dashed,
-            description,
-          },
-        ],
-      }));
+      updateNovel((d) =>
+        mutateAddRelation(d, sourceId, targetId, label, color, dashed, description)
+      );
     },
     [updateNovel]
   );
 
   const updateRelation = useCallback(
     (id: string, patch: Partial<CharacterRelation>) => {
-      updateNovel((d) => ({
-        ...d,
-        relations: d.relations.map((r) => (r.id === id ? { ...r, ...patch } : r)),
-      }));
+      updateNovel((d) => mutateUpdateRelation(d, id, patch));
     },
     [updateNovel]
   );
 
   const deleteRelation = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        relations: d.relations.filter((r) => r.id !== id),
-      }));
+      updateNovel((d) => mutateDeleteRelation(d, id));
     },
     [updateNovel]
   );
@@ -1027,48 +934,27 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addWorldEntry = useCallback(
     (partial?: Partial<WorldEntry>): WorldEntry | null => {
       if (!repoRef.current) return null;
-      const entry: WorldEntry = {
-        id: makeId('world'),
-        title: partial?.title ?? '新设定词条',
-        category: partial?.category ?? '',
-        summary: partial?.summary ?? '',
-        details: partial?.details ?? '',
-        attributes: partial?.attributes ?? [],
-        tags: partial?.tags ?? [],
-        images: partial?.images ?? [],
-        mapImage: partial?.mapImage,
-        mapPins: partial?.mapPins,
-      };
-      updateNovel((d) => ({ ...d, worldEntries: [...d.worldEntries, entry] }));
+      const entry = createWorldEntryEntity(partial);
+      updateNovel((d) => mutateAddWorldEntry(d, entry));
       setInspector({ kind: 'world', id: entry.id });
       return entry;
     },
-    [updateNovel]
+    [setInspector, updateNovel]
   );
 
   const updateWorldEntry = useCallback(
     (id: string, patch: Partial<WorldEntry>) => {
-      updateNovel((d) => ({
-        ...d,
-        worldEntries: d.worldEntries.map((w) => (w.id === id ? { ...w, ...patch } : w)),
-      }));
+      updateNovel((d) => mutateUpdateWorldEntry(d, id, patch));
     },
     [updateNovel]
   );
 
   const deleteWorldEntry = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        worldEntries: d.worldEntries.filter((w) => w.id !== id),
-        plotCards: d.plotCards.map((p) => ({
-          ...p,
-          worldIds: p.worldIds.filter((wid) => wid !== id),
-        })),
-      }));
+      updateNovel((d) => mutateDeleteWorldEntry(d, id));
       setInspector((cur) => (cur?.kind === 'world' && cur.id === id ? null : cur));
     },
-    [updateNovel]
+    [setInspector, updateNovel]
   );
 
   // Foreshadowing threads CRUD
@@ -1076,20 +962,8 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (partial?: Partial<ForeshadowingThread>): ForeshadowingThread | null => {
       const cur = repoRef.current;
       if (!cur) return null;
-      const existing = cur.data.foreshadowings ?? [];
-      const created: ForeshadowingThread = {
-        id: makeId('fore'),
-        title: partial?.title ?? '新伏笔 / 坑位',
-        summary: partial?.summary ?? '',
-        status: partial?.status ?? 'open',
-        color: partial?.color ?? TRACK_COLORS[existing.length % TRACK_COLORS.length],
-        authorNote: partial?.authorNote ?? '',
-        milestones: partial?.milestones ?? [],
-      };
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: [...(d.foreshadowings ?? []), created],
-      }));
+      const created = createForeshadowingEntity(cur.data, partial);
+      updateNovel((d) => mutateAddForeshadowing(d, created));
       return created;
     },
     [updateNovel]
@@ -1097,71 +971,35 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateForeshadowing = useCallback(
     (id: string, patch: Partial<ForeshadowingThread>) => {
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: (d.foreshadowings ?? []).map((f) => (f.id === id ? { ...f, ...patch } : f)),
-      }));
+      updateNovel((d) => mutateUpdateForeshadowing(d, id, patch));
     },
     [updateNovel]
   );
 
   const deleteForeshadowing = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: (d.foreshadowings ?? []).filter((f) => f.id !== id),
-      }));
+      updateNovel((d) => mutateDeleteForeshadowing(d, id));
     },
     [updateNovel]
   );
 
   const addForeshadowingMilestone = useCallback(
     (threadId: string, sceneId: string, kind: ForeshadowingKind, note = '') => {
-      const ms: ForeshadowingMilestone = {
-        id: makeId('fm'),
-        sceneId,
-        kind,
-        note,
-      };
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: (d.foreshadowings ?? []).map((f) => {
-          if (f.id !== threadId) return f;
-          const nextStatus = kind === 'payoff' && f.status === 'open' ? 'resolved' : f.status;
-          return { ...f, status: nextStatus, milestones: [...f.milestones, ms] };
-        }),
-      }));
+      updateNovel((d) => mutateAddForeshadowingMilestone(d, threadId, sceneId, kind, note));
     },
     [updateNovel]
   );
 
   const updateForeshadowingMilestone = useCallback(
     (threadId: string, milestoneId: string, patch: Partial<ForeshadowingMilestone>) => {
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: (d.foreshadowings ?? []).map((f) =>
-          f.id === threadId
-            ? {
-                ...f,
-                milestones: f.milestones.map((m) => (m.id === milestoneId ? { ...m, ...patch } : m)),
-              }
-            : f
-        ),
-      }));
+      updateNovel((d) => mutateUpdateForeshadowingMilestone(d, threadId, milestoneId, patch));
     },
     [updateNovel]
   );
 
   const deleteForeshadowingMilestone = useCallback(
     (threadId: string, milestoneId: string) => {
-      updateNovel((d) => ({
-        ...d,
-        foreshadowings: (d.foreshadowings ?? []).map((f) =>
-          f.id === threadId
-            ? { ...f, milestones: f.milestones.filter((m) => m.id !== milestoneId) }
-            : f
-        ),
-      }));
+      updateNovel((d) => mutateDeleteForeshadowingMilestone(d, threadId, milestoneId));
     },
     [updateNovel]
   );
@@ -1169,57 +1007,21 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Scene character state changes CRUD
   const addSceneStateChange = useCallback(
     (sceneId: string, characterId: string, category: string, detail: string) => {
-      const change: CharacterStateChange = {
-        id: makeId('sc'),
-        characterId,
-        category: category.trim() || '状态',
-        detail: detail.trim(),
-      };
-      updateNovel((d) => ({
-        ...d,
-        plotCards: d.plotCards.map((p) => {
-          if (p.id !== sceneId) return p;
-          const hasChar = p.characterIds.includes(characterId);
-          return {
-            ...p,
-            characterIds: hasChar ? p.characterIds : [...p.characterIds, characterId],
-            stateChanges: [...(p.stateChanges ?? []), change],
-          };
-        }),
-      }));
+      updateNovel((d) => mutateAddSceneStateChange(d, sceneId, characterId, category, detail));
     },
     [updateNovel]
   );
 
   const updateSceneStateChange = useCallback(
     (sceneId: string, changeId: string, patch: Partial<CharacterStateChange>) => {
-      updateNovel((d) => ({
-        ...d,
-        plotCards: d.plotCards.map((p) =>
-          p.id === sceneId
-            ? {
-                ...p,
-                stateChanges: (p.stateChanges ?? []).map((c) =>
-                  c.id === changeId ? { ...c, ...patch } : c
-                ),
-              }
-            : p
-        ),
-      }));
+      updateNovel((d) => mutateUpdateSceneStateChange(d, sceneId, changeId, patch));
     },
     [updateNovel]
   );
 
   const deleteSceneStateChange = useCallback(
     (sceneId: string, changeId: string) => {
-      updateNovel((d) => ({
-        ...d,
-        plotCards: d.plotCards.map((p) =>
-          p.id === sceneId
-            ? { ...p, stateChanges: (p.stateChanges ?? []).filter((c) => c.id !== changeId) }
-            : p
-        ),
-      }));
+      updateNovel((d) => mutateDeleteSceneStateChange(d, sceneId, changeId));
     },
     [updateNovel]
   );
@@ -1229,20 +1031,8 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (partial?: Partial<CanvasFrame>): CanvasFrame | null => {
       const cur = repoRef.current;
       if (!cur) return null;
-      const existing = cur.data.canvasFrames ?? [];
-      const created: CanvasFrame = {
-        id: makeId('frame'),
-        title: partial?.title ?? `事件分组 ${existing.length + 1}`,
-        x: partial?.x ?? 60 + existing.length * 40,
-        y: partial?.y ?? 60 + existing.length * 40,
-        width: partial?.width ?? 360,
-        height: partial?.height ?? 320,
-        color: partial?.color ?? TRACK_COLORS[existing.length % TRACK_COLORS.length],
-      };
-      updateNovel((d) => ({
-        ...d,
-        canvasFrames: [...(d.canvasFrames ?? []), created],
-      }));
+      const created = createCanvasFrameEntity(cur.data, partial);
+      updateNovel((d) => mutateAddCanvasFrame(d, created));
       return created;
     },
     [updateNovel]
@@ -1250,20 +1040,14 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateCanvasFrame = useCallback(
     (id: string, patch: Partial<CanvasFrame>) => {
-      updateNovel((d) => ({
-        ...d,
-        canvasFrames: (d.canvasFrames ?? []).map((f) => (f.id === id ? { ...f, ...patch } : f)),
-      }));
+      updateNovel((d) => mutateUpdateCanvasFrame(d, id, patch));
     },
     [updateNovel]
   );
 
   const deleteCanvasFrame = useCallback(
     (id: string) => {
-      updateNovel((d) => ({
-        ...d,
-        canvasFrames: (d.canvasFrames ?? []).filter((f) => f.id !== id),
-      }));
+      updateNovel((d) => mutateDeleteCanvasFrame(d, id));
     },
     [updateNovel]
   );
@@ -1274,14 +1058,18 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cur = repoRef.current;
       try {
         const ref = await repoClient.saveImageAsset(cur?.projectPath ?? null, file);
-        notify('图片已保存到本地作品库资源目录', 'success');
+        notify(
+          tr('图片已保存到本地作品库资源目录', 'Image saved to local project assets'),
+          'success'
+        );
         return ref;
       } catch (err) {
-        notify(`保存图片失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`保存图片失败：${errMsg}`, `Failed to save image: ${errMsg}`), 'error');
         return null;
       }
     },
-    [notify]
+    [notify, tr]
   );
 
   const resolveAssetUrl = useCallback((ref?: string): string => {
@@ -1289,26 +1077,29 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   // Evaluations (debounced disk write so typing in "作者的话" never blocks with fsync per keystroke)
-  const updateBranchEvaluation = useCallback(async (branchName: string, evaluation: BranchEvaluation) => {
-    const cur = repoRef.current;
-    if (!cur) return;
-    const nextMap: EvaluationMap = {
-      ...cur.evaluations,
-      [branchName]: { ...evaluation, branchName, updatedAt: new Date().toISOString() },
-    };
-    setRepo((r) => (r ? { ...r, evaluations: nextMap } : r));
-    pendingEvalSaveRef.current = { projectPath: cur.projectPath, evaluations: nextMap };
-    if (evalSaveTimerRef.current) window.clearTimeout(evalSaveTimerRef.current);
-    evalSaveTimerRef.current = window.setTimeout(() => {
-      evalSaveTimerRef.current = null;
-      const pending = pendingEvalSaveRef.current;
-      if (!pending) return;
-      pendingEvalSaveRef.current = null;
-      void repoClient.saveEvaluations(pending.projectPath, pending.evaluations).catch((err) => {
-        console.error('Failed to save branch evaluations', err);
-      });
-    }, 300);
-  }, []);
+  const updateBranchEvaluation = useCallback(
+    async (branchName: string, evaluation: BranchEvaluation) => {
+      const cur = repoRef.current;
+      if (!cur) return;
+      const nextMap: EvaluationMap = {
+        ...cur.evaluations,
+        [branchName]: { ...evaluation, branchName, updatedAt: new Date().toISOString() },
+      };
+      setRepo((r) => (r ? { ...r, evaluations: nextMap } : r));
+      pendingEvalSaveRef.current = { projectPath: cur.projectPath, evaluations: nextMap };
+      if (evalSaveTimerRef.current !== null) window.clearTimeout(evalSaveTimerRef.current);
+      evalSaveTimerRef.current = window.setTimeout(() => {
+        evalSaveTimerRef.current = null;
+        const pending = pendingEvalSaveRef.current;
+        if (!pending) return;
+        pendingEvalSaveRef.current = null;
+        void repoClient.saveEvaluations(pending.projectPath, pending.evaluations).catch((err) => {
+          console.error('Failed to save branch evaluations', err);
+        });
+      }, 300);
+    },
+    []
+  );
 
   // Git actions
   const commitSnapshot = useCallback(
@@ -1323,12 +1114,14 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setRepo(snap);
         setSaveStatus('saved');
         setSaveError(null);
-        notify(`已提交快照「${message.trim() || '更新大纲快照'}」`, 'success');
+        const label = message.trim() || tr('更新大纲快照', 'Update outline snapshot');
+        notify(tr(`已提交快照「${label}」`, `Committed snapshot "${label}"`), 'success');
       } catch (err) {
-        notify(`提交失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`提交失败：${errMsg}`, `Commit failed: ${errMsg}`), 'error');
       }
     },
-    [cancelPendingSave, notify, putRefCache, waitPendingCheckout]
+    [cancelPendingSave, notify, putRefCache, tr, waitPendingCheckout]
   );
 
   const createBranch = useCallback(
@@ -1345,18 +1138,30 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const dataToCommit = commitFirstMsg
           ? { data: cur.data, message: commitFirstMsg }
           : undefined;
-        const snap = await repoClient.createBranch(cur.projectPath, branchName, fromRef, dataToCommit);
+        const snap = await repoClient.createBranch(
+          cur.projectPath,
+          branchName,
+          fromRef,
+          dataToCommit
+        );
         putRefCache(snap.projectPath, snap.headHash, snap.headData);
         setRepo(snap);
         setSaveStatus('saved');
         setSaveError(null);
         setInspector(null);
-        notify(`已创建并切换至平行剧情线「${snap.currentBranch}」`, 'success');
+        notify(
+          tr(
+            `已创建并切换至平行剧情线「${snap.currentBranch}」`,
+            `Created and switched to branch "${snap.currentBranch}"`
+          ),
+          'success'
+        );
       } catch (err) {
-        notify(`创建分支失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`创建分支失败：${errMsg}`, `Failed to create branch: ${errMsg}`), 'error');
       }
     },
-    [cancelPendingSave, flushPendingSave, notify, putRefCache, waitPendingCheckout]
+    [cancelPendingSave, flushPendingSave, notify, putRefCache, setInspector, tr, waitPendingCheckout]
   );
 
   const checkoutBranch = useCallback(
@@ -1375,10 +1180,9 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!freshCur || freshCur.currentBranch === branchName) return;
 
       const targetBranch = freshCur.branches.find((b) => b.name === branchName);
-      const cachedTargetData =
-        targetBranch?.commitHash
-          ? refDataCacheRef.current.get(cacheKeyFor(freshCur.projectPath, targetBranch.commitHash))
-          : undefined;
+      const cachedTargetData = targetBranch?.commitHash
+        ? refDataCacheRef.current.get(cacheKeyFor(freshCur.projectPath, targetBranch.commitHash))
+        : undefined;
 
       const startEpoch = editEpochRef.current;
       const didOptimisticSwap = Boolean(cachedTargetData && targetBranch);
@@ -1434,12 +1238,16 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             // 仅在磁盘真实状态与乐观预测不一致时才更新，避免多余二次重绘
             setRepo(snap);
           }
-          notify(`已切换至剧情线「${branchName}」`, 'info');
+          notify(
+            tr(`已切换至剧情线「${branchName}」`, `Switched to branch "${branchName}"`),
+            'info'
+          );
         } catch (err) {
           if (didOptimisticSwap && editEpochRef.current === startEpoch) {
             setRepo(freshCur);
           }
-          notify(`切换分支失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+          const errMsg = err instanceof Error ? err.message : String(err);
+          notify(tr(`切换分支失败：${errMsg}`, `Failed to switch branch: ${errMsg}`), 'error');
         } finally {
           setSwitchingBranch(null);
         }
@@ -1451,7 +1259,17 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pendingCheckoutRef.current = null;
       }
     },
-    [cacheKeyFor, cancelPendingSave, clearHistory, flushPendingSave, notify, putRefCache, waitPendingCheckout]
+    [
+      cacheKeyFor,
+      cancelPendingSave,
+      clearHistory,
+      flushPendingSave,
+      notify,
+      putRefCache,
+      setInspector,
+      tr,
+      waitPendingCheckout,
+    ]
   );
 
   const deleteBranch = useCallback(
@@ -1462,12 +1280,16 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         const snap = await repoClient.deleteBranch(cur.projectPath, branchName);
         setRepo(snap);
-        notify(`已删除剧情线「${branchName}」`, 'info');
+        notify(
+          tr(`已删除剧情线「${branchName}」`, `Deleted branch "${branchName}"`),
+          'info'
+        );
       } catch (err) {
-        notify(`删除分支失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`删除分支失败：${errMsg}`, `Failed to delete branch: ${errMsg}`), 'error');
       }
     },
-    [notify, waitPendingCheckout]
+    [notify, tr, waitPendingCheckout]
   );
 
   const mergeBranch = useCallback(
@@ -1477,7 +1299,10 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cur = repoRef.current;
       if (!cur) return null;
       if (cur.isDirty) {
-        const msg = '当前分支还有未提交的大纲改动，请先「提交快照」或「放弃改动」后再合并。';
+        const msg = tr(
+          '当前分支还有未提交的大纲改动，请先「提交快照」或「放弃改动」后再合并。',
+          'Current branch has uncommitted outline changes. Commit a snapshot or discard changes before merging.'
+        );
         notify(msg, 'error');
         return { ok: false, message: msg };
       }
@@ -1493,12 +1318,13 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         notify(result.message, result.ok ? 'success' : 'error');
         return result;
       } catch (err) {
-        const msg = `合并失败：${err instanceof Error ? err.message : String(err)}`;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const msg = tr(`合并失败：${errMsg}`, `Merge failed: ${errMsg}`);
         notify(msg, 'error');
         return { ok: false, message: msg };
       }
     },
-    [clearHistory, flushPendingSave, notify, putRefCache, waitPendingCheckout]
+    [clearHistory, flushPendingSave, notify, putRefCache, tr, waitPendingCheckout]
   );
 
   const applySelectiveMerge = useCallback(
@@ -1509,7 +1335,11 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cancelPendingSave();
       try {
         const msg =
-          commitMessage?.trim() || `挑拣合并：从「${sourceBranch}」采纳选定剧情至「${cur.currentBranch}」`;
+          commitMessage?.trim() ||
+          tr(
+            `挑拣合并：从「${sourceBranch}」采纳选定剧情至「${cur.currentBranch}」`,
+            `Selective merge: adopt selected changes from "${sourceBranch}" into "${cur.currentBranch}"`
+          );
         const nextData: NovelData = {
           ...mergedData,
           meta: { ...mergedData.meta, updatedAt: new Date().toISOString() },
@@ -1520,12 +1350,16 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSaveStatus('saved');
         setSaveError(null);
         clearHistory();
-        notify(`已完成可视化挑拣合并并提交快照`, 'success');
+        notify(
+          tr('已完成可视化挑拣合并并提交快照', 'Selective merge completed and snapshot committed'),
+          'success'
+        );
       } catch (err) {
-        notify(`挑拣合并失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`挑拣合并失败：${errMsg}`, `Selective merge failed: ${errMsg}`), 'error');
       }
     },
-    [cancelPendingSave, clearHistory, notify, putRefCache, waitPendingCheckout]
+    [cancelPendingSave, clearHistory, notify, putRefCache, tr, waitPendingCheckout]
   );
 
   const discardChanges = useCallback(async () => {
@@ -1540,13 +1374,16 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSaveError(null);
     clearHistory();
     setInspector(null);
-    notify('已还原当前分支未提交的改动', 'info');
-  }, [cancelPendingSave, clearHistory, notify, putRefCache, waitPendingCheckout]);
+    notify(
+      tr('已还原当前分支未提交的改动', 'Discarded uncommitted changes on current branch'),
+      'info'
+    );
+  }, [cancelPendingSave, clearHistory, notify, putRefCache, setInspector, tr, waitPendingCheckout]);
 
   const readRefData = useCallback(
     async (ref: string): Promise<NovelData> => {
       const cur = repoRef.current;
-      if (!cur) throw new Error('项目尚未加载');
+      if (!cur) throw new Error(tr('项目尚未加载', 'Project is not loaded yet'));
 
       // 直接命中当前分支（无需网络请求）
       if (ref === cur.currentBranch) {
@@ -1567,7 +1404,7 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return data;
     },
-    [cacheKeyFor, putRefCache]
+    [cacheKeyFor, putRefCache, tr]
   );
 
   const openLocalProject = useCallback(async (): Promise<boolean> => {
@@ -1583,15 +1420,26 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearHistory();
         rememberVault(snap);
         setInspector(null);
-        notify(`已打开作品库：《${snap.data.meta.title || snap.projectName}》`, 'success');
+        const title = snap.data.meta.title || snap.projectName;
+        notify(tr(`已打开作品库：《${title}》`, `Opened project: ${title}`), 'success');
         return true;
       }
       return false;
     } catch (err) {
-      notify(`打开目录失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify(tr(`打开目录失败：${errMsg}`, `Failed to open folder: ${errMsg}`), 'error');
       return false;
     }
-  }, [clearHistory, flushPendingSave, notify, putRefCache, rememberVault, waitPendingCheckout]);
+  }, [
+    clearHistory,
+    flushPendingSave,
+    notify,
+    putRefCache,
+    rememberVault,
+    setInspector,
+    tr,
+    waitPendingCheckout,
+  ]);
 
   const createNewProject = useCallback(
     async (title: string) => {
@@ -1606,13 +1454,20 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           clearHistory();
           rememberVault(snap);
           setInspector(null);
-          notify(`已创建新作品库《${blank.meta.title}》并初始化 Git 仓库`, 'success');
+          notify(
+            tr(
+              `已创建新作品库《${blank.meta.title}》并初始化 Git 仓库`,
+              `Created project "${blank.meta.title}" and initialized repository`
+            ),
+            'success'
+          );
         }
       } catch (err) {
-        notify(`创建作品失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`创建作品失败：${errMsg}`, `Failed to create project: ${errMsg}`), 'error');
       }
     },
-    [clearHistory, flushPendingSave, notify, rememberVault]
+    [clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
   );
 
   const createVaultInParent = useCallback(
@@ -1628,14 +1483,21 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearHistory();
         rememberVault(snap);
         setInspector(null);
-        notify(`已新建作品库《${cleanTitle}》并初始化 Git 仓库`, 'success');
+        notify(
+          tr(
+            `已新建作品库《${cleanTitle}》并初始化 Git 仓库`,
+            `Created project "${cleanTitle}" and initialized repository`
+          ),
+          'success'
+        );
         return true;
       } catch (err) {
-        notify(`创建作品库失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`创建作品库失败：${errMsg}`, `Failed to create project: ${errMsg}`), 'error');
         return false;
       }
     },
-    [clearHistory, flushPendingSave, notify, rememberVault]
+    [clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
   );
 
   const selectFolder = useCallback(async (mode: 'open' | 'create' = 'open') => {
@@ -1655,14 +1517,31 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearHistory();
         rememberVault(snap);
         setInspector(null);
-        notify(`已切换作品库：《${snap.data.meta.title || snap.projectName}》`, 'info');
+        const title = snap.data.meta.title || snap.projectName;
+        notify(tr(`已切换作品库：《${title}》`, `Switched project: ${title}`), 'info');
         return true;
       } catch (err) {
-        notify(`无法打开该作品库（可能目录已移动或删除）：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(
+          tr(
+            `无法打开该作品库（可能目录已移动或删除）：${errMsg}`,
+            `Could not open project (folder may have been moved or deleted): ${errMsg}`
+          ),
+          'error'
+        );
         return false;
       }
     },
-    [clearHistory, flushPendingSave, notify, putRefCache, rememberVault, waitPendingCheckout]
+    [
+      clearHistory,
+      flushPendingSave,
+      notify,
+      putRefCache,
+      rememberVault,
+      setInspector,
+      tr,
+      waitPendingCheckout,
+    ]
   );
 
   const openDemoVault = useCallback(async (): Promise<boolean> => {
@@ -1677,13 +1556,29 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearHistory();
       rememberVault(snap);
       setInspector(null);
-      notify(`已切换至演示作品库：《${snap.data.meta.title}》`, 'info');
+      notify(
+        tr(
+          `已切换至演示作品库：《${snap.data.meta.title}》`,
+          `Switched to demo project: ${snap.data.meta.title}`
+        ),
+        'info'
+      );
       return true;
     } catch (err) {
-      notify(`打开演示库失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify(tr(`打开演示库失败：${errMsg}`, `Failed to open demo project: ${errMsg}`), 'error');
       return false;
     }
-  }, [clearHistory, flushPendingSave, notify, putRefCache, rememberVault, waitPendingCheckout]);
+  }, [
+    clearHistory,
+    flushPendingSave,
+    notify,
+    putRefCache,
+    rememberVault,
+    setInspector,
+    tr,
+    waitPendingCheckout,
+  ]);
 
   const removeVaultFromList = useCallback((dirPath: string) => {
     setVaults((prev) => {
@@ -1718,7 +1613,7 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setSaveStatus('saved');
             setSaveError(null);
           }
-          notify(`已重命名作品为《${clean}》`, 'success');
+          notify(tr(`已重命名作品为《${clean}》`, `Renamed project to "${clean}"`), 'success');
           return true;
         }
         // Fallback when running in browser preview without host filesystem
@@ -1731,19 +1626,17 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             saveVaultsList(next);
             return next;
           });
-          notify(`已重命名作品为《${clean}》`, 'success');
+          notify(tr(`已重命名作品为《${clean}》`, `Renamed project to "${clean}"`), 'success');
           return true;
         }
         return false;
       } catch (err) {
-        notify(
-          `重命名失败：${err instanceof Error ? err.message : String(err)}`,
-          'error'
-        );
+        const errMsg = err instanceof Error ? err.message : String(err);
+        notify(tr(`重命名失败：${errMsg}`, `Rename failed: ${errMsg}`), 'error');
         return false;
       }
     },
-    [flushPendingSave, notify, putRefCache, updateNovel, waitPendingCheckout]
+    [flushPendingSave, notify, putRefCache, tr, updateNovel, waitPendingCheckout]
   );
 
   const revealVaultFolder = useCallback(async (dirPath: string) => {
@@ -1762,121 +1655,204 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `${safeTitle}-${safeBranch}.md`
     );
     if (saved) {
-      notify(`已导出大纲至 ${saved}`, 'success');
+      notify(tr(`已导出大纲至 ${saved}`, `Exported outline to ${saved}`), 'success');
     }
-  }, [notify]);
+  }, [notify, tr]);
 
-  const openWhatIfModal = useCallback((title: string, suggestedBranch: string) => {
-    setWhatIfSeed({ title, suggestedBranch });
-  }, []);
+  const value = useMemo<NovelDataContextValue>(
+    () => ({
+      repo,
+      loading,
+      saveStatus,
+      saveError,
+      retrySave,
+      updateNovel,
+      canUndo,
+      canRedo,
+      undoCount,
+      redoCount,
+      undo,
+      redo,
+      updateAxisLabels,
+      addAct,
+      updateAct,
+      moveAct,
+      deleteAct,
+      addTrack,
+      updateTrack,
+      moveTrack,
+      deleteTrack,
+      addPlotCard,
+      updatePlotCard,
+      deletePlotCard,
+      createSceneVariant,
+      linkSceneAsVariant,
+      unlinkSceneVariant,
+      addPlotEdge,
+      updatePlotEdge,
+      deletePlotEdge,
+      addChapter,
+      updateChapter,
+      moveChapter,
+      reorderChapterToIndex,
+      deleteChapter,
+      assignSceneToChapter,
+      addSceneToChapter,
+      removeSceneFromChapter,
+      moveSceneBetweenChapters,
+      reorderSceneInChapter,
+      addCharacter,
+      updateCharacter,
+      deleteCharacter,
+      addRelation,
+      updateRelation,
+      deleteRelation,
+      addWorldEntry,
+      updateWorldEntry,
+      deleteWorldEntry,
+      addForeshadowing,
+      updateForeshadowing,
+      deleteForeshadowing,
+      addForeshadowingMilestone,
+      updateForeshadowingMilestone,
+      deleteForeshadowingMilestone,
+      addSceneStateChange,
+      updateSceneStateChange,
+      deleteSceneStateChange,
+      addCanvasFrame,
+      updateCanvasFrame,
+      deleteCanvasFrame,
+      uploadAsset,
+      resolveAssetUrl,
+      updateBranchEvaluation,
+      switchingBranch,
+      commitSnapshot,
+      createBranch,
+      checkoutBranch,
+      deleteBranch,
+      mergeBranch,
+      applySelectiveMerge,
+      discardChanges,
+      readRefData,
+      openLocalProject,
+      createNewProject,
+      createVaultInParent,
+      selectFolder,
+      exportCurrentMarkdown,
+      vaults,
+      switchVault,
+      renameVault,
+      openDemoVault,
+      removeVaultFromList,
+      revealVaultFolder,
+    }),
+    [
+      repo,
+      loading,
+      saveStatus,
+      saveError,
+      retrySave,
+      updateNovel,
+      canUndo,
+      canRedo,
+      undoCount,
+      redoCount,
+      undo,
+      redo,
+      updateAxisLabels,
+      addAct,
+      updateAct,
+      moveAct,
+      deleteAct,
+      addTrack,
+      updateTrack,
+      moveTrack,
+      deleteTrack,
+      addPlotCard,
+      updatePlotCard,
+      deletePlotCard,
+      createSceneVariant,
+      linkSceneAsVariant,
+      unlinkSceneVariant,
+      addPlotEdge,
+      updatePlotEdge,
+      deletePlotEdge,
+      addChapter,
+      updateChapter,
+      moveChapter,
+      reorderChapterToIndex,
+      deleteChapter,
+      assignSceneToChapter,
+      addSceneToChapter,
+      removeSceneFromChapter,
+      moveSceneBetweenChapters,
+      reorderSceneInChapter,
+      addCharacter,
+      updateCharacter,
+      deleteCharacter,
+      addRelation,
+      updateRelation,
+      deleteRelation,
+      addWorldEntry,
+      updateWorldEntry,
+      deleteWorldEntry,
+      addForeshadowing,
+      updateForeshadowing,
+      deleteForeshadowing,
+      addForeshadowingMilestone,
+      updateForeshadowingMilestone,
+      deleteForeshadowingMilestone,
+      addSceneStateChange,
+      updateSceneStateChange,
+      deleteSceneStateChange,
+      addCanvasFrame,
+      updateCanvasFrame,
+      deleteCanvasFrame,
+      uploadAsset,
+      resolveAssetUrl,
+      updateBranchEvaluation,
+      switchingBranch,
+      commitSnapshot,
+      createBranch,
+      checkoutBranch,
+      deleteBranch,
+      mergeBranch,
+      applySelectiveMerge,
+      discardChanges,
+      readRefData,
+      openLocalProject,
+      createNewProject,
+      createVaultInParent,
+      selectFolder,
+      exportCurrentMarkdown,
+      vaults,
+      switchVault,
+      renameVault,
+      openDemoVault,
+      removeVaultFromList,
+      revealVaultFolder,
+    ]
+  );
 
-  const closeWhatIfModal = useCallback(() => setWhatIfSeed(null), []);
+  return <NovelCoreContext.Provider value={value}>{children}</NovelCoreContext.Provider>;
+};
 
+export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return (
-    <NovelContext.Provider
-      value={{
-        repo,
-        loading,
-        viewMode,
-        setViewMode,
-        sceneSubView,
-        setSceneSubView,
-        openScenesView,
-        inspector,
-        setInspector,
-        theme,
-        toggleTheme,
-        toast,
-        notify,
-        saveStatus,
-        saveError,
-        retrySave,
-        updateNovel,
-        canUndo: historyState.past.length > 0,
-        canRedo: historyState.future.length > 0,
-        undoCount: historyState.past.length,
-        redoCount: historyState.future.length,
-        undo,
-        redo,
-        updateAxisLabels,
-        addAct,
-        updateAct,
-        moveAct,
-        deleteAct,
-        addTrack,
-        updateTrack,
-        moveTrack,
-        deleteTrack,
-        addPlotCard,
-        updatePlotCard,
-        deletePlotCard,
-        addPlotEdge,
-        updatePlotEdge,
-        deletePlotEdge,
-        addChapter,
-        updateChapter,
-        moveChapter,
-        deleteChapter,
-        assignSceneToChapter,
-        reorderSceneInChapter,
-        addCharacter,
-        updateCharacter,
-        deleteCharacter,
-        addRelation,
-        updateRelation,
-        deleteRelation,
-        addWorldEntry,
-        updateWorldEntry,
-        deleteWorldEntry,
-        addForeshadowing,
-        updateForeshadowing,
-        deleteForeshadowing,
-        addForeshadowingMilestone,
-        updateForeshadowingMilestone,
-        deleteForeshadowingMilestone,
-        addSceneStateChange,
-        updateSceneStateChange,
-        deleteSceneStateChange,
-        addCanvasFrame,
-        updateCanvasFrame,
-        deleteCanvasFrame,
-        uploadAsset,
-        resolveAssetUrl,
-        updateBranchEvaluation,
-        switchingBranch,
-        commitSnapshot,
-        createBranch,
-        checkoutBranch,
-        deleteBranch,
-        mergeBranch,
-        applySelectiveMerge,
-        discardChanges,
-        readRefData,
-        openLocalProject,
-        createNewProject,
-        createVaultInParent,
-        selectFolder,
-        exportCurrentMarkdown,
-        vaults,
-        vaultModalOpen,
-        setVaultModalOpen,
-        switchVault,
-        renameVault,
-        openDemoVault,
-        removeVaultFromList,
-        revealVaultFolder,
-        whatIfSeed,
-        openWhatIfModal,
-        closeWhatIfModal,
-      }}
-    >
-      {children}
-    </NovelContext.Provider>
+    <WorkbenchUIProvider>
+      <NovelCoreProvider>{children}</NovelCoreProvider>
+    </WorkbenchUIProvider>
   );
 };
 
-export function useNovel(): NovelContextValue {
-  const ctx = useContext(NovelContext);
-  if (!ctx) throw new Error('useNovel must be used within NovelProvider');
+export function useNovelData(): NovelDataContextValue {
+  const ctx = useContext(NovelCoreContext);
+  if (!ctx) throw new Error('useNovelData must be used within NovelProvider');
   return ctx;
+}
+
+export function useNovel(): NovelContextValue {
+  const data = useNovelData();
+  const ui = useWorkbenchUI();
+  return useMemo(() => ({ ...data, ...ui }), [data, ui]);
 }
