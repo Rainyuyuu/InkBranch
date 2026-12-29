@@ -11,23 +11,38 @@ import {
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
+import { countBodyWords } from '../src/lib/frontmatter';
 import {
   clearHostBridges,
   flushRegisteredHostHandlers,
   setHostBridges,
 } from '../src/lib/hostBridge';
+import { ManuscriptMiniGit } from '../src/lib/manuscriptMiniGit';
+import { VaultTrashStore } from '../src/lib/vaultTrash';
 import type { InspirationItem } from '../src/types/inspiration';
-import type { InkBranchHostAPI, ObsidianHostBridge } from '../src/types/novel';
+import type {
+  InkBranchHostAPI,
+  InkBranchManuscriptBridge,
+  ManuscriptVaultEvent,
+  ObsidianHostBridge,
+} from '../src/types/novel';
+import type { BookTrashRecord, InkBranchTrashBridge } from '../src/types/trash';
 import { VaultInspirations } from './vaultInspirations';
 import { VaultMiniGit, joinVaultPath, sanitizeFolderSegment } from './vaultMiniGit';
 
 export const VIEW_TYPE_INKBRANCH = 'inkbranch-workbench';
+
+interface ManuscriptStatCacheEntry {
+  mtime: number;
+  wordCount: number;
+}
 
 interface InkBranchPluginSettings {
   rootFolder: string;
   materialsFolder: string;
   draftsFolder: string;
   followObsidianTheme: boolean;
+  manuscriptStatCache?: Record<string, ManuscriptStatCacheEntry>;
 }
 
 const DEFAULT_PLUGIN_SETTINGS: InkBranchPluginSettings = {
@@ -36,6 +51,18 @@ const DEFAULT_PLUGIN_SETTINGS: InkBranchPluginSettings = {
   draftsFolder: '小说正文',
   followObsidianTheme: true,
 };
+
+const SELF_WRITE_ECHO_WINDOW_MS = 1500;
+const MANUSCRIPT_STAT_CACHE_MAX_ENTRIES = 1500;
+const MANUSCRIPT_STAT_SAVE_DEBOUNCE_MS = 1500;
+const MANUSCRIPT_STAT_BATCH_SIZE = 16;
+
+function toSafeVaultPath(raw: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return '';
+  const norm = normalizePath(trimmed);
+  return norm === '/' || norm === '.' ? '' : norm;
+}
 
 class InkBranchView extends ItemView {
   private reactRoot: Root | null = null;
@@ -166,19 +193,30 @@ class InkBranchSettingTab extends PluginSettingTab {
 export default class InkBranchObsidianPlugin extends Plugin {
   settings: InkBranchPluginSettings = { ...DEFAULT_PLUGIN_SETTINGS };
   private miniGit!: VaultMiniGit;
+  private manuscriptGit!: ManuscriptMiniGit;
+  private trashStore!: VaultTrashStore;
   private vaultInspirations!: VaultInspirations;
   private readonly bridgeOwner = Symbol('inkbranch-obsidian-plugin');
+  private readonly manuscriptLocks = new Map<string, Promise<unknown>>();
+  private readonly recentSelfWrites = new Map<string, { content: string; mtime: number; at: number }>();
+  private readonly manuscriptStatCache = new Map<string, ManuscriptStatCacheEntry>();
+  private readonly vaultEventListeners = new Set<(ev: ManuscriptVaultEvent) => void>();
+  private statCacheSaveTimer: number | null = null;
+  private statCacheDirty = false;
 
   async onload(): Promise<void> {
     await this.loadSettings();
 
     this.miniGit = new VaultMiniGit(this.app.vault.adapter, this.settings.rootFolder);
+    this.manuscriptGit = new ManuscriptMiniGit(this.app.vault.adapter);
+    this.trashStore = new VaultTrashStore(this.app.vault.adapter);
     this.vaultInspirations = new VaultInspirations(
       this.app.vault.adapter,
       this.settings.rootFolder,
       this.settings.materialsFolder
     );
 
+    this.registerManuscriptVaultListeners();
     this.installHostBridges();
 
     this.registerView(VIEW_TYPE_INKBRANCH, (leaf) => new InkBranchView(leaf));
@@ -217,17 +255,241 @@ export default class InkBranchObsidianPlugin extends Plugin {
 
   onunload(): void {
     const owner = this.bridgeOwner;
-    void flushRegisteredHostHandlers().finally(() => {
+    if (this.statCacheSaveTimer !== null) {
+      window.clearTimeout(this.statCacheSaveTimer);
+      this.statCacheSaveTimer = null;
+    }
+    const flushStatPromise = this.statCacheDirty
+      ? this.flushPersistStatCache()
+      : Promise.resolve();
+    this.vaultEventListeners.clear();
+    this.recentSelfWrites.clear();
+    this.manuscriptStatCache.clear();
+    this.manuscriptLocks.clear();
+    void Promise.all([flushRegisteredHostHandlers(), flushStatPromise]).finally(() => {
       clearHostBridges(owner);
     });
+  }
+
+  private serializeManuscriptStatCache(): Record<string, ManuscriptStatCacheEntry> {
+    const out: Record<string, ManuscriptStatCacheEntry> = {};
+    const entries = Array.from(this.manuscriptStatCache.entries());
+    const start = Math.max(0, entries.length - MANUSCRIPT_STAT_CACHE_MAX_ENTRIES);
+    for (let i = start; i < entries.length; i++) {
+      const [key, entry] = entries[i];
+      out[key] = { mtime: entry.mtime, wordCount: entry.wordCount };
+    }
+    return out;
+  }
+
+  private schedulePersistStatCache(): void {
+    this.statCacheDirty = true;
+    if (this.statCacheSaveTimer !== null) {
+      window.clearTimeout(this.statCacheSaveTimer);
+    }
+    this.statCacheSaveTimer = window.setTimeout(() => {
+      this.statCacheSaveTimer = null;
+      void this.flushPersistStatCache();
+    }, MANUSCRIPT_STAT_SAVE_DEBOUNCE_MS);
+  }
+
+  private async flushPersistStatCache(): Promise<void> {
+    if (this.statCacheSaveTimer !== null) {
+      window.clearTimeout(this.statCacheSaveTimer);
+      this.statCacheSaveTimer = null;
+    }
+    if (!this.statCacheDirty) return;
+    this.statCacheDirty = false;
+    this.settings.manuscriptStatCache = this.serializeManuscriptStatCache();
+    try {
+      await this.saveData(this.settings);
+    } catch {
+      // Best-effort persistence for manuscript stat cache
+    }
+  }
+
+  private setManuscriptStatCache(normPath: string, mtime: number, wordCount: number): void {
+    const existing = this.manuscriptStatCache.get(normPath);
+    const changed =
+      !existing || existing.mtime !== mtime || existing.wordCount !== wordCount;
+    if (existing) {
+      this.manuscriptStatCache.delete(normPath);
+    }
+    this.manuscriptStatCache.set(normPath, { mtime, wordCount });
+    while (this.manuscriptStatCache.size > MANUSCRIPT_STAT_CACHE_MAX_ENTRIES) {
+      const oldestKey = this.manuscriptStatCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.manuscriptStatCache.delete(oldestKey);
+      } else {
+        break;
+      }
+    }
+    if (changed) {
+      this.schedulePersistStatCache();
+    }
+  }
+
+  private deleteManuscriptStatCache(normPath: string): void {
+    if (this.manuscriptStatCache.delete(normPath)) {
+      this.schedulePersistStatCache();
+    }
+  }
+
+  private pruneExpiredSelfWrites(now = Date.now()): void {
+    for (const [key, entry] of this.recentSelfWrites.entries()) {
+      if (now - entry.at > SELF_WRITE_ECHO_WINDOW_MS) {
+        this.recentSelfWrites.delete(key);
+      }
+    }
+  }
+
+  private recordSelfWrite(normPath: string, content: string, mtime: number): void {
+    const now = Date.now();
+    this.pruneExpiredSelfWrites(now);
+    this.recentSelfWrites.set(normPath, { content, mtime, at: now });
+  }
+
+  private emitVaultEvent(ev: ManuscriptVaultEvent): void {
+    for (const listener of Array.from(this.vaultEventListeners)) {
+      try {
+        listener(ev);
+      } catch {
+        // Isolate listener failures so other subscribers still receive vault events
+      }
+    }
+  }
+
+  private registerManuscriptVaultListeners(): void {
+    this.registerEvent(
+      this.app.vault.on('modify', (abstractFile) => {
+        if (!(abstractFile instanceof TFile) || abstractFile.extension !== 'md') return;
+        const norm = toSafeVaultPath(abstractFile.path);
+        if (!norm) return;
+        const now = Date.now();
+        this.pruneExpiredSelfWrites(now);
+        const mtime = abstractFile.stat?.mtime ?? now;
+        const selfWrite = this.recentSelfWrites.get(norm);
+        if (selfWrite) {
+          const age = now - selfWrite.at;
+          if (age <= SELF_WRITE_ECHO_WINDOW_MS) {
+            if (selfWrite.mtime === mtime) {
+              return;
+            }
+            void this.app.vault
+              .read(abstractFile)
+              .then((diskContent) => {
+                const latestSelf = this.recentSelfWrites.get(norm);
+                if (
+                  latestSelf &&
+                  Date.now() - latestSelf.at <= SELF_WRITE_ECHO_WINDOW_MS &&
+                  diskContent === latestSelf.content
+                ) {
+                  return;
+                }
+                this.deleteManuscriptStatCache(norm);
+                this.emitVaultEvent({
+                  kind: 'modify',
+                  path: norm,
+                  mtime: abstractFile.stat?.mtime ?? mtime,
+                });
+              })
+              .catch(() => {
+                this.deleteManuscriptStatCache(norm);
+                this.emitVaultEvent({ kind: 'modify', path: norm, mtime });
+              });
+            return;
+          }
+          this.recentSelfWrites.delete(norm);
+        }
+        this.deleteManuscriptStatCache(norm);
+        this.emitVaultEvent({ kind: 'modify', path: norm, mtime });
+      })
+    );
+
+    this.registerEvent(
+      this.app.vault.on('rename', (abstractFile, oldPath) => {
+        if (!(abstractFile instanceof TFile)) return;
+        const normOld = toSafeVaultPath(oldPath);
+        const normNew = toSafeVaultPath(abstractFile.path);
+        if (normOld) {
+          this.deleteManuscriptStatCache(normOld);
+          this.recentSelfWrites.delete(normOld);
+        }
+        if (!normOld || !normNew) return;
+        if (abstractFile.extension !== 'md' && !normOld.toLowerCase().endsWith('.md')) return;
+        this.emitVaultEvent({ kind: 'rename', oldPath: normOld, newPath: normNew });
+      })
+    );
+
+    this.registerEvent(
+      this.app.vault.on('delete', (abstractFile) => {
+        if (!(abstractFile instanceof TFile)) return;
+        const norm = toSafeVaultPath(abstractFile.path);
+        if (!norm) return;
+        this.deleteManuscriptStatCache(norm);
+        this.recentSelfWrites.delete(norm);
+        if (abstractFile.extension !== 'md') return;
+        this.emitVaultEvent({ kind: 'delete', path: norm });
+      })
+    );
+  }
+
+  private async withManuscriptLock<T>(normPath: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.manuscriptLocks.get(normPath) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chain = prev.then(() => gate);
+    this.manuscriptLocks.set(normPath, chain);
+    await prev;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.manuscriptLocks.get(normPath) === chain) {
+        this.manuscriptLocks.delete(normPath);
+      }
+    }
   }
 
   async loadSettings(): Promise<void> {
     const raw = (await this.loadData()) as Partial<InkBranchPluginSettings> | null;
     this.settings = { ...DEFAULT_PLUGIN_SETTINGS, ...(raw ?? {}) };
+    this.manuscriptStatCache.clear();
+    const persisted = raw?.manuscriptStatCache;
+    if (persisted && typeof persisted === 'object') {
+      const entries = Object.entries(persisted);
+      const start = Math.max(0, entries.length - MANUSCRIPT_STAT_CACHE_MAX_ENTRIES);
+      for (let i = start; i < entries.length; i++) {
+        const [rawKey, entry] = entries[i];
+        const normKey = toSafeVaultPath(rawKey);
+        if (
+          normKey &&
+          entry &&
+          typeof entry === 'object' &&
+          typeof entry.mtime === 'number' &&
+          Number.isFinite(entry.mtime) &&
+          typeof entry.wordCount === 'number' &&
+          Number.isFinite(entry.wordCount) &&
+          entry.wordCount >= 0
+        ) {
+          this.manuscriptStatCache.set(normKey, {
+            mtime: entry.mtime,
+            wordCount: entry.wordCount,
+          });
+        }
+      }
+    }
   }
 
   async saveSettings(): Promise<void> {
+    if (this.statCacheSaveTimer !== null) {
+      window.clearTimeout(this.statCacheSaveTimer);
+      this.statCacheSaveTimer = null;
+    }
+    this.statCacheDirty = false;
+    this.settings.manuscriptStatCache = this.serializeManuscriptStatCache();
     await this.saveData(this.settings);
     this.miniGit?.setRootFolder(this.settings.rootFolder);
     this.vaultInspirations?.setRootFolder(this.settings.rootFolder);
@@ -255,6 +517,33 @@ export default class InkBranchObsidianPlugin extends Plugin {
         await this.app.vault.createFolder(acc);
       }
     }
+  }
+
+  private async removeVaultDirRecursive(dirPath: string): Promise<boolean> {
+    const norm = toSafeVaultPath(dirPath);
+    if (!norm) return false;
+    const adapter = this.app.vault.adapter;
+    if (!(await adapter.exists(norm))) return false;
+    try {
+      const listed = await adapter.list(norm);
+      for (const subFolder of listed.folders) {
+        await this.removeVaultDirRecursive(subFolder);
+      }
+      for (const file of listed.files) {
+        const normFile = toSafeVaultPath(file);
+        if (normFile && (await adapter.exists(normFile))) {
+          await adapter.remove(normFile);
+        }
+      }
+    } catch {
+      // Directory might be empty or unreadable; attempt directory removal below
+    }
+    if (typeof adapter.rmdir === 'function') {
+      await adapter.rmdir(norm, true);
+    } else if (await adapter.exists(norm)) {
+      await adapter.remove(norm);
+    }
+    return true;
   }
 
   private installHostBridges(): void {
@@ -375,6 +664,218 @@ export default class InkBranchObsidianPlugin extends Plugin {
       },
     };
 
+    const manuscriptBridge: InkBranchManuscriptBridge = {
+      isPersistentVault: true,
+      resolveDefaultChapterPath: ({ bookTitle, chapterTitle, branchSuffix }) => {
+        const draftsRoot = toSafeVaultPath(this.settings.draftsFolder || '小说正文') || '小说正文';
+        const safeBook = sanitizeFolderSegment(bookTitle?.trim() || '未命名作品');
+        const safeChapter = sanitizeFolderSegment(chapterTitle?.trim() || '未命名章节');
+        const trimmedSuffix = branchSuffix?.trim();
+        const fileName = trimmedSuffix
+          ? `${safeChapter} [${sanitizeFolderSegment(trimmedSuffix)}].md`
+          : `${safeChapter}.md`;
+        return toSafeVaultPath(joinVaultPath(draftsRoot, safeBook, fileName));
+      },
+      readManuscript: async (notePath: string) => {
+        const norm = toSafeVaultPath(notePath);
+        if (!norm) {
+          return { path: '', content: '', mtime: 0, exists: false };
+        }
+        const abstract = this.app.vault.getAbstractFileByPath(norm);
+        if (!(abstract instanceof TFile)) {
+          return { path: norm, content: '', mtime: 0, exists: false };
+        }
+        const content = await this.app.vault.read(abstract);
+        const mtime = abstract.stat?.mtime ?? 0;
+        this.setManuscriptStatCache(norm, mtime, countBodyWords(content));
+        return { path: norm, content, mtime, exists: true };
+      },
+      writeManuscript: async ({ path: notePath, content, expectedMtime, expectedContent, forceOverwrite }) => {
+        const norm = toSafeVaultPath(notePath);
+        if (!norm) {
+          throw new Error('Invalid manuscript path');
+        }
+        return this.withManuscriptLock(norm, async () => {
+          const existing = this.app.vault.getAbstractFileByPath(norm);
+          if (existing instanceof TFile) {
+            if (!forceOverwrite && expectedMtime !== undefined) {
+              const diskMtime = existing.stat?.mtime ?? 0;
+              if (diskMtime !== expectedMtime) {
+                const diskContent = await this.app.vault.read(existing);
+                if (expectedContent === undefined || diskContent !== expectedContent) {
+                  return {
+                    path: norm,
+                    mtime: diskMtime,
+                    conflict: {
+                      diskContent,
+                      diskMtime,
+                    },
+                  };
+                }
+              }
+            }
+            this.recordSelfWrite(norm, content, existing.stat?.mtime ?? Date.now());
+            await this.app.vault.modify(existing, content);
+            const newMtime = existing.stat?.mtime ?? Date.now();
+            this.recordSelfWrite(norm, content, newMtime);
+            this.setManuscriptStatCache(norm, newMtime, countBodyWords(content));
+            return { path: norm, mtime: newMtime };
+          }
+
+          const slashIdx = norm.lastIndexOf('/');
+          if (slashIdx > 0) {
+            await this.ensureVaultFolder(norm.slice(0, slashIdx));
+          }
+          this.recordSelfWrite(norm, content, Date.now());
+          const created = await this.app.vault.create(norm, content);
+          const newMtime = created.stat?.mtime ?? Date.now();
+          this.recordSelfWrite(norm, content, newMtime);
+          this.setManuscriptStatCache(norm, newMtime, countBodyWords(content));
+          return { path: norm, mtime: newMtime };
+        });
+      },
+      copyManuscript: async (sourcePath: string, targetPath: string, fallbackContent?: string) => {
+        const normSource = toSafeVaultPath(sourcePath);
+        const normTargetBase = toSafeVaultPath(targetPath);
+        if (!normTargetBase) {
+          throw new Error('Invalid target manuscript path');
+        }
+        const srcFile = normSource ? this.app.vault.getAbstractFileByPath(normSource) : null;
+        const content =
+          srcFile instanceof TFile ? await this.app.vault.read(srcFile) : (fallbackContent ?? '');
+
+        const dotIdx = normTargetBase.lastIndexOf('.');
+        const slashIdx = normTargetBase.lastIndexOf('/');
+        const hasExt = dotIdx > slashIdx;
+        const stem = hasExt ? normTargetBase.slice(0, dotIdx) : normTargetBase;
+        const ext = hasExt ? normTargetBase.slice(dotIdx) : '';
+
+        let finalTarget = normTargetBase;
+        let counter = 2;
+        while (
+          this.app.vault.getAbstractFileByPath(finalTarget) ||
+          (await this.app.vault.adapter.exists(finalTarget))
+        ) {
+          finalTarget = toSafeVaultPath(`${stem} (${counter})${ext}`);
+          counter += 1;
+        }
+
+        return this.withManuscriptLock(finalTarget, async () => {
+          const dirIdx = finalTarget.lastIndexOf('/');
+          if (dirIdx > 0) {
+            await this.ensureVaultFolder(finalTarget.slice(0, dirIdx));
+          }
+          this.recordSelfWrite(finalTarget, content, Date.now());
+          const created = await this.app.vault.create(finalTarget, content);
+          const newMtime = created.stat?.mtime ?? Date.now();
+          this.recordSelfWrite(finalTarget, content, newMtime);
+          this.setManuscriptStatCache(finalTarget, newMtime, countBodyWords(content));
+          return finalTarget;
+        });
+      },
+      statManuscripts: async (paths: string[]) => {
+        const out: Record<string, { exists: boolean; mtime: number; wordCount: number }> = {};
+        const missByNorm = new Map<
+          string,
+          { rawPaths: string[]; norm: string; file: TFile; mtime: number }
+        >();
+
+        for (const rawPath of paths) {
+          const norm = toSafeVaultPath(rawPath);
+          if (!norm) {
+            out[rawPath] = { exists: false, mtime: 0, wordCount: 0 };
+            continue;
+          }
+          const file = this.app.vault.getAbstractFileByPath(norm);
+          if (!(file instanceof TFile)) {
+            this.deleteManuscriptStatCache(norm);
+            out[rawPath] = { exists: false, mtime: 0, wordCount: 0 };
+            continue;
+          }
+          const mtime = file.stat?.mtime ?? 0;
+          const cached = this.manuscriptStatCache.get(norm);
+          if (cached && cached.mtime === mtime) {
+            // 命中缓存时仅刷新 LRU 顺序，不触发磁盘落盘
+            this.manuscriptStatCache.delete(norm);
+            this.manuscriptStatCache.set(norm, cached);
+            out[rawPath] = { exists: true, mtime, wordCount: cached.wordCount };
+            continue;
+          }
+          const existingMiss = missByNorm.get(norm);
+          if (existingMiss) {
+            existingMiss.rawPaths.push(rawPath);
+          } else {
+            missByNorm.set(norm, { rawPaths: [rawPath], norm, file, mtime });
+          }
+        }
+
+        const missList = Array.from(missByNorm.values());
+        for (let i = 0; i < missList.length; i += MANUSCRIPT_STAT_BATCH_SIZE) {
+          const batch = missList.slice(i, i + MANUSCRIPT_STAT_BATCH_SIZE);
+          await Promise.all(
+            batch.map(async ({ rawPaths, norm, file, mtime }) => {
+              try {
+                const content = await this.app.vault.read(file);
+                const wordCount = countBodyWords(content);
+                this.setManuscriptStatCache(norm, mtime, wordCount);
+                for (const rawPath of rawPaths) {
+                  out[rawPath] = { exists: true, mtime, wordCount };
+                }
+              } catch {
+                for (const rawPath of rawPaths) {
+                  out[rawPath] = { exists: false, mtime: 0, wordCount: 0 };
+                }
+              }
+            })
+          );
+          if (i + MANUSCRIPT_STAT_BATCH_SIZE < missList.length) {
+            await new Promise<void>((resolve) => {
+              window.setTimeout(resolve, 0);
+            });
+          }
+        }
+
+        return out;
+      },
+      subscribeVaultEvents: (listener) => {
+        this.vaultEventListeners.add(listener);
+        return () => {
+          this.vaultEventListeners.delete(listener);
+        };
+      },
+      openInNativePane: (notePath: string) => obsBridge.openVaultNote(notePath),
+    };
+
+    const trashBridge: InkBranchTrashBridge = {
+      loadBookTrash: (bookDir) => this.trashStore.loadRecords<BookTrashRecord>(bookDir),
+      saveBookTrash: (bookDir, records) =>
+        this.trashStore.saveRecords<BookTrashRecord>(bookDir, records),
+      loadInspirationTrash: () => vaultInsp.loadTrash(),
+      saveInspirationTrash: (records) => vaultInsp.saveTrash(records),
+      checkChapterAssetRefs: (bookDir, chapterId, linkedNotePath, manuscriptGitId) =>
+        miniGit.checkChapterExternalAssetRefs(bookDir, chapterId, linkedNotePath, manuscriptGitId),
+      trashManuscriptFile: async (notePath: string) => {
+        const norm = toSafeVaultPath(notePath);
+        if (!norm) return false;
+        const file = this.app.vault.getAbstractFileByPath(norm);
+        if (!(file instanceof TFile)) return false;
+        await this.app.vault.trash(file, true);
+        this.deleteManuscriptStatCache(norm);
+        this.recentSelfWrites.delete(norm);
+        return true;
+      },
+      removeChapterGitDir: async (bookDir: string, manuscriptGitId: string) => {
+        const normBookDir = toSafeVaultPath(bookDir);
+        const rawGitId = manuscriptGitId?.trim();
+        if (!normBookDir || !rawGitId) return false;
+        const safeGitId = sanitizeFolderSegment(rawGitId);
+        const gitRoot = toSafeVaultPath(joinVaultPath(normBookDir, 'manuscript-git'));
+        const targetDir = toSafeVaultPath(joinVaultPath(gitRoot, safeGitId));
+        if (!gitRoot || !targetDir || !targetDir.startsWith(`${gitRoot}/`)) return false;
+        return this.removeVaultDirRecursive(targetDir);
+      },
+    };
+
     setHostBridges(
       {
         api,
@@ -413,6 +914,9 @@ export default class InkBranchObsidianPlugin extends Plugin {
           },
         },
         obsidian: obsBridge,
+        manuscript: manuscriptBridge,
+        manuscriptGit: this.manuscriptGit,
+        trash: trashBridge,
       },
       this.bridgeOwner
     );

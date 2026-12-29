@@ -194,7 +194,7 @@ export const SceneVariantCompareModal: React.FC = () => {
       onClick={closeVariantCompare}
       role="dialog"
       aria-modal="true"
-      aria-label={tr('同场多版对照台', 'Scene variants comparator')}
+      aria-label={tr('平行场景对照台', 'Parallel scene comparator')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -218,7 +218,7 @@ export const SceneVariantCompareModal: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="font-serif-editorial font-bold text-sm sm:text-base truncate">
-                  {tr('同场多版对照台', 'Scene variants comparator')}
+                  {tr('平行场景对照台', 'Parallel scene comparator')}
                 </h2>
                 <span
                   className="px-2 py-0.5 rounded-full text-[11px] font-medium"
@@ -227,13 +227,13 @@ export const SceneVariantCompareModal: React.FC = () => {
                     color: 'var(--accent-amber)',
                   }}
                 >
-                  {tr(`共 ${groupCards.length} 个版本`, `${groupCards.length} variants`)}
+                  {tr(`共 ${groupCards.length} 个平行版本`, `${groupCards.length} parallel versions`)}
                 </span>
               </div>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 {tr(
-                  '相似事件的独立场景变体并排对照 · 自动高亮细纲、桥段、人物与状态变动中的细微差别',
-                  'Side-by-side view of linked scene variants with inline highlight of subtle differences'
+                  '同一场戏的多个平行版本并排对照 · 自动高亮细纲、桥段、人物与状态变动中的细微差别',
+                  'Side-by-side view of parallel scene versions with inline highlight of subtle differences'
                 )}
               </p>
             </div>
@@ -264,10 +264,10 @@ export const SceneVariantCompareModal: React.FC = () => {
                 border: '1px solid var(--border-ink)',
                 color: 'var(--text-ink)',
               }}
-              title={tr('基于左侧场景再派生一个同分异构变体', 'Create another variant from left scene')}
+              title={tr('基于左侧场景再派生一个平行版本', 'Fork another parallel version from left scene')}
             >
               <CopyPlus className="w-3.5 h-3.5" />
-              {tr('再派生变体', 'New variant')}
+              {tr('派生平行版', 'Fork parallel version')}
             </button>
 
             <button
@@ -289,7 +289,7 @@ export const SceneVariantCompareModal: React.FC = () => {
           {groupCards.length > 2 && (
             <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
               <span style={{ color: 'var(--text-faint)' }}>
-                {tr('同组全部变体：', 'All variants in group:')}
+                {tr('同组平行版本：', 'Parallel versions in group:')}
               </span>
               {groupCards.map((c) => {
                 const isL = c.id === leftCard.id;
@@ -447,8 +447,8 @@ export const SceneVariantCompareModal: React.FC = () => {
                       updatePlotCard(card.id, { variantLabel: e.target.value })
                     }
                     placeholder={tr(
-                      '输入变体差异标签（如：初次循环 / 沈砚视角…）',
-                      'Variant label (e.g., First loop / POV B…)'
+                      '输入平行版本标注（如：初次循环 / 沈砚视角…）',
+                      'Parallel version label (e.g., First loop / POV B…)'
                     )}
                     className="flex-1 px-2 py-1 rounded-md text-xs font-semibold outline-none"
                     style={{

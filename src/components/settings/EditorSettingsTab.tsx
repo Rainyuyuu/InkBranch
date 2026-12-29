@@ -73,6 +73,9 @@ export const EditorSettingsTab: React.FC = () => {
               {tr('灵感库（跨项目全局）', 'Inspirations (global library)')}
             </option>
             <option value="chapters">{tr('章节编排（场景组章）', 'Chapters (scene assembly)')}</option>
+            <option value="write">
+              {tr('写作（沉浸正文工作台）', 'Write (Manuscript studio)')}
+            </option>
             <option value="characters">
               {tr('角色关系与状态演变', 'Characters & state evolution')}
             </option>

@@ -55,8 +55,8 @@ export const WhatIfModal: React.FC = () => {
         </div>
         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tr(
-            '适合推演整本书的另一条剧情走向与结局（每条线草稿独立保留，随时切换或逐条挑拣合并）。如果只是想为这一场戏多写一版不同视角/循环写法，直接在场景内用「同场多版」更轻量。',
-            'Best for exploring an alternate storyline or ending across the whole book (drafts stay separated per branch). To try alternate takes of just this single scene, use "Scene variants" inside the scene instead.'
+            '适合推演整本书的另一条剧情走向与结局（每条线草稿独立保留，随时切换或逐条挑拣合并）。如果只是想为这一场戏多写一版不同视角/循环写法，直接在场景内用「平行场景」更轻量。',
+            'Best for exploring an alternate storyline or ending across the whole book (drafts stay separated per branch). To try alternate takes of just this single scene, use "Parallel scenes" inside the scene instead.'
           )}
         </p>
         <div>

@@ -14,7 +14,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  computeForeshadowingStats,
   generatePreWritingChecklistMarkdown,
   generateStoryBibleMarkdown,
 } from '../lib/markdownExport';
@@ -143,9 +142,27 @@ export const ForeshadowingView: React.FC = () => {
     return map;
   }, [data, threads]);
 
+  const stats = useMemo(() => {
+    const total = threads.length;
+    let open = 0;
+    let resolved = 0;
+    let dropped = 0;
+    let warningCount = 0;
+    for (const t of threads) {
+      if (t.status === 'open') open += 1;
+      else if (t.status === 'resolved') resolved += 1;
+      else if (t.status === 'dropped') dropped += 1;
+      if ((analyzedMap.get(t.id)?.warnings.length ?? 0) > 0) {
+        warningCount += 1;
+      }
+    }
+    const activeTotal = total - dropped;
+    const recoveryRate = activeTotal > 0 ? Math.round((resolved / activeTotal) * 100) : 0;
+    return { total, open, resolved, dropped, warningCount, recoveryRate };
+  }, [threads, analyzedMap]);
+
   if (!data) return null;
 
-  const stats = computeForeshadowingStats(data);
   const openCount = stats.open;
   const resolvedCount = stats.resolved;
   const warningCount = stats.warningCount;
@@ -609,7 +626,7 @@ export const ForeshadowingView: React.FC = () => {
                       '这个坑埋的是什么？背后真正的答案是什么？',
                       'What mystery or clue is planted here, and what is the true payoff?'
                     )}
-                    className="w-full px-3 py-2 rounded-xl text-xs outline-none"
+                    className="w-full px-3 py-2 rounded-xl text-xs leading-relaxed outline-none"
                     style={{
                       background: 'var(--bg-input)',
                       border: '1px solid var(--border-input)',
@@ -631,7 +648,7 @@ export const ForeshadowingView: React.FC = () => {
                       '随手记一句提醒，比如打算在第几卷收网、哪条分支怎么处理…',
                       'Quick reminder, e.g. planned volume for payoff or how alternate branches handle it…'
                     )}
-                    className="w-full px-3 py-2 rounded-xl text-xs outline-none"
+                    className="w-full px-3 py-2 rounded-xl text-xs leading-relaxed outline-none"
                     style={{
                       background: 'var(--bg-input)',
                       border: '1px solid var(--border-input)',

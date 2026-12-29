@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
@@ -36,7 +37,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
 }) => {
   const { locale, isEn, tr } = useI18n();
   const { setSettingsOpen } = useSettings();
-  const { items: inspirations, openQuickCapture } = useInspirations();
+  const { items: inspirations, inspirationTrashRecords, openQuickCapture } = useInspirations();
   const {
     repo,
     saveStatus,
@@ -49,18 +50,20 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
     redoCount,
     undo,
     redo,
+    bookTrashRecords,
   } = useNovelData();
-  const { viewMode, setViewMode, setVaultModalOpen } = useWorkbenchUI();
+  const { viewMode, setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;
 
   const { data } = repo;
   const activeInspCount = inspirations.filter((i) => !i.archived).length;
   const badgeCounts = computeNavBadgeCounts(repo, activeInspCount);
+  const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
 
   return (
     <div
-      className="h-11 px-3 border-b flex items-center justify-between gap-2 shrink-0 z-30 select-none"
+      className="h-11 px-2.5 lg:px-3 border-b flex items-center justify-between gap-1.5 lg:gap-2 shrink-0 z-30 select-none"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-ink)' }}
     >
       {/* Left: Book switcher + flush inline nav tabs */}
@@ -68,7 +71,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
         <button
           type="button"
           onClick={() => setVaultModalOpen(true)}
-          className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition shrink-0 max-w-[170px]"
+          className="flex items-center gap-1.5 px-1.5 lg:px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition shrink-0 max-w-[140px] xl:max-w-[170px]"
           title={tr('切换或新建作品（书架）', 'Switch or create book')}
         >
           <Feather className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
@@ -78,7 +81,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
           <ChevronsUpDown className="w-3 h-3 shrink-0 opacity-45" />
         </button>
 
-        <div className="w-px h-4 mx-1 shrink-0" style={{ background: 'var(--border-ink)' }} />
+        <div className="w-px h-4 mx-0.5 lg:mx-1 shrink-0" style={{ background: 'var(--border-ink)' }} />
 
         <nav className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {NAV_ITEMS.map((item) => {
@@ -93,7 +96,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setViewMode(item.id)}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] cursor-pointer transition whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2 lg:px-2.5 py-1 rounded-lg text-[12px] cursor-pointer transition whitespace-nowrap shrink-0"
                 style={{
                   background: active ? 'var(--accent-indigo-soft)' : 'transparent',
                   color: active ? 'var(--accent-text)' : 'var(--text-muted)',
@@ -181,7 +184,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
           <button
             type="button"
             onClick={onToggleBranchMenu}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[140px]"
+            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[120px] xl:max-w-[140px]"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-ink)',
@@ -238,8 +241,8 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
                 )
           }
         >
-          <BookmarkCheck className="w-3 h-3" />
-          <span>{tr('存里程碑', 'Milestone')}</span>
+          <BookmarkCheck className="w-3 h-3 shrink-0" />
+          <span className="hidden xl:inline">{tr('存里程碑', 'Milestone')}</span>
           {repo.isDirty && (
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -303,6 +306,40 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
           title={tr('全局搜索与命令面板 (Ctrl+K)', 'Global search and command palette (Ctrl+K)')}
         >
           <Search className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTrashModalOpen(true)}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition shrink-0 whitespace-nowrap ${
+            totalTrashCount > 0 ? 'hover:opacity-90' : 'hover:bg-[var(--bg-hover)]'
+          }`}
+          style={
+            totalTrashCount > 0
+              ? {
+                  background: 'var(--accent-amber-soft)',
+                  color: 'var(--accent-amber)',
+                  border: '1px solid var(--border-ink)',
+                }
+              : {
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--text-muted)',
+                  border: '1px solid var(--border-ink)',
+                }
+          }
+          title={
+            totalTrashCount > 0
+              ? tr(`废稿箱（${totalTrashCount} 条）`, `Trash & Scraps (${totalTrashCount})`)
+              : tr('废稿箱', 'Trash & Scraps')
+          }
+          aria-label={tr('废稿箱', 'Trash & Scraps')}
+        >
+          <Trash2 className="w-3 h-3 shrink-0" />
+          <span className="hidden lg:inline">{tr('废稿箱', 'Trash')}</span>
+          {totalTrashCount > 0 && (
+            <span className="text-[10.5px] font-mono-code leading-none">
+              {totalTrashCount > 99 ? '99+' : totalTrashCount}
+            </span>
+          )}
         </button>
         <button
           type="button"

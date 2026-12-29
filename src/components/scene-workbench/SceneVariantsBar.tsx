@@ -61,8 +61,8 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
           <GitCompare className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
           <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
             {tr(
-              '同场多版（场景变体）：同一事件想试写不同版本（如二次循环、他视角、记忆偏差）？若要推演整条剧情走向改写，建议点顶部「What-If 分叉」。',
-              'Scene variants: write multiple versions of this same scene (loop, alternate POV, memory shift). To fork the entire storyline, use "What-If" above.'
+              '平行场景：同一事件想试写不同平行版本（如二次循环、他视角、记忆偏差）？若要推演整条剧情走向改写，建议点顶部「What-If 分叉」。',
+              'Parallel scenes: write alternate parallel versions of this same scene (loop, alternate POV, memory shift). To fork the entire storyline, use "What-If" above.'
             )}
           </span>
         </div>
@@ -116,7 +116,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
               }}
             >
               <CopyPlus className="w-3 h-3" />
-              {tr('新建同场多版', 'Create scene variant')}
+              {tr('派生平行版', 'Fork parallel version')}
             </button>
           )}
 
@@ -150,7 +150,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
                 style={{ color: 'var(--text-muted)' }}
               >
                 <Link2 className="w-3 h-3" />
-                {tr('关联已有场景', 'Link existing')}
+                {tr('关联为平行版本', 'Link parallel version')}
               </button>
             ))}
         </div>
@@ -174,8 +174,8 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             style={{ color: 'var(--accent-indigo)' }}
           >
             {tr(
-              `同场多版（共 ${siblings.length} 个版本）`,
-              `Scene variants (${siblings.length} versions)`
+              `平行场景（共 ${siblings.length} 个平行版本）`,
+              `Parallel scenes (${siblings.length} versions)`
             )}
           </span>
         </div>
@@ -188,7 +188,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             style={{ background: 'var(--accent-indigo)' }}
           >
             <GitCompare className="w-3 h-3" />
-            {tr('并排对比差异', 'Compare side-by-side')}
+            {tr('平行对比', 'Compare parallel versions')}
           </button>
 
           <button
@@ -202,7 +202,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             }}
           >
             <CopyPlus className="w-3 h-3" />
-            {tr('再派生', 'Fork variant')}
+            {tr('派生平行版', 'Fork parallel version')}
           </button>
 
           {linkableCards.length > 0 &&
@@ -237,10 +237,10 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
                   border: '1px solid var(--border-ink)',
                   color: 'var(--text-muted)',
                 }}
-                title={tr('把另一个已有场景也归入此多版本组', 'Link another existing scene into this variant group')}
+                title={tr('把另一个已有场景关联为平行版本', 'Link another existing scene as a parallel version')}
               >
                 <Link2 className="w-3 h-3" />
-                {tr('关联', 'Link')}
+                {tr('关联为平行版本', 'Link parallel')}
               </button>
             ))}
 
@@ -248,7 +248,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
             type="button"
             onClick={onUnlinkVariant}
             className="p-1 rounded-lg hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
-            title={tr('将当前场景移出多版本组（不删除场景）', 'Unlink this scene from variant group')}
+            title={tr('取消平行关联（不删除场景）', 'Unlink parallel version (keeps scene)')}
           >
             <Unlink className="w-3.5 h-3.5" />
           </button>
@@ -302,7 +302,7 @@ export const SceneVariantsBar: React.FC<SceneVariantsBarProps> = ({
       {/* Inline Variant Label Editor */}
       <div className="flex items-center gap-2 text-xs">
         <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
-          {tr('本变体标注：', 'Variant label:')}
+          {tr('平行版本标注：', 'Parallel version label:')}
         </span>
         <input
           value={card.variantLabel ?? ''}

@@ -13,6 +13,7 @@ import {
   Plus,
   Settings,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -44,7 +45,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const { locale, isEn, tr } = useI18n();
   const { toggleSidebar, setSettingsOpen } = useSettings();
-  const { items: inspirations, openQuickCapture } = useInspirations();
+  const { items: inspirations, inspirationTrashRecords, openQuickCapture } = useInspirations();
   const {
     repo,
     addPlotCard,
@@ -52,6 +53,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     addCharacter,
     addWorldEntry,
     addForeshadowing,
+    bookTrashRecords,
   } = useNovelData();
   const {
     setViewMode,
@@ -59,6 +61,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setInspector,
     focusViewItem,
     setVaultModalOpen,
+    setTrashModalOpen,
     notify,
   } = useWorkbenchUI();
 
@@ -75,6 +78,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const data = repo?.data;
   const q = searchQuery.trim().toLowerCase();
+  const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
 
   const entries = useMemo<PaletteEntry[]>(() => {
     if (!repo || !data) return [];
@@ -202,6 +206,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: toggleSidebar,
       },
       {
+        id: 'cmd-trash',
+        label: tr('打开废稿箱', 'Open Trash & Scraps'),
+        hint:
+          totalTrashCount > 0
+            ? tr(`${totalTrashCount} 条废稿`, `${totalTrashCount} items`)
+            : tr('废稿箱', 'Trash'),
+        keywords: '废稿箱 回收站 恢复 还原 trash scraps recycle restore',
+        icon: Trash2,
+        run: () => setTrashModalOpen(true),
+      },
+      {
         id: 'cmd-settings',
         label: tr('打开设置中心', 'Open settings'),
         hint: 'Ctrl+,',
@@ -209,7 +224,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => setSettingsOpen(true),
       },
     ].filter(
-      (c) => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)
+      (c) =>
+        !q ||
+        c.label.toLowerCase().includes(q) ||
+        c.hint.toLowerCase().includes(q) ||
+        ('keywords' in c && typeof c.keywords === 'string' && c.keywords.toLowerCase().includes(q))
     );
 
     const cmdSection = tr('快捷命令', 'Quick commands');
@@ -382,9 +401,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     repo,
     setInspector,
     setSettingsOpen,
+    setTrashModalOpen,
     setVaultModalOpen,
     setViewMode,
     toggleSidebar,
+    totalTrashCount,
     tr,
   ]);
 

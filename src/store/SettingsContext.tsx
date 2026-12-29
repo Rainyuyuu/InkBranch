@@ -13,6 +13,49 @@ export type ThemePreset = 'obsidian-native' | 'paper' | 'modern-light' | 'study-
 export type FontStyle = 'editorial' | 'sans' | 'mono';
 export type RadiusStyle = 'sharp' | 'normal' | 'round';
 export type TimelineDensity = 'line' | 'compact' | 'full';
+export type WebNovelCopyStyle = 'indent-tight' | 'blank-line' | 'indent-blank';
+
+export const WRITING_SIDEBAR_RATIO_MIN = 0.22;
+export const WRITING_SIDEBAR_RATIO_MAX = 0.68;
+export const WRITING_SIDEBAR_RATIO_DEFAULT = 0.5;
+
+export const WRITING_PROMPTER_FONT_SIZE_MIN = 12;
+export const WRITING_PROMPTER_FONT_SIZE_MAX = 20;
+export const WRITING_PROMPTER_FONT_SIZE_DEFAULT = 14;
+
+export const WRITING_DAILY_GOAL_MIN = 200;
+export const WRITING_DAILY_GOAL_MAX = 50000;
+export const WRITING_DAILY_GOAL_DEFAULT = 4000;
+
+export function clampWritingSidebarRatio(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return WRITING_SIDEBAR_RATIO_DEFAULT;
+  }
+  return Math.min(
+    WRITING_SIDEBAR_RATIO_MAX,
+    Math.max(WRITING_SIDEBAR_RATIO_MIN, value)
+  );
+}
+
+export function clampWritingPrompterFontSize(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return WRITING_PROMPTER_FONT_SIZE_DEFAULT;
+  }
+  return Math.min(
+    WRITING_PROMPTER_FONT_SIZE_MAX,
+    Math.max(WRITING_PROMPTER_FONT_SIZE_MIN, Math.round(value))
+  );
+}
+
+export function clampWritingDailyGoal(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return WRITING_DAILY_GOAL_DEFAULT;
+  }
+  return Math.min(
+    WRITING_DAILY_GOAL_MAX,
+    Math.max(WRITING_DAILY_GOAL_MIN, Math.round(value))
+  );
+}
 
 export interface AppSettings {
   language: LanguagePref;
@@ -30,6 +73,16 @@ export interface AppSettings {
   autoSaveDelayMs: number;
   confirmBeforeDiscard: boolean;
   sidebarCollapsed: boolean;
+  writingMaxWidth: number;
+  writingTypewriterMode: boolean;
+  writingAutoIndent: boolean;
+  writingPrompterOpen: boolean;
+  writingSidebarRatio: number;
+  writingPrompterFontSize: number; // 12..20px
+  writingDailyGoal: number; // 200..50000
+  writingShowStatusBar: boolean;
+  webNovelCopyStyle: WebNovelCopyStyle;
+  webNovelNormalizeQuotes: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -48,6 +101,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSaveDelayMs: 200,
   confirmBeforeDiscard: true,
   sidebarCollapsed: false,
+  writingMaxWidth: 760,
+  writingTypewriterMode: false,
+  writingAutoIndent: false,
+  writingPrompterOpen: true,
+  writingSidebarRatio: WRITING_SIDEBAR_RATIO_DEFAULT,
+  writingPrompterFontSize: WRITING_PROMPTER_FONT_SIZE_DEFAULT,
+  writingDailyGoal: WRITING_DAILY_GOAL_DEFAULT,
+  writingShowStatusBar: true,
+  webNovelCopyStyle: 'indent-tight',
+  webNovelNormalizeQuotes: true,
 };
 
 export const THEME_PRESETS: {
@@ -109,6 +172,12 @@ const SETTINGS_KEY = 'inkbranch_settings_v1';
 
 const OBS_NATIVE_INIT_KEY = 'inkbranch_obs_native_v1';
 
+const VALID_WEB_NOVEL_COPY_STYLES = new Set<WebNovelCopyStyle>([
+  'indent-tight',
+  'blank-line',
+  'indent-blank',
+]);
+
 function loadSettings(): AppSettings {
   const isObs = Boolean(getObsidianHost());
   const obsDefault: AppSettings = isObs
@@ -147,6 +216,40 @@ function loadSettings(): AppSettings {
       themePreset: preset,
       defaultStartView: (startView as AppSettings['defaultStartView']) ?? DEFAULT_SETTINGS.defaultStartView,
       defaultSceneSubView: sceneSubView,
+      writingMaxWidth:
+        typeof parsed.writingMaxWidth === 'number' &&
+        Number.isFinite(parsed.writingMaxWidth) &&
+        parsed.writingMaxWidth > 0
+          ? parsed.writingMaxWidth
+          : DEFAULT_SETTINGS.writingMaxWidth,
+      writingTypewriterMode:
+        typeof parsed.writingTypewriterMode === 'boolean'
+          ? parsed.writingTypewriterMode
+          : DEFAULT_SETTINGS.writingTypewriterMode,
+      writingAutoIndent:
+        typeof parsed.writingAutoIndent === 'boolean'
+          ? parsed.writingAutoIndent
+          : DEFAULT_SETTINGS.writingAutoIndent,
+      writingPrompterOpen:
+        typeof parsed.writingPrompterOpen === 'boolean'
+          ? parsed.writingPrompterOpen
+          : DEFAULT_SETTINGS.writingPrompterOpen,
+      writingSidebarRatio: clampWritingSidebarRatio(parsed.writingSidebarRatio),
+      writingPrompterFontSize: clampWritingPrompterFontSize(parsed.writingPrompterFontSize),
+      writingDailyGoal: clampWritingDailyGoal(parsed.writingDailyGoal),
+      writingShowStatusBar:
+        typeof parsed.writingShowStatusBar === 'boolean'
+          ? parsed.writingShowStatusBar
+          : DEFAULT_SETTINGS.writingShowStatusBar,
+      webNovelCopyStyle:
+        typeof parsed.webNovelCopyStyle === 'string' &&
+        VALID_WEB_NOVEL_COPY_STYLES.has(parsed.webNovelCopyStyle as WebNovelCopyStyle)
+          ? (parsed.webNovelCopyStyle as WebNovelCopyStyle)
+          : DEFAULT_SETTINGS.webNovelCopyStyle,
+      webNovelNormalizeQuotes:
+        typeof parsed.webNovelNormalizeQuotes === 'boolean'
+          ? parsed.webNovelNormalizeQuotes
+          : DEFAULT_SETTINGS.webNovelNormalizeQuotes,
     };
   } catch {
     return obsDefault;
@@ -256,7 +359,31 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [settings, isDark]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => ({
+      ...prev,
+      ...patch,
+      ...(patch.writingSidebarRatio !== undefined
+        ? { writingSidebarRatio: clampWritingSidebarRatio(patch.writingSidebarRatio) }
+        : {}),
+      ...(patch.writingPrompterFontSize !== undefined
+        ? {
+            writingPrompterFontSize: clampWritingPrompterFontSize(
+              patch.writingPrompterFontSize
+            ),
+          }
+        : {}),
+      ...(patch.writingDailyGoal !== undefined
+        ? { writingDailyGoal: clampWritingDailyGoal(patch.writingDailyGoal) }
+        : {}),
+      ...(patch.writingShowStatusBar !== undefined
+        ? {
+            writingShowStatusBar:
+              typeof patch.writingShowStatusBar === 'boolean'
+                ? patch.writingShowStatusBar
+                : prev.writingShowStatusBar,
+          }
+        : {}),
+    }));
   }, []);
 
   const resetSettings = useCallback(() => {

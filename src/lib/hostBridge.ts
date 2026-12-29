@@ -1,20 +1,73 @@
 import type {
   InkBranchHostAPI,
   InkBranchInspirationBridge,
+  InkBranchManuscriptBridge,
   ObsidianHostBridge,
 } from '../types/novel';
+import type {
+  BookTrashRecord,
+  ChapterExternalAssetRefs,
+  InkBranchTrashBridge,
+  InspirationTrashRecord,
+} from '../types/trash';
+import { getBrowserManuscriptBridge } from './browserManuscriptBridge';
+import { createIndexedDbVaultAdapter } from './indexedDbVaultAdapter';
+import { ManuscriptMiniGit } from './manuscriptMiniGit';
+import { joinVaultPath, normalizeVaultPath, sanitizeFolderSegment } from './vaultMiniGit';
+import { VaultTrashStore } from './vaultTrash';
 
 interface RegisteredHostBridges {
   api?: InkBranchHostAPI;
   inspirations?: InkBranchInspirationBridge;
   obsidian?: ObsidianHostBridge;
+  manuscript?: InkBranchManuscriptBridge;
+  manuscriptGit?: ManuscriptMiniGit;
+  trash?: InkBranchTrashBridge;
 }
 
 type FlushHandler = () => Promise<void> | void;
 
 let registered: RegisteredHostBridges = {};
 let registeredOwner: symbol | null = null;
+let browserManuscriptGit: ManuscriptMiniGit | null = null;
+let browserTrashBridge: InkBranchTrashBridge | null = null;
 const flushHandlers = new Set<FlushHandler>();
+
+const BROWSER_INSPIRATION_TRASH_DIR = 'InkBranch/inspirations';
+
+function createBrowserTrashBridge(): InkBranchTrashBridge {
+  const store = new VaultTrashStore(createIndexedDbVaultAdapter());
+  return {
+    loadBookTrash: (bookDir: string) => store.loadRecords<BookTrashRecord>(bookDir),
+    saveBookTrash: (bookDir: string, records: BookTrashRecord[]) =>
+      store.saveRecords<BookTrashRecord>(bookDir, records),
+    loadInspirationTrash: () =>
+      store.loadRecords<InspirationTrashRecord>(BROWSER_INSPIRATION_TRASH_DIR),
+    saveInspirationTrash: (records: InspirationTrashRecord[]) =>
+      store.saveRecords<InspirationTrashRecord>(BROWSER_INSPIRATION_TRASH_DIR, records),
+    checkChapterAssetRefs: async (
+      _bookDir: string,
+      chapterId: string,
+      linkedNotePath?: string,
+      manuscriptGitId?: string
+    ): Promise<ChapterExternalAssetRefs> => {
+      const normNotePath = linkedNotePath?.trim()
+        ? normalizeVaultPath(linkedNotePath.trim())
+        : undefined;
+      const effectiveGitId = manuscriptGitId?.trim() || chapterId.trim();
+      return {
+        ...(normNotePath ? { linkedNotePath: normNotePath } : {}),
+        noteExists: false,
+        noteReferencedByBranches: [],
+        manuscriptGitId: effectiveGitId,
+        gitDirExists: false,
+        gitReferencedByBranches: [],
+      };
+    },
+    trashManuscriptFile: async () => false,
+    removeChapterGitDir: async () => false,
+  };
+}
 
 /**
  * 在 Obsidian 插件等宿主环境中注册桥接实例，避免向全局 `window` 对象挂载自定义属性。
@@ -78,6 +131,56 @@ export function getObsidianHost(): ObsidianHostBridge | undefined {
     return window.inkbranchObsidian;
   }
   return undefined;
+}
+
+export function getManuscriptBridge(): InkBranchManuscriptBridge {
+  if (registered.manuscript) return registered.manuscript;
+  return getBrowserManuscriptBridge();
+}
+
+export function getManuscriptGit(): ManuscriptMiniGit {
+  if (registered.manuscriptGit) return registered.manuscriptGit;
+  if (!browserManuscriptGit) {
+    browserManuscriptGit = new ManuscriptMiniGit(createIndexedDbVaultAdapter());
+  }
+  return browserManuscriptGit;
+}
+
+export function getTrashBridge(): InkBranchTrashBridge {
+  if (registered.trash) return registered.trash;
+  if (!browserTrashBridge) {
+    browserTrashBridge = createBrowserTrashBridge();
+  }
+  return browserTrashBridge;
+}
+
+export function resolveBookTrashDir(
+  projectPath: string | null | undefined,
+  bookTitle: string
+): string {
+  const trimmedProjectPath = projectPath?.trim();
+  if (trimmedProjectPath) {
+    return trimmedProjectPath;
+  }
+  return joinVaultPath('InkBranch', sanitizeFolderSegment(bookTitle || '未命名作品'));
+}
+
+export function resolveChapterGitRepoDir(
+  projectPath: string | null | undefined,
+  bookTitle: string,
+  chapterId: string
+): string {
+  const trimmedProjectPath = projectPath?.trim();
+  const safeChapterId = sanitizeFolderSegment(chapterId);
+  if (trimmedProjectPath) {
+    return joinVaultPath(trimmedProjectPath, 'manuscript-git', safeChapterId);
+  }
+  return joinVaultPath(
+    'InkBranch',
+    sanitizeFolderSegment(bookTitle || '未命名作品'),
+    'manuscript-git',
+    safeChapterId
+  );
 }
 
 export function isRunningInObsidian(): boolean {

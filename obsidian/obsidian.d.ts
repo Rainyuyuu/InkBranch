@@ -18,6 +18,7 @@ declare module 'obsidian' {
     mkdir(normalizedPath: string): Promise<void>;
     list(normalizedPath: string): Promise<{ files: string[]; folders: string[] }>;
     remove(normalizedPath: string): Promise<void>;
+    rmdir?(normalizedPath: string, recursive: boolean): Promise<void>;
     rename(normalizedPath: string, normalizedNewPath: string): Promise<void>;
     getResourcePath(normalizedPath: string): string;
   }
@@ -28,9 +29,16 @@ declare module 'obsidian' {
     name: string;
   }
 
+  export interface FileStats {
+    ctime: number;
+    mtime: number;
+    size: number;
+  }
+
   export class TFile extends TAbstractFile {
     basename: string;
     extension: string;
+    stat: FileStats;
   }
 
   export class TFolder extends TAbstractFile {
@@ -45,6 +53,10 @@ declare module 'obsidian' {
     createFolder(path: string): Promise<TFolder>;
     modify(file: TFile, data: string): Promise<void>;
     read(file: TFile): Promise<string>;
+    trash(file: TAbstractFile, system: boolean): Promise<void>;
+    on(name: 'modify', callback: (file: TAbstractFile) => unknown): EventRef;
+    on(name: 'delete', callback: (file: TAbstractFile) => unknown): EventRef;
+    on(name: 'rename', callback: (file: TAbstractFile, oldPath: string) => unknown): EventRef;
   }
 
   export class WorkspaceLeaf {

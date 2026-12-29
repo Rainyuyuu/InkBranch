@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { getPlotStatusLabel, PLOT_STATUS_MAP } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { PlotCard, TimelineAct, TimelineTrack } from '../../types/novel';
+
+const EMPTY_CARDS: PlotCard[] = [];
 
 export interface CanvasBoardModeProps {
   sortedActs: TimelineAct[];
@@ -14,7 +16,7 @@ export interface CanvasBoardModeProps {
   onSelectScene: (sceneId: string) => void;
 }
 
-export const CanvasBoardMode: React.FC<CanvasBoardModeProps> = ({
+const CanvasBoardModeImpl: React.FC<CanvasBoardModeProps> = ({
   sortedActs,
   plotCards,
   trackMap,
@@ -25,13 +27,24 @@ export const CanvasBoardMode: React.FC<CanvasBoardModeProps> = ({
 }) => {
   const { locale, tr } = useI18n();
 
+  const cardsByActId = useMemo(() => {
+    const grouped = new Map<string, PlotCard[]>();
+    for (const card of plotCards) {
+      const list = grouped.get(card.actId);
+      if (list) list.push(card);
+      else grouped.set(card.actId, [card]);
+    }
+    for (const list of grouped.values()) {
+      list.sort((a, b) => a.order - b.order);
+    }
+    return grouped;
+  }, [plotCards]);
+
   return (
     <div className="flex-1 overflow-x-auto p-6">
       <div className="flex gap-5 items-start min-h-full">
         {sortedActs.map((act) => {
-          const cards = plotCards
-            .filter((c) => c.actId === act.id)
-            .sort((a, b) => a.order - b.order);
+          const cards = cardsByActId.get(act.id) ?? EMPTY_CARDS;
 
           return (
             <div
@@ -133,3 +146,6 @@ export const CanvasBoardMode: React.FC<CanvasBoardModeProps> = ({
     </div>
   );
 };
+
+export const CanvasBoardMode = React.memo(CanvasBoardModeImpl);
+CanvasBoardMode.displayName = 'CanvasBoardMode';

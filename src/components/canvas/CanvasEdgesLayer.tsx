@@ -16,9 +16,13 @@ export interface CanvasEdgesLayerProps {
   activeConnectStart: Point2D | null;
   cursorWorld: Point2D | null;
   newEdgeColor: string;
+  worldWidth?: number;
+  worldHeight?: number;
+  /** Changes only while a card or frame is actively dragged so memoized SVG edges track live drag offsets */
+  dragRenderKey?: string | null;
 }
 
-export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
+const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
   plotEdges,
   cardMap,
   getEffectiveCardPos,
@@ -29,14 +33,16 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
   activeConnectStart,
   cursorWorld,
   newEdgeColor,
+  worldWidth = CANVAS_WORLD_W,
+  worldHeight = CANVAS_WORLD_H,
 }) => {
   const { tr } = useI18n();
   const { openContextMenu } = useContextMenu();
 
   return (
     <svg
-      width={CANVAS_WORLD_W}
-      height={CANVAS_WORLD_H}
+      width={worldWidth}
+      height={worldHeight}
       className="absolute inset-0 pointer-events-none overflow-visible"
     >
       <defs>
@@ -171,6 +177,9 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
     </svg>
   );
 };
+
+export const CanvasEdgesLayer = React.memo(CanvasEdgesLayerImpl);
+CanvasEdgesLayer.displayName = 'CanvasEdgesLayer';
 
 export interface CanvasConnectBannerProps {
   sourceTitle: string;

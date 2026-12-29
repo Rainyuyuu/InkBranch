@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -10,6 +10,7 @@ import {
   GitCompare,
   GripVertical,
   Layers,
+  PenLine,
   Plus,
   Trash2,
   X,
@@ -43,6 +44,8 @@ export type SceneDropIndicator = {
 export type ChapterDropIndicator = {
   insertIndex: number;
 } | null;
+
+const CHAPTER_PAGE_SIZE = 60;
 
 interface ChapterListSidebarProps {
   mobileVisible?: boolean;
@@ -84,6 +87,7 @@ interface ChapterListSidebarProps {
   ) => void;
   onDropChapter: (insertIndex: number) => void;
   onCopyChapterBrief: (chap: Chapter) => Promise<void>;
+  onOpenInWriter: (chapterId: string) => void;
   onOpenObsidianDraft: (chap: Chapter) => Promise<void>;
 }
 
@@ -119,12 +123,50 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
   onDropScene,
   onDropChapter,
   onCopyChapterBrief,
+  onOpenInWriter,
   onOpenObsidianDraft,
 }) => {
   const confirm = useConfirm();
   const { tr } = useI18n();
   const { openContextMenu } = useContextMenu();
   const hasObsidianHost = Boolean(getObsidianHost());
+  const [visibleCount, setVisibleCount] = useState(CHAPTER_PAGE_SIZE);
+
+  const selectedChapIdx = useMemo(
+    () => (targetChapter ? chapters.findIndex((c) => c.id === targetChapter.id) : -1),
+    [chapters, targetChapter]
+  );
+
+  const effectiveVisibleCount =
+    selectedChapIdx >= 0
+      ? Math.min(chapters.length, Math.max(visibleCount, selectedChapIdx + 1))
+      : Math.min(chapters.length, visibleCount);
+
+  const displayedChapters = useMemo(
+    () =>
+      chapters.length > effectiveVisibleCount
+        ? chapters.slice(0, effectiveVisibleCount)
+        : chapters,
+    [chapters, effectiveVisibleCount]
+  );
+  const remainingChapters = chapters.length - displayedChapters.length;
+
+  const loadMoreChapters = useCallback(() => {
+    setVisibleCount((prev) =>
+      Math.min(chapters.length, Math.max(prev, effectiveVisibleCount) + CHAPTER_PAGE_SIZE)
+    );
+  }, [chapters.length, effectiveVisibleCount]);
+
+  const handleListScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (remainingChapters <= 0) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 360) {
+        loadMoreChapters();
+      }
+    },
+    [remainingChapters, loadMoreChapters]
+  );
 
   const isDraggingScene = Boolean(dragPayload && dragPayload.kind !== 'chapter');
   const isDraggingChapter = dragPayload?.kind === 'chapter';
@@ -150,6 +192,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
 
   return (
     <div
+      onScroll={handleListScroll}
       className={`${
         mobileVisible ? 'block' : 'hidden md:block'
       } flex-1 overflow-y-auto p-4 sm:p-6 min-w-0`}
@@ -179,7 +222,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
         </div>
       ) : (
         <div className="max-w-4xl mx-auto space-y-4">
-          {chapters.map((chap, chapIdx) => {
+          {displayedChapters.map((chap, chapIdx) => {
             const isSelectedChap = targetChapter?.id === chap.id;
             const isSceneDropChapter = isDraggingScene && sceneDropIndicator?.chapterId === chap.id;
             const showChapDropBefore =
@@ -212,6 +255,16 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                     openContextMenu(
                       e,
                       [
+                        {
+                          label: tr('去写正文（写作工作台）', 'Write prose in Manuscript studio'),
+                          icon: (
+                            <PenLine
+                              className="w-3.5 h-3.5"
+                              style={{ color: 'var(--accent-indigo)' }}
+                            />
+                          ),
+                          onClick: () => onOpenInWriter(chap.id),
+                        },
                         {
                           label: tr('复制整章细纲去写作软件', 'Copy chapter brief for writing'),
                           icon: (
@@ -355,6 +408,25 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         )}
                       </span>
 
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenInWriter(chap.id);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition hover:opacity-90 shadow-xs text-white"
+                        style={{
+                          background: 'var(--accent-indigo)',
+                        }}
+                        title={tr(
+                          '直达原生写作版块撰写本章正文，边看提词边码字',
+                          'Open this chapter in the native Manuscript studio to write prose'
+                        )}
+                      >
+                        <PenLine className="w-3 h-3" />
+                        {tr('去写正文', 'Write prose')}
+                      </button>
+
                       {hasObsidianHost && (
                         <button
                           onClick={(e) => {
@@ -492,9 +564,6 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         const variantMembers = sc.variantGroupId
                           ? (variantGroupMap.get(sc.variantGroupId) ?? [])
                           : [];
-                        const otherChaptersToJoin = chapters.filter(
-                          (otherCh) => !otherCh.sceneIds.includes(sc.id)
-                        );
                         const isBeingDraggedScene =
                           dragPayload?.kind === 'chapter-scene' &&
                           dragPayload.sceneId === sc.id &&
@@ -571,6 +640,13 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                               }}
                               onContextMenu={(e) => {
                                 e.stopPropagation();
+                                const otherChaptersToJoin: Chapter[] = [];
+                                for (const otherCh of chapters) {
+                                  if (!otherCh.sceneIds.includes(sc.id)) {
+                                    otherChaptersToJoin.push(otherCh);
+                                    if (otherChaptersToJoin.length >= 8) break;
+                                  }
+                                }
                                 openContextMenu(
                                   e,
                                   [
@@ -580,7 +656,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       onClick: () => onInspectScene(sc.id),
                                     },
                                     {
-                                      label: tr('新建同场多版（场景变体）', 'Create scene variant'),
+                                      label: tr('派生平行版', 'Fork parallel version'),
                                       icon: <CopyPlus className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
                                       onClick: () => onCreateSceneVariant(sc.id),
                                     },
@@ -588,8 +664,8 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       ? [
                                           {
                                             label: tr(
-                                              `并排对比同场多版（共 ${variantMembers.length} 版）`,
-                                              `Compare scene variants (${variantMembers.length})`
+                                              `平行对比（共 ${variantMembers.length} 版）`,
+                                              `Compare parallel versions (${variantMembers.length})`
                                             ),
                                             icon: (
                                               <GitCompare
@@ -608,7 +684,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                     ...(otherChaptersToJoin.length > 0
                                       ? [
                                           { type: 'divider' as const },
-                                          ...otherChaptersToJoin.slice(0, 8).map((targetCh) => ({
+                                          ...otherChaptersToJoin.map((targetCh) => ({
                                             label: tr(
                                               `同时编入「${targetCh.title}」`,
                                               `Also add to "${targetCh.title}"`
@@ -699,16 +775,16 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                         color: 'var(--accent-amber)',
                                       }}
                                       title={tr(
-                                        `同场多版（共 ${variantMembers.length} 版：${variantMembers
+                                        `平行场景（共 ${variantMembers.length} 版：${variantMembers
                                           .map((m) => m.variantLabel || m.title)
-                                          .join(' / ')}）· 点击并排对比差异`,
-                                        `Scene variants (${variantMembers.length} versions) · Click to compare side-by-side`
+                                          .join(' / ')}）· 点击平行对比`,
+                                        `Parallel versions (${variantMembers.length}) · Click to compare`
                                       )}
                                     >
                                       <GitCompare className="w-2.5 h-2.5" />
                                       {sc.variantLabel
-                                        ? tr(`多版·${sc.variantLabel}`, `Var·${sc.variantLabel}`)
-                                        : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
+                                        ? tr(`平行版·${sc.variantLabel}`, `Parallel·${sc.variantLabel}`)
+                                        : tr(`平行版 ×${variantMembers.length}`, `Parallel ×${variantMembers.length}`)}
                                     </button>
                                   )}
                                   <div className="flex items-center gap-1 ml-auto">
@@ -747,8 +823,8 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                   className="p-1 rounded hover:bg-[var(--accent-indigo-soft)] cursor-pointer"
                                   style={{ color: 'var(--accent-indigo)' }}
                                   title={tr(
-                                    '新建同场多版（同一场戏的其他写法，关联对照）',
-                                    'Create linked scene variant'
+                                    '派生平行版（同一场戏的其他平行版本）',
+                                    'Fork parallel version of this scene'
                                   )}
                                 >
                                   <CopyPlus className="w-3 h-3" />
@@ -831,6 +907,26 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
               </div>
             );
           })}
+
+          {remainingChapters > 0 && (
+            <div className="pt-2 pb-4 flex justify-center">
+              <button
+                type="button"
+                onClick={loadMoreChapters}
+                className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {tr(
+                  `加载更多章节（剩余 ${remainingChapters} 章）`,
+                  `Load more chapters (${remainingChapters} remaining)`
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

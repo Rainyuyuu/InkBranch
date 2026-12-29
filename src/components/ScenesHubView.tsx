@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookMarked,
@@ -16,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { formatSceneOutlineForWriting, isSceneUnassigned } from '../lib/storyAnalytics';
+import { formatSceneOutlineForWriting } from '../lib/storyAnalytics';
 import { PLOT_STATUS_LIST, PLOT_STATUS_MAP } from '../lib/storyConstants';
 import { buildVariantGroupMap } from '../lib/textDiff';
 import { useNovel } from '../store/NovelContext';
@@ -26,6 +26,8 @@ import { useSceneContextMenu } from './ContextMenu';
 import { MentionRichText } from './MentionField';
 import { PlotCanvasView } from './PlotCanvasView';
 import { TimelineView } from './TimelineView';
+
+const SCENE_LIST_PAGE_SIZE = 80;
 
 const STATUS_DOT_COLOR: Record<PlotStatus, { color: string; strike?: boolean }> = {
   idea: { color: 'var(--accent-amber)' },
@@ -45,14 +47,25 @@ const SceneLibraryList: React.FC = () => {
   const [foreOnly, setForeOnly] = useState(false);
   const [variantsOnly, setVariantsOnly] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(SCENE_LIST_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(SCENE_LIST_PAGE_SIZE);
+  }, [search, assignFilter, statusFilter, charFilter, foreOnly, variantsOnly]);
 
   const data = repo?.data;
 
   const actMap = useMemo(() => new Map((data?.acts ?? []).map((a) => [a.id, a])), [data?.acts]);
+  const actIdSet = useMemo(() => new Set((data?.acts ?? []).map((a) => a.id)), [data?.acts]);
+  const sortedActs = useMemo(
+    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
+    [data?.acts]
+  );
   const trackMap = useMemo(
     () => new Map((data?.tracks ?? []).map((t) => [t.id, t])),
     [data?.tracks]
   );
+  const trackIdSet = useMemo(() => new Set((data?.tracks ?? []).map((t) => t.id)), [data?.tracks]);
   const charMap = useMemo(
     () => new Map((data?.characters ?? []).map((c) => [c.id, c])),
     [data?.characters]
@@ -86,12 +99,27 @@ const SceneLibraryList: React.FC = () => {
     return map;
   }, [data?.foreshadowings]);
 
+  const isUnassigned = useCallback(
+    (sc: PlotCard) =>
+      !sc.actId || !sc.trackId || !actIdSet.has(sc.actId) || !trackIdSet.has(sc.trackId),
+    [actIdSet, trackIdSet]
+  );
+
+  const unassignedCount = useMemo(() => {
+    if (!data) return 0;
+    let count = 0;
+    for (const s of data.plotCards) {
+      if (isUnassigned(s)) count += 1;
+    }
+    return count;
+  }, [data, isUnassigned]);
+
   const filteredScenes = useMemo(() => {
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.plotCards
       .filter((sc) => {
-        const unass = isSceneUnassigned(sc, data);
+        const unass = isUnassigned(sc);
         if (assignFilter === 'unassigned' && !unass) return false;
         if (assignFilter === 'assigned' && unass) return false;
         if (statusFilter !== 'all' && sc.status !== statusFilter) return false;
@@ -122,8 +150,8 @@ const SceneLibraryList: React.FC = () => {
           const gb = b.variantGroupId ?? '';
           if (ga !== gb) return ga.localeCompare(gb);
         }
-        const ua = isSceneUnassigned(a, data) ? 0 : 1;
-        const ub = isSceneUnassigned(b, data) ? 0 : 1;
+        const ua = isUnassigned(a) ? 0 : 1;
+        const ub = isUnassigned(b) ? 0 : 1;
         if (ua !== ub) return ua - ub;
         const ao = (actMap.get(a.actId)?.order ?? 999) - (actMap.get(b.actId)?.order ?? 999);
         if (ao !== 0) return ao;
@@ -140,11 +168,35 @@ const SceneLibraryList: React.FC = () => {
     variantGroupMap,
     sceneForeCountMap,
     actMap,
+    isUnassigned,
   ]);
+
+  const displayedScenes = useMemo(
+    () =>
+      filteredScenes.length > visibleCount
+        ? filteredScenes.slice(0, visibleCount)
+        : filteredScenes,
+    [filteredScenes, visibleCount]
+  );
+  const remainingScenes = filteredScenes.length - displayedScenes.length;
+
+  const loadMoreScenes = useCallback(() => {
+    setVisibleCount((prev) => Math.min(filteredScenes.length, prev + SCENE_LIST_PAGE_SIZE));
+  }, [filteredScenes.length]);
+
+  const handleGridScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (remainingScenes <= 0) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 360) {
+        loadMoreScenes();
+      }
+    },
+    [remainingScenes, loadMoreScenes]
+  );
 
   if (!data) return null;
 
-  const unassignedCount = data.plotCards.filter((s) => isSceneUnassigned(s, data)).length;
   const colLabel = data.axisLabels?.columnLabel || tr('卷 / 篇章', 'Act / Volume');
 
   const copyBrief = async (e: React.MouseEvent, sc: PlotCard) => {
@@ -298,18 +350,18 @@ const SceneLibraryList: React.FC = () => {
               border: `1px solid ${variantsOnly ? 'var(--accent-amber)' : 'var(--border-ink)'}`,
             }}
             title={tr(
-              '仅筛选并按组归类显示同场多版场景',
-              'Filter and group scene variants'
+              '仅筛选并按组归类显示平行场景',
+              'Filter and group parallel scenes'
             )}
           >
             <GitCompare className="w-3 h-3" />
-            {tr(`同场多版 (${variantGroupMap.size}组)`, `Variants (${variantGroupMap.size})`)}
+            {tr(`平行场景 (${variantGroupMap.size}组)`, `Parallel (${variantGroupMap.size})`)}
           </button>
         )}
       </div>
 
       {/* Linear / Heptabase De-noised Scene Card Grid */}
-      <div className="flex-1 overflow-y-auto p-5">
+      <div onScroll={handleGridScroll} className="flex-1 overflow-y-auto p-5">
         {filteredScenes.length === 0 ? (
           <div className="max-w-sm mx-auto mt-16 text-center space-y-3">
             <div
@@ -344,9 +396,10 @@ const SceneLibraryList: React.FC = () => {
             </button>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start">
-            {filteredScenes.map((sc) => {
-              const unass = isSceneUnassigned(sc, data);
+            {displayedScenes.map((sc) => {
+              const unass = isUnassigned(sc);
               const act = actMap.get(sc.actId);
               const track = trackMap.get(sc.trackId);
               const chapTitles = sceneChapterMap.get(sc.id) ?? [];
@@ -453,14 +506,14 @@ const SceneLibraryList: React.FC = () => {
                             color: 'var(--accent-amber)',
                           }}
                           title={tr(
-                            `同场多版（${variantMembers.map((m) => m.variantLabel || m.title).join(' / ')}）· 点击并排对比`,
-                            `Scene variants (${variantMembers.length} versions) · Click to compare`
+                            `平行场景（${variantMembers.map((m) => m.variantLabel || m.title).join(' / ')}）· 点击平行对比`,
+                            `Parallel versions (${variantMembers.length}) · Click to compare`
                           )}
                         >
                           <GitCompare className="w-2.5 h-2.5" />
                           {sc.variantLabel
                             ? sc.variantLabel
-                            : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
+                            : tr(`平行版 ×${variantMembers.length}`, `Parallel ×${variantMembers.length}`)}
                         </button>
                       )}
                     </div>
@@ -576,14 +629,11 @@ const SceneLibraryList: React.FC = () => {
                         }}
                       >
                         <option value="">{tr(`排入${colLabel}…`, `Assign to ${colLabel}…`)}</option>
-                        {data.acts
-                          .slice()
-                          .sort((a, b) => a.order - b.order)
-                          .map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.name}
-                            </option>
-                          ))}
+                        {sortedActs.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
                       </select>
                     ) : (
                       <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
@@ -621,6 +671,26 @@ const SceneLibraryList: React.FC = () => {
               );
             })}
           </div>
+          {remainingScenes > 0 && (
+            <div className="pt-5 pb-2 flex justify-center">
+              <button
+                type="button"
+                onClick={loadMoreScenes}
+                className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {tr(
+                  `显示更多场景（剩余 ${remainingScenes} 场）`,
+                  `Show more scenes (${remainingScenes} remaining)`
+                )}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
     </div>
@@ -633,10 +703,18 @@ export const ScenesHubView: React.FC = () => {
   const [poolDrawerOpen, setPoolDrawerOpen] = useState(true);
 
   const data = repo?.data;
+  const actIdSet = useMemo(() => new Set((data?.acts ?? []).map((a) => a.id)), [data?.acts]);
+  const trackIdSet = useMemo(() => new Set((data?.tracks ?? []).map((t) => t.id)), [data?.tracks]);
   const unassignedCount = useMemo(() => {
     if (!data) return 0;
-    return data.plotCards.filter((s) => isSceneUnassigned(s, data)).length;
-  }, [data]);
+    let count = 0;
+    for (const s of data.plotCards) {
+      if (!s.actId || !s.trackId || !actIdSet.has(s.actId) || !trackIdSet.has(s.trackId)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [data, actIdSet, trackIdSet]);
 
   if (!data) return null;
 

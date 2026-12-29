@@ -3,6 +3,7 @@ import { Feather, GitMerge } from 'lucide-react';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { BranchEvaluation } from '../../types/novel';
+import { AutoResizeTextarea } from '../AutoResizeTextarea';
 
 interface BranchNotesPanelProps {
   currentBranch: string;
@@ -109,8 +110,8 @@ export const BranchNotesPanel: React.FC<BranchNotesPanelProps> = ({
             <label className="block text-xs font-serif-editorial font-semibold mb-1.5">
               {tr('备注', 'Notes')}
             </label>
-            <textarea
-              rows={12}
+            <AutoResizeTextarea
+              minRows={10}
               value={ev.authorNote}
               onChange={(e) => {
                 void onUpdateEvaluation(refName, { ...ev, authorNote: e.target.value });
@@ -119,7 +120,7 @@ export const BranchNotesPanel: React.FC<BranchNotesPanelProps> = ({
                 '写下你对这条剧情线的真实想法：哪里写顺了、哪里觉得别扭、哪些桥段舍不得删、和另一版比起来更喜欢什么感觉……',
                 'Write your candid evaluation of this branch: what flows well, what feels off, scenes worth keeping, and how it compares to other versions…'
               )}
-              className="w-full flex-1 px-3.5 py-3 rounded-lg text-sm leading-7 outline-none resize-y font-serif-editorial"
+              className="w-full px-3.5 py-3 rounded-lg text-sm leading-7 outline-none font-serif-editorial"
               style={{
                 background: 'var(--bg-canvas)',
                 border: '1px solid var(--border-ink)',

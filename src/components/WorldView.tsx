@@ -15,11 +15,14 @@ import {
 import { getEntityPresenceByAct } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
-import type { MapPin } from '../types/novel';
+import type { MapPin, PlotCard } from '../types/novel';
+import { AutoResizeTextarea } from './AutoResizeTextarea';
 import { MentionRichText } from './MentionField';
 
 const CAT_COLORS = ['#2B4C7E', '#B84333', '#436E5A', '#A87124', '#735D78', '#2E6F7E'];
 const PIN_COLORS = ['#B84333', '#2B4C7E', '#436E5A', '#A87124', '#735D78'];
+const MAX_VISIBLE_LINKED_PLOTS = 6;
+const EMPTY_PLOTS: PlotCard[] = [];
 
 export const WorldView: React.FC = () => {
   const { tr } = useI18n();
@@ -39,6 +42,7 @@ export const WorldView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [activeMapEntryId, setActiveMapEntryId] = useState<string | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [expandedLinkedIds, setExpandedLinkedIds] = useState<Set<string>>(() => new Set());
   const [draggingPin, setDraggingPin] = useState<{
     id: string;
     x: number;
@@ -52,15 +56,33 @@ export const WorldView: React.FC = () => {
 
   const data = repo?.data;
 
-  const categories = useMemo(() => {
-    if (!data) return [];
-    const seen = new Set<string>();
+  const { categories, categoryCountMap } = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!data) return { categories: [] as string[], categoryCountMap: counts };
     for (const w of data.worldEntries) {
       const cat = w.category.trim();
-      if (cat) seen.add(cat);
+      if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
     }
-    return Array.from(seen);
-  }, [data]);
+    return { categories: Array.from(counts.keys()), categoryCountMap: counts };
+  }, [data?.worldEntries]);
+
+  const worldLinkedPlotsMap = useMemo(() => {
+    const map = new Map<string, PlotCard[]>();
+    if (!data) return map;
+    for (const p of data.plotCards) {
+      if (p.worldIds.length === 0) continue;
+      const wids = p.worldIds.length > 1 ? new Set(p.worldIds) : p.worldIds;
+      for (const wid of wids) {
+        let list = map.get(wid);
+        if (!list) {
+          list = [];
+          map.set(wid, list);
+        }
+        list.push(p);
+      }
+    }
+    return map;
+  }, [data?.plotCards]);
 
   const catColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -384,15 +406,15 @@ export const WorldView: React.FC = () => {
                       />
                     ))}
                   </div>
-                  <textarea
-                    rows={2}
+                  <AutoResizeTextarea
+                    minRows={2}
                     value={selectedPin.note ?? ''}
                     onChange={(e) => updatePin(selectedPin.id, { note: e.target.value })}
                     placeholder={tr(
                       '备注（如：这里发生过什么、地形特点…）',
                       'Notes (e.g. key events, terrain details…)'
                     )}
-                    className="w-full px-2.5 py-1.5 rounded-lg outline-none resize-none"
+                    className="w-full px-2.5 py-1.5 rounded-lg outline-none leading-relaxed"
                     style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
                   />
                   <div>
@@ -618,7 +640,7 @@ export const WorldView: React.FC = () => {
               </button>
               {categories.map((cat) => {
                 const color = catColorMap.get(cat) ?? '#2B4C7E';
-                const count = data.worldEntries.filter((w) => w.category.trim() === cat).length;
+                const count = categoryCountMap.get(cat) ?? 0;
                 const active = catFilter === cat;
                 return (
                   <button
@@ -660,7 +682,13 @@ export const WorldView: React.FC = () => {
                 {filtered.map((entry) => {
                   const catName = entry.category.trim();
                   const color = catColorMap.get(catName) ?? '#2B4C7E';
-                  const linkedPlots = data.plotCards.filter((p) => p.worldIds.includes(entry.id));
+                  const linkedPlots = worldLinkedPlotsMap.get(entry.id) ?? EMPTY_PLOTS;
+                  const isLinkedExpanded = expandedLinkedIds.has(entry.id);
+                  const visibleLinkedPlots =
+                    isLinkedExpanded || linkedPlots.length <= MAX_VISIBLE_LINKED_PLOTS
+                      ? linkedPlots
+                      : linkedPlots.slice(0, MAX_VISIBLE_LINKED_PLOTS);
+                  const hiddenLinkedCount = linkedPlots.length - visibleLinkedPlots.length;
                   const presence = getEntityPresenceByAct('world', entry.id, data);
                   const maxActCount = Math.max(1, ...presence.perAct.map((x) => x.count));
                   const isSelected = inspector?.kind === 'world' && inspector.id === entry.id;
@@ -796,7 +824,7 @@ export const WorldView: React.FC = () => {
 
                       {linkedPlots.length > 0 && (
                         <div className="mt-auto pt-2 border-t flex flex-wrap gap-1.5" style={{ borderColor: 'var(--border-ink)' }}>
-                          {linkedPlots.map((p) => (
+                          {visibleLinkedPlots.map((p) => (
                             <button
                               key={p.id}
                               type="button"
@@ -813,6 +841,50 @@ export const WorldView: React.FC = () => {
                               ↗ {p.title}
                             </button>
                           ))}
+                          {hiddenLinkedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedLinkedIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(entry.id);
+                                  return next;
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition hover:opacity-85"
+                              style={{
+                                background: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }}
+                              title={tr(
+                                `点击展开其余 ${hiddenLinkedCount} 个关联场景`,
+                                `Click to expand ${hiddenLinkedCount} more linked scenes`
+                              )}
+                            >
+                              {tr(`+${hiddenLinkedCount} 场`, `+${hiddenLinkedCount} scenes`)}
+                            </button>
+                          )}
+                          {isLinkedExpanded && linkedPlots.length > MAX_VISIBLE_LINKED_PLOTS && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedLinkedIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.delete(entry.id);
+                                  return next;
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition hover:opacity-85"
+                              style={{
+                                background: 'var(--bg-subtle)',
+                                color: 'var(--text-faint)',
+                              }}
+                            >
+                              {tr('收起', 'Collapse')}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

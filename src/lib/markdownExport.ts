@@ -32,6 +32,7 @@ export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): s
     for (const ch of sortedChapters) {
       lines.push(`### ${ch.title}（${getPlotStatusLabel(ch.status, 'zh')}）`);
       if (ch.notes) lines.push(`> 备注：${ch.notes}`);
+      if (ch.hook && ch.hook.trim()) lines.push(`> 补充备注：${ch.hook.trim()}`);
       if (ch.sceneIds.length === 0) {
         lines.push('- _尚未编入场景_');
       } else {
@@ -39,12 +40,19 @@ export function generateOutlineMarkdown(data: NovelData, branchName = 'main'): s
           const sc = sceneMap.get(sid);
           if (sc) {
             lines.push(`${idx + 1}. **${sc.title}**${sc.timeLabel ? `（${sc.timeLabel}）` : ''}：${sc.summary || '—'}`);
+            const dir = ch.sceneDirectives?.[sid];
+            if (dir?.note?.trim()) {
+              lines.push(`   - 备注：${dir.note.trim()}`);
+            }
+            if (dir?.transitionOut?.trim()) {
+              lines.push(`   - 场间转场：${dir.transitionOut.trim()}`);
+            }
           }
         });
       }
       if (ch.draft && ch.draft.trim()) {
         lines.push('');
-        lines.push('#### 章节草稿 / 细纲');
+        lines.push('#### 关键台词 / 片段摘录');
         lines.push('');
         lines.push(ch.draft.trim());
       }

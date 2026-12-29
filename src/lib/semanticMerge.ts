@@ -1,4 +1,4 @@
-import type { AxisLabels, NovelData, StoryMeta } from '../types/novel';
+import type { AxisLabels, Chapter, NovelData, StoryMeta } from '../types/novel';
 import { validateAndNormalizeNovelData } from './novelSchema';
 
 export interface MergeConflictItem {
@@ -103,6 +103,139 @@ function mergeArrayById<T extends { id: string }>(
   return result;
 }
 
+function stripChapterCheckedBeatKeys(ch: Chapter): Omit<Chapter, 'checkedBeatKeys'> {
+  const { checkedBeatKeys: _ignored, ...rest } = ch;
+  return rest;
+}
+
+function mergeCheckedBeatKeys(
+  baseKeys: string[] | undefined,
+  oursKeys: string[] | undefined,
+  theirsKeys: string[] | undefined
+): string[] | undefined {
+  const baseSet = new Set(baseKeys ?? []);
+  const oursList = oursKeys ?? [];
+  const theirsList = theirsKeys ?? [];
+  const oursSet = new Set(oursList);
+  const theirsSet = new Set(theirsList);
+
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const add = (key: string) => {
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(key);
+    }
+  };
+
+  for (const key of oursList) {
+    if (!baseSet.has(key) || theirsSet.has(key)) {
+      add(key);
+    }
+  }
+  for (const key of theirsList) {
+    if (!baseSet.has(key) || oursSet.has(key)) {
+      add(key);
+    }
+  }
+
+  return merged.length > 0 ? merged : undefined;
+}
+
+/**
+ * 章节 3-way 合并：
+ * - 将写作打勾状态 `checkedBeatKeys` 从实质内容冲突检测中剥离，避免勾选桥段引发误报冲突；
+ * - 无论采用哪一方的章节结构，均对 `checkedBeatKeys` 做 3-way 集合合并并保留。
+ */
+function mergeChaptersById(
+  section: string,
+  base: Chapter[],
+  ours: Chapter[],
+  theirs: Chapter[],
+  conflicts: MergeConflictItem[],
+  preferTheirsOnConflict = false
+): Chapter[] {
+  const baseMap = new Map(base.map((x) => [x.id, x]));
+  const theirsMap = new Map(theirs.map((x) => [x.id, x]));
+
+  const result: Chapter[] = [];
+  const seen = new Set<string>();
+
+  const attachMergedBeats = (
+    chosen: Chapter,
+    bItem: Chapter | undefined,
+    oItem: Chapter | undefined,
+    tItem: Chapter | undefined
+  ): Chapter => {
+    const mergedKeys = mergeCheckedBeatKeys(
+      bItem?.checkedBeatKeys,
+      oItem?.checkedBeatKeys,
+      tItem?.checkedBeatKeys
+    );
+    const { checkedBeatKeys: _drop, ...core } = chosen;
+    return mergedKeys ? { ...core, checkedBeatKeys: mergedKeys } : core;
+  };
+
+  for (const oItem of ours) {
+    seen.add(oItem.id);
+    const bItem = baseMap.get(oItem.id);
+    const tItem = theirsMap.get(oItem.id);
+    const bCoreStr = bItem ? JSON.stringify(stripChapterCheckedBeatKeys(bItem)) : undefined;
+    const oCoreStr = JSON.stringify(stripChapterCheckedBeatKeys(oItem));
+
+    if (!tItem) {
+      if (!bCoreStr) {
+        result.push(oItem);
+      } else if (oCoreStr !== bCoreStr) {
+        conflicts.push({
+          section,
+          id: oItem.id,
+          label: getItemLabel(oItem, oItem.id),
+        });
+        result.push(oItem);
+      }
+    } else {
+      const tCoreStr = JSON.stringify(stripChapterCheckedBeatKeys(tItem));
+      if (oCoreStr === tCoreStr) {
+        result.push(attachMergedBeats(oItem, bItem, oItem, tItem));
+      } else if (bCoreStr && oCoreStr === bCoreStr) {
+        result.push(attachMergedBeats(tItem, bItem, oItem, tItem));
+      } else if (bCoreStr && tCoreStr === bCoreStr) {
+        result.push(attachMergedBeats(oItem, bItem, oItem, tItem));
+      } else {
+        conflicts.push({
+          section,
+          id: oItem.id,
+          label: getItemLabel(oItem, oItem.id),
+        });
+        result.push(
+          attachMergedBeats(preferTheirsOnConflict ? tItem : oItem, bItem, oItem, tItem)
+        );
+      }
+    }
+  }
+
+  for (const tItem of theirs) {
+    if (!seen.has(tItem.id)) {
+      const bItem = baseMap.get(tItem.id);
+      const bCoreStr = bItem ? JSON.stringify(stripChapterCheckedBeatKeys(bItem)) : undefined;
+      const tCoreStr = JSON.stringify(stripChapterCheckedBeatKeys(tItem));
+      if (!bCoreStr) {
+        result.push(tItem);
+      } else if (tCoreStr !== bCoreStr) {
+        conflicts.push({
+          section,
+          id: tItem.id,
+          label: getItemLabel(tItem, tItem.id),
+        });
+        result.push(tItem);
+      }
+    }
+  }
+
+  return result;
+}
+
 function mergeMeta(base: StoryMeta, ours: StoryMeta, theirs: StoryMeta): StoryMeta {
   const pick = <K extends keyof StoryMeta>(key: K): StoryMeta[K] => {
     if (ours[key] === theirs[key]) return ours[key];
@@ -172,7 +305,7 @@ export function semanticMergeNovelData(
       conflicts,
       preferTheirs
     ),
-    chapters: mergeArrayById(
+    chapters: mergeChaptersById(
       '章节',
       base.chapters ?? [],
       ours.chapters ?? [],

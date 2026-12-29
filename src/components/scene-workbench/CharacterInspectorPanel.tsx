@@ -4,6 +4,7 @@ import { getCharacterStateTimeline } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 import { isExternalImageUrl } from '../../types/inspiration';
 import type { Character, NovelData } from '../../types/novel';
+import { AutoResizeTextarea } from '../AutoResizeTextarea';
 import { useConfirm } from '../ConfirmDialog';
 import { MentionTextarea } from '../MentionField';
 import { SmartImage } from '../SmartImage';
@@ -380,15 +381,15 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
               'Fate in this branch (for cross-branch comparison)'
             )}
           </label>
-          <textarea
-            rows={2}
+          <AutoResizeTextarea
+            minRows={2}
             value={ch.fateInBranch}
             onChange={(e) => onUpdateCharacter(ch.id, { fateInBranch: e.target.value })}
             placeholder={tr(
               '记录该角色在当前分支的最终命运或关键转变…',
               'Record this character’s ending or turning point in the current branch...'
             )}
-            className="w-full px-2.5 py-1.5 rounded-lg outline-none resize-y"
+            className="w-full px-2.5 py-1.5 rounded-lg outline-none leading-relaxed"
             style={inputStyle}
           />
         </div>
@@ -465,7 +466,7 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
               '人物背景、性格特点、说话风格…',
               'Background, personality traits, voice...'
             )}
-            className="w-full px-2.5 py-1.5 rounded-lg outline-none resize-y leading-relaxed"
+            className="w-full px-2.5 py-1.5 rounded-lg outline-none leading-relaxed"
             style={inputStyle}
           />
         </div>
@@ -482,7 +483,7 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
               '随手记下对这个角色的想法、灵感、纠结的地方或后续安排…',
               'Jot down character ideas, open questions, or future plans...'
             )}
-            className="w-full px-2.5 py-2 rounded-lg outline-none resize-y leading-relaxed"
+            className="w-full px-2.5 py-2 rounded-lg outline-none leading-relaxed"
             style={inputStyle}
           />
         </div>

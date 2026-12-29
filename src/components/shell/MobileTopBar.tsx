@@ -6,6 +6,7 @@ import {
   Redo2,
   Search,
   Sparkles,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
@@ -25,7 +26,7 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
   onOpenSearch,
 }) => {
   const { locale, tr } = useI18n();
-  const { openQuickCapture } = useInspirations();
+  const { inspirationTrashRecords, openQuickCapture } = useInspirations();
   const {
     repo,
     switchingBranch,
@@ -36,10 +37,13 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
     canRedo,
     undo,
     redo,
+    bookTrashRecords,
   } = useNovelData();
-  const { setViewMode, setVaultModalOpen } = useWorkbenchUI();
+  const { setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;
+
+  const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
 
   return (
     <div
@@ -131,6 +135,34 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
           aria-label={tr('全局搜索', 'Search')}
         >
           <Search className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTrashModalOpen(true)}
+          className="relative p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+          style={{
+            color: totalTrashCount > 0 ? 'var(--accent-amber)' : 'var(--text-muted)',
+          }}
+          title={
+            totalTrashCount > 0
+              ? tr(`废稿箱（${totalTrashCount} 条）`, `Trash & Scraps (${totalTrashCount})`)
+              : tr('废稿箱', 'Trash & Scraps')
+          }
+          aria-label={tr('废稿箱', 'Trash & Scraps')}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          {totalTrashCount > 0 && (
+            <span
+              className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full flex items-center justify-center text-[9px] font-mono-code font-medium leading-none"
+              style={{
+                background: 'color-mix(in srgb, var(--accent-amber) 18%, var(--bg-surface))',
+                color: 'var(--accent-amber)',
+                border: '1px solid var(--border-ink)',
+              }}
+            >
+              {totalTrashCount > 99 ? '99+' : totalTrashCount}
+            </span>
+          )}
         </button>
         <button
           type="button"

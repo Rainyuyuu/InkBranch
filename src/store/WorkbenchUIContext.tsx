@@ -10,10 +10,16 @@ import React, {
 import { useSettings } from './SettingsContext';
 import type { InspectorTarget, SceneSubView, ViewMode } from '../types/novel';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: number;
   text: string;
   tone: 'info' | 'success' | 'error';
+  action?: ToastAction;
 }
 
 export interface WhatIfSeed {
@@ -31,6 +37,8 @@ export interface WorkbenchUIActionsValue {
   setViewMode: (v: ViewMode) => void;
   setSceneSubView: (v: SceneSubView) => void;
   openScenesView: (sub?: SceneSubView) => void;
+  setActiveWriteChapterId: (chapterId: string | null) => void;
+  openChapterInWriter: (chapterId: string) => void;
   setInspector: React.Dispatch<React.SetStateAction<InspectorTarget>>;
   jumpToEntityFromScene: (
     target: Exclude<InspectorTarget, null | { kind: 'plot'; id: string }>,
@@ -40,9 +48,10 @@ export interface WorkbenchUIActionsValue {
   clearReturnScene: () => void;
   focusViewItem: (kind: 'inspiration' | 'foreshadowing', id: string) => void;
   clearFocusedItem: () => void;
-  notify: (text: string, tone?: ToastMessage['tone']) => void;
+  notify: (text: string, tone?: ToastMessage['tone'], action?: ToastAction) => void;
   dismissToast: () => void;
   setVaultModalOpen: (open: boolean) => void;
+  setTrashModalOpen: (open: boolean) => void;
   openWhatIfModal: (title: string, suggestedBranch: string) => void;
   closeWhatIfModal: () => void;
   openVariantCompare: (groupId: string, leftId?: string, rightId?: string) => void;
@@ -58,11 +67,13 @@ export interface FocusedViewItem {
 export interface WorkbenchUIContextValue extends WorkbenchUIActionsValue {
   viewMode: ViewMode;
   sceneSubView: SceneSubView;
+  activeWriteChapterId: string | null;
   inspector: InspectorTarget;
   returnToSceneId: string | null;
   focusedItem: FocusedViewItem | null;
   toast: ToastMessage | null;
   vaultModalOpen: boolean;
+  trashModalOpen: boolean;
   whatIfSeed: WhatIfSeed | null;
   variantCompare: VariantCompareState | null;
 }
@@ -78,11 +89,13 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [sceneSubView, setSceneSubView] = useState<SceneSubView>(
     () => settings.defaultSceneSubView || 'timeline'
   );
+  const [activeWriteChapterId, setActiveWriteChapterId] = useState<string | null>(null);
   const [inspector, setInspectorState] = useState<InspectorTarget>(null);
   const [returnToSceneId, setReturnToSceneId] = useState<string | null>(null);
   const [focusedItem, setFocusedItem] = useState<FocusedViewItem | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [whatIfSeed, setWhatIfSeed] = useState<WhatIfSeed | null>(null);
   const [variantCompare, setVariantCompare] = useState<VariantCompareState | null>(null);
 
@@ -141,6 +154,11 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (sub) setSceneSubView(sub);
   }, []);
 
+  const openChapterInWriter = useCallback((chapterId: string) => {
+    setActiveWriteChapterId(chapterId);
+    setViewMode('write');
+  }, []);
+
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -149,21 +167,24 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setToast(null);
   }, []);
 
-  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    toastSeqRef.current += 1;
-    const id = Date.now() * 1000 + (toastSeqRef.current % 1000);
-    setToast({ id, text, tone });
-    // 错误提示停留更久（12 秒），用户也可随时手动点关闭，避免来不及看清原因
-    const duration = tone === 'error' ? 12000 : 3400;
-    toastTimerRef.current = window.setTimeout(() => {
-      toastTimerRef.current = null;
-      setToast((cur) => (cur?.id === id ? null : cur));
-    }, duration);
-  }, []);
+  const notify = useCallback(
+    (text: string, tone: ToastMessage['tone'] = 'info', action?: ToastAction) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      toastSeqRef.current += 1;
+      const id = Date.now() * 1000 + (toastSeqRef.current % 1000);
+      setToast({ id, text, tone, action });
+      // 错误提示停留更久（12 秒），带快捷操作按钮时延长至 5 秒方便用户点击
+      const duration = tone === 'error' ? 12000 : action ? 5000 : 3400;
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast((cur) => (cur?.id === id ? null : cur));
+      }, duration);
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -199,6 +220,8 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setViewMode,
       setSceneSubView,
       openScenesView,
+      setActiveWriteChapterId,
+      openChapterInWriter,
       setInspector,
       jumpToEntityFromScene,
       returnToPreviousScene,
@@ -208,6 +231,7 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       notify,
       dismissToast,
       setVaultModalOpen,
+      setTrashModalOpen,
       openWhatIfModal,
       closeWhatIfModal,
       openVariantCompare,
@@ -215,6 +239,7 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }),
     [
       openScenesView,
+      openChapterInWriter,
       setInspector,
       jumpToEntityFromScene,
       returnToPreviousScene,
@@ -237,6 +262,9 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       sceneSubView,
       setSceneSubView,
       openScenesView,
+      activeWriteChapterId,
+      setActiveWriteChapterId,
+      openChapterInWriter,
       inspector,
       setInspector,
       returnToSceneId,
@@ -251,6 +279,8 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       dismissToast,
       vaultModalOpen,
       setVaultModalOpen,
+      trashModalOpen,
+      setTrashModalOpen,
       whatIfSeed,
       openWhatIfModal,
       closeWhatIfModal,
@@ -262,6 +292,8 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       viewMode,
       sceneSubView,
       openScenesView,
+      activeWriteChapterId,
+      openChapterInWriter,
       inspector,
       setInspector,
       returnToSceneId,
@@ -275,6 +307,7 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       notify,
       dismissToast,
       vaultModalOpen,
+      trashModalOpen,
       whatIfSeed,
       openWhatIfModal,
       closeWhatIfModal,

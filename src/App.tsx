@@ -22,8 +22,10 @@ import { ObsidianTopBar } from './components/shell/ObsidianTopBar';
 import { WelcomeScreen } from './components/shell/WelcomeScreen';
 import { WhatIfModal } from './components/shell/WhatIfModal';
 import { WorkspaceSidebar } from './components/shell/WorkspaceSidebar';
+import { TrashWorkbenchModal } from './components/TrashWorkbenchModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 import { WorldView } from './components/WorldView';
+import { WritingView } from './components/WritingView';
 import { isObsidianViewActive, isRunningInObsidian } from './lib/hostBridge';
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
 import { NovelProvider, useNovelData, useWorkbenchUI } from './store/NovelContext';
@@ -49,6 +51,18 @@ const ToastBanner: React.FC = () => {
       }}
     >
       <span className="leading-relaxed break-words">{toast.text}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onClick();
+            dismissToast();
+          }}
+          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/20 hover:bg-white/30 text-white cursor-pointer shrink-0 whitespace-nowrap transition"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={dismissToast}
@@ -74,6 +88,8 @@ const WorkbenchShell: React.FC = () => {
     setInspector,
     vaultModalOpen,
     setVaultModalOpen,
+    trashModalOpen,
+    setTrashModalOpen,
     whatIfSeed,
     closeWhatIfModal,
     variantCompare,
@@ -91,11 +107,11 @@ const WorkbenchShell: React.FC = () => {
   const isObsidian = isRunningInObsidian();
   const collapsed = !isCompact && settings.sidebarCollapsed;
 
-  // Responsive container width detection (< 880px in Obsidian, < 768px in standalone desktop)
+  // Responsive container width detection (< 940px in Obsidian, < 768px in standalone desktop)
   useEffect(() => {
     const el = shellRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const threshold = isObsidian ? 880 : 768;
+    const threshold = isObsidian ? 940 : 768;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect?.width ?? window.innerWidth;
       setIsCompact(w < threshold);
@@ -150,11 +166,15 @@ const WorkbenchShell: React.FC = () => {
         e.preventDefault();
         setCommitModalOpen(true);
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === 's') {
-        // Ctrl+S 符合写作者直觉：立即落盘并轻提示“已自动保存”，不再弹出里程碑弹窗打断心流
+        // Ctrl+S 符合写作者直觉：若当前视图（如写作区）接管了保存，则由其统一落盘并提示，避免重复 toast
         e.preventDefault();
-        void flushSaveNow().then(() => {
-          notify(tr('当前改动已自动保存', 'Changes saved automatically'), 'success');
-        });
+        const viewSaveEvent = new CustomEvent('inkbranch:view-save', { cancelable: true });
+        window.dispatchEvent(viewSaveEvent);
+        if (!viewSaveEvent.defaultPrevented) {
+          void flushSaveNow().then(() => {
+            notify(tr('当前改动已自动保存', 'Changes saved automatically'), 'success');
+          });
+        }
       } else if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
@@ -174,7 +194,7 @@ const WorkbenchShell: React.FC = () => {
       ) {
         e.preventDefault();
         redo();
-      } else if (mod && e.key >= '1' && e.key <= '7') {
+      } else if (mod && e.key >= '1' && e.key <= '8') {
         const idx = Number(e.key) - 1;
         if (NAV_ITEMS[idx]) {
           e.preventDefault();
@@ -200,6 +220,9 @@ const WorkbenchShell: React.FC = () => {
         } else if (variantCompare) {
           e.preventDefault();
           closeVariantCompare();
+        } else if (trashModalOpen) {
+          e.preventDefault();
+          setTrashModalOpen(false);
         } else if (settingsOpen) {
           e.preventDefault();
           setSettingsOpen(false);
@@ -212,6 +235,12 @@ const WorkbenchShell: React.FC = () => {
         } else if (inspector) {
           e.preventDefault();
           setInspector(null);
+        } else {
+          const viewEscEvent = new CustomEvent('inkbranch:view-escape', { cancelable: true });
+          window.dispatchEvent(viewEscEvent);
+          if (viewEscEvent.defaultPrevented) {
+            e.preventDefault();
+          }
         }
       }
     };
@@ -234,11 +263,13 @@ const WorkbenchShell: React.FC = () => {
     searchOpen,
     setInspector,
     setSettingsOpen,
+    setTrashModalOpen,
     setVaultModalOpen,
     setViewMode,
     settingsOpen,
     toggleSidebar,
     tr,
+    trashModalOpen,
     undo,
     variantCompare,
     vaultModalOpen,
@@ -365,15 +396,16 @@ const WorkbenchShell: React.FC = () => {
           }`}
         >
           <div
-            className={`flex-1 min-w-0 flex overflow-hidden relative ${
+            className={`h-full flex-1 min-w-0 min-h-0 flex overflow-hidden relative ${
               isObsidian || isCompact ? 'rounded-none border-0' : 'workspace-frame rounded-2xl'
             }`}
             style={{ background: 'var(--bg-surface)' }}
           >
-            <main className="flex-1 min-w-0 overflow-hidden">
+            <main className="h-full flex-1 min-w-0 min-h-0 overflow-hidden">
               {viewMode === 'inspirations' && <InspirationsView />}
               {viewMode === 'scenes' && <ScenesHubView />}
               {viewMode === 'chapters' && <ChaptersView />}
+              {viewMode === 'write' && <WritingView />}
               {viewMode === 'characters' && <CharactersView />}
               {viewMode === 'world' && <WorldView />}
               {viewMode === 'foreshadowing' && <ForeshadowingView />}
@@ -390,6 +422,7 @@ const WorkbenchShell: React.FC = () => {
         <CommitModal open={commitModalOpen} onClose={() => setCommitModalOpen(false)} />
         <WhatIfModal />
         <VaultSwitcherModal />
+        <TrashWorkbenchModal />
         <SettingsModal />
         <CommandPalette
           open={searchOpen}

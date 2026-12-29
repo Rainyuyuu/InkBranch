@@ -1,10 +1,10 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FolderPlus, Link2, Maximize2, Plus, Wand2 } from 'lucide-react';
 import { buildVariantGroupMap } from '../lib/textDiff';
 import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
-import type { PlotCard } from '../types/novel';
+import type { PlotCard, PlotEdge } from '../types/novel';
 import { useContextMenu, useSceneContextMenu } from './ContextMenu';
 import { CanvasBoardMode } from './canvas/CanvasBoardMode';
 import { CanvasCardNode } from './canvas/CanvasCardNode';
@@ -15,9 +15,11 @@ import {
 } from './canvas/CanvasEdgesLayer';
 import { CanvasFramesLayer } from './canvas/CanvasFramesLayer';
 import {
-  CANVAS_WORLD_H,
-  CANVAS_WORLD_W,
+  CANVAS_VIEWPORT_BUFFER,
   computeAutoLayout,
+  computeDynamicCanvasBounds,
+  computeVisibleWorldRect,
+  isCardInWorldRect,
 } from './canvas/canvasGeometry';
 import {
   CanvasFloatingDocks,
@@ -53,6 +55,10 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   const [newEdgeColor, setNewEdgeColor] = useState('#2B4C7E');
   const [newEdgeDashed, setNewEdgeDashed] = useState(false);
   const [filterCharId, setFilterCharId] = useState<string>('all');
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 800,
+  });
 
   const data = repo?.data;
   const colLabel = data?.axisLabels?.columnLabel || tr('卷 / 篇章', 'Act / Chapter');
@@ -134,6 +140,131 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   const sortedActs = useMemo(
     () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
     [data?.acts]
+  );
+
+  // Observe canvas viewport dimensions for viewport culling
+  const hasData = Boolean(data);
+  useEffect(() => {
+    if (!hasData || subMode !== 'canvas') return;
+    const el = interaction.canvasRef.current;
+    if (!el) return;
+
+    const updateSize = (w: number, h: number) => {
+      const nextW = Math.round(w);
+      const nextH = Math.round(h);
+      if (nextW <= 0 || nextH <= 0) return;
+      setViewportSize((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+      );
+    };
+
+    const rect = el.getBoundingClientRect();
+    updateSize(rect.width, rect.height);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr) {
+        updateSize(cr.width, cr.height);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasData, interaction.canvasRef, subMode]);
+
+  // Dynamic world dimensions expanded beyond all cards/frames + 800px padding
+  const worldBounds = useMemo(
+    () => computeDynamicCanvasBounds(data?.plotCards ?? [], data?.canvasFrames ?? []),
+    [data?.canvasFrames, data?.plotCards]
+  );
+
+  // Visible world rectangle expanded by 420px buffer on all sides
+  const visibleWorldRect = useMemo(
+    () =>
+      computeVisibleWorldRect(
+        interaction.pan,
+        interaction.zoom,
+        viewportSize.width,
+        viewportSize.height,
+        CANVAS_VIEWPORT_BUFFER
+      ),
+    [interaction.pan, interaction.zoom, viewportSize.height, viewportSize.width]
+  );
+
+  // Always keep interactive/selected cards mounted regardless of viewport bounds
+  const draggingCardId = interaction.draggingCard?.id ?? null;
+  const draggingFrameMoveMembers =
+    interaction.draggingFrame?.mode === 'move'
+      ? interaction.draggingFrame.memberOrigPositions
+      : null;
+  const inspectedPlotId = inspector?.kind === 'plot' ? inspector.id : null;
+
+  const pinnedCardIds = useMemo(() => {
+    const pinned = new Set<string>();
+    if (draggingCardId) pinned.add(draggingCardId);
+    if (draggingFrameMoveMembers) {
+      for (const m of draggingFrameMoveMembers) {
+        pinned.add(m.id);
+      }
+    }
+    if (interaction.connectSourceId) pinned.add(interaction.connectSourceId);
+    if (interaction.hoverTargetCardId) pinned.add(interaction.hoverTargetCardId);
+    if (inspectedPlotId) pinned.add(inspectedPlotId);
+    return pinned;
+  }, [
+    draggingCardId,
+    draggingFrameMoveMembers,
+    inspectedPlotId,
+    interaction.connectSourceId,
+    interaction.hoverTargetCardId,
+  ]);
+
+  const visibleCards = useMemo(() => {
+    const cards = data?.plotCards ?? [];
+    if (cards.length === 0) return cards;
+    return cards.filter(
+      (card) => pinnedCardIds.has(card.id) || isCardInWorldRect(card.position, visibleWorldRect)
+    );
+  }, [data?.plotCards, pinnedCardIds, visibleWorldRect]);
+
+  const prevVisibleEdgesRef = useRef<PlotEdge[]>([]);
+  const visibleEdges = useMemo(() => {
+    const edges = data?.plotEdges ?? [];
+    const next = edges.filter((edge) => {
+      const src = cardMap.get(edge.sourceId);
+      const dst = cardMap.get(edge.targetId);
+      if (!src || !dst) return false;
+      if (
+        edge.id === interaction.selectedEdgeId ||
+        pinnedCardIds.has(edge.sourceId) ||
+        pinnedCardIds.has(edge.targetId)
+      ) {
+        return true;
+      }
+      return (
+        isCardInWorldRect(src.position, visibleWorldRect) ||
+        isCardInWorldRect(dst.position, visibleWorldRect)
+      );
+    });
+    const prev = prevVisibleEdgesRef.current;
+    if (prev.length === next.length && next.every((e, i) => e === prev[i])) {
+      return prev;
+    }
+    prevVisibleEdgesRef.current = next;
+    return next;
+  }, [cardMap, data?.plotEdges, interaction.selectedEdgeId, pinnedCardIds, visibleWorldRect]);
+
+  const dragRenderKey = interaction.draggingCard
+    ? `c:${interaction.draggingCard.id}:${interaction.draggingCard.dx},${interaction.draggingCard.dy}`
+    : interaction.draggingFrame && interaction.draggingFrame.mode === 'move'
+      ? `f:${interaction.draggingFrame.id}:${interaction.draggingFrame.dx},${interaction.draggingFrame.dy}`
+      : null;
+
+  const handleAddSceneInAct = useCallback(
+    (actId: string) => {
+      addPlotCard({ actId });
+    },
+    [addPlotCard]
   );
 
   if (!data) return null;
@@ -327,8 +458,8 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
             style={{
               transform: `translate3d(${interaction.pan.x}px, ${interaction.pan.y}px, 0) scale(${interaction.zoom})`,
               willChange: 'transform',
-              width: CANVAS_WORLD_W,
-              height: CANVAS_WORLD_H,
+              width: worldBounds.width,
+              height: worldBounds.height,
             }}
           >
             {/* Group Frames Layer */}
@@ -343,9 +474,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               onFrameResizePointerDown={interaction.handleFrameResizePointerDown}
             />
 
-            {/* SVG Edges Layer */}
+            {/* SVG Edges Layer (Viewport-culled & React.memo) */}
             <CanvasEdgesLayer
-              plotEdges={data.plotEdges}
+              plotEdges={visibleEdges}
               cardMap={cardMap}
               getEffectiveCardPos={interaction.getEffectiveCardPos}
               selectedEdgeId={interaction.selectedEdgeId}
@@ -355,10 +486,13 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               activeConnectStart={interaction.activeConnectStart}
               cursorWorld={interaction.cursorWorld}
               newEdgeColor={newEdgeColor}
+              worldWidth={worldBounds.width}
+              worldHeight={worldBounds.height}
+              dragRenderKey={dragRenderKey}
             />
 
-            {/* Draggable Scene Cards (React.memo) */}
-            {data.plotCards.map((card) => {
+            {/* Draggable Scene Cards (Viewport-culled & React.memo) */}
+            {visibleCards.map((card) => {
               const track = trackMap.get(card.trackId);
               const act = actMap.get(card.actId);
               const effPos = interaction.getEffectiveCardPos(card);
@@ -410,7 +544,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
           trackMap={trackMap}
           colLabel={colLabel}
           selectedPlotId={inspector?.kind === 'plot' ? inspector.id : null}
-          onAddSceneInAct={(actId) => addPlotCard({ actId })}
+          onAddSceneInAct={handleAddSceneInAct}
           onSelectScene={handleInspectPlot}
         />
       )}

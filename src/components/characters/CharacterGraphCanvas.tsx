@@ -15,6 +15,7 @@ import {
   findCardAtWorldPoint,
   type PinchAnchor,
 } from '../../lib/canvasTouch';
+import { getStoryAnalyticsIndex } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, CharacterRelation, NovelData, Point2D } from '../../types/novel';
 import { useConfirm } from '../ConfirmDialog';
@@ -103,6 +104,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   }, [connectSourceId]);
 
   const selectedRel = data.relations.find((r) => r.id === selectedRelId) ?? null;
+  const { charAppearanceCountMap } = getStoryAnalyticsIndex(data);
 
   const clientToGraphRel = (clientX: number, clientY: number): Point2D => {
     const rect = graphRef.current?.getBoundingClientRect();
@@ -567,9 +569,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               connectSourceId !== null &&
               connectSourceId !== ch.id &&
               hoverTargetCharId === ch.id;
-            const appearanceCount = data.plotCards.filter((p) =>
-              p.characterIds.includes(ch.id)
-            ).length;
+            const appearanceCount = charAppearanceCountMap.get(ch.id) ?? 0;
             const nodePos = getEffectiveCharPos(ch);
             const portTitle = tr('按住拖到另一角色建立关系', 'Drag to another character to link');
 

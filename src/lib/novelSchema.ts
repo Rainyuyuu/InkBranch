@@ -1,4 +1,4 @@
-import type { NovelData } from '../types/novel';
+import type { Chapter, ChapterSceneDirective, NovelData } from '../types/novel';
 
 /**
  * 所有 NovelData 顶层字段清单（用于合并完整性校验和 schema 规范化）
@@ -33,6 +33,80 @@ function dedupeById<T extends { id?: unknown }>(list: unknown[]): T[] {
     out.push(item as T);
   }
   return out;
+}
+
+function normalizeChapters(list: unknown[]): Chapter[] {
+  const deduped = dedupeById<Chapter>(list);
+  return deduped.map((raw) => {
+    const rec = raw as unknown as Record<string, unknown>;
+    const normalized: Chapter = {
+      ...raw,
+      title: typeof rec.title === 'string' ? rec.title : '未命名章节',
+      order: typeof rec.order === 'number' && Number.isFinite(rec.order) ? rec.order : 0,
+      sceneIds: Array.isArray(rec.sceneIds)
+        ? rec.sceneIds.filter((sid): sid is string => typeof sid === 'string' && sid.trim().length > 0)
+        : [],
+      notes: typeof rec.notes === 'string' ? rec.notes : '',
+    };
+
+    if (typeof rec.hook === 'string') {
+      normalized.hook = rec.hook;
+    } else {
+      delete normalized.hook;
+    }
+
+    if (typeof rec.manuscriptGitId === 'string' && rec.manuscriptGitId.trim()) {
+      normalized.manuscriptGitId = rec.manuscriptGitId.trim();
+    } else {
+      delete normalized.manuscriptGitId;
+    }
+
+    if (isRecord(rec.sceneDirectives)) {
+      const cleaned: Record<string, ChapterSceneDirective> = {};
+      for (const [sceneId, val] of Object.entries(rec.sceneDirectives)) {
+        if (!sceneId.trim() || !isRecord(val)) continue;
+        const note = typeof val.note === 'string' && val.note.trim() ? val.note : undefined;
+        const transitionOut =
+          typeof val.transitionOut === 'string' && val.transitionOut.trim()
+            ? val.transitionOut
+            : undefined;
+        if (note || transitionOut) {
+          cleaned[sceneId] = {
+            ...(note ? { note } : {}),
+            ...(transitionOut ? { transitionOut } : {}),
+          };
+        }
+      }
+      if (Object.keys(cleaned).length > 0) {
+        normalized.sceneDirectives = cleaned;
+      } else {
+        delete normalized.sceneDirectives;
+      }
+    } else {
+      delete normalized.sceneDirectives;
+    }
+
+    if (Array.isArray(rec.checkedBeatKeys)) {
+      const seenKeys = new Set<string>();
+      const cleanedKeys: string[] = [];
+      for (const item of rec.checkedBeatKeys) {
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (!trimmed || seenKeys.has(trimmed)) continue;
+        seenKeys.add(trimmed);
+        cleanedKeys.push(trimmed);
+      }
+      if (cleanedKeys.length > 0) {
+        normalized.checkedBeatKeys = cleanedKeys;
+      } else {
+        delete normalized.checkedBeatKeys;
+      }
+    } else {
+      delete normalized.checkedBeatKeys;
+    }
+
+    return normalized;
+  });
 }
 
 /**
@@ -84,7 +158,7 @@ export function validateAndNormalizeNovelData(raw: unknown): NovelData {
     plotCards: dedupeById(raw.plotCards),
     plotEdges: Array.isArray(raw.plotEdges) ? dedupeById(raw.plotEdges) : [],
     canvasFrames: Array.isArray(raw.canvasFrames) ? dedupeById(raw.canvasFrames) : [],
-    chapters: Array.isArray(raw.chapters) ? dedupeById(raw.chapters) : [],
+    chapters: Array.isArray(raw.chapters) ? normalizeChapters(raw.chapters) : [],
     foreshadowings: Array.isArray(raw.foreshadowings) ? dedupeById(raw.foreshadowings) : [],
     characters: Array.isArray(raw.characters) ? dedupeById(raw.characters) : [],
     relations: Array.isArray(raw.relations) ? dedupeById(raw.relations) : [],

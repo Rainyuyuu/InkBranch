@@ -1,6 +1,7 @@
 import { generateOutlineMarkdown } from './markdownExport';
 import { validateAndNormalizeNovelData } from './novelSchema';
 import { semanticMergeNovelData } from './semanticMerge';
+import { VaultTrashStore } from './vaultTrash';
 import type {
   EvaluationMap,
   GitBranchInfo,
@@ -9,6 +10,7 @@ import type {
   NovelData,
   RepoSnapshot,
 } from '../types/novel';
+import type { ChapterExternalAssetRefs } from '../types/trash';
 
 /**
  * 与 Obsidian `app.vault.adapter` 兼容的最小异步文件系统接口（纯 JS，桌面/手机全端兼容，也便于单测注入内存实现）
@@ -35,6 +37,7 @@ interface StoredCommitMeta {
 
 interface MiniGitMetaFile {
   schemaVersion: 1;
+  bookTitle?: string;
   currentBranch: string;
   headHash: string;
   branches: Record<string, string>;
@@ -51,6 +54,15 @@ const COMMITS_DIR = 'commits';
 const DRAFTS_DIR = 'drafts';
 const ASSETS_DIR = 'assets';
 const WORKING_BACKUP_INTERVAL_MS = 30_000;
+const HEAD_FINGERPRINT_CACHE_MAX = 256;
+
+function getCommitCacheLimit(): number {
+  return typeof window !== 'undefined' && window.innerWidth < 768 ? 8 : 24;
+}
+
+function computeNormalizedFingerprint(compactNormalizedJson: string): string {
+  return `${compactNormalizedJson.length}:${stableHashHex(compactNormalizedJson)}`;
+}
 
 export function normalizeVaultPath(p: string): string {
   return p
@@ -126,10 +138,6 @@ function base64ToArrayBuffer(dataBase64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function normalizeJsonComparable(data: NovelData): string {
-  return JSON.stringify(validateAndNormalizeNovelData(data));
-}
-
 /**
  * 纯 JS 跨端轻量 Git 引擎（基于 Obsidian Vault 文件存储）：
  * - 每次提交写入不可变对象 commits/<hash>.json，坚果云 / Remotely Save 增量同步永不冲突
@@ -140,6 +148,8 @@ export class VaultMiniGit {
   private readonly adapter: VaultAdapterLike;
   private rootFolder: string;
   private readonly commitCache = new Map<string, NovelData>();
+  private readonly headFingerprintCache = new Map<string, string>();
+  private readonly lastWorkingJson = new Map<string, string>();
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly lastWorkingBackupAt = new Map<string, number>();
 
@@ -208,7 +218,7 @@ export class VaultMiniGit {
     await this.ensureDir(joinVaultPath(bookDir, DRAFTS_DIR));
     await this.adapter.write(
       this.branchDraftFilePath(bookDir, branchName),
-      JSON.stringify(normalized, null, 2)
+      JSON.stringify(normalized)
     );
   }
 
@@ -242,10 +252,38 @@ export class VaultMiniGit {
     const key = this.cacheKey(bookDir, hash);
     if (this.commitCache.has(key)) this.commitCache.delete(key);
     this.commitCache.set(key, data);
-    if (this.commitCache.size > 96) {
+    const limit = getCommitCacheLimit();
+    while (this.commitCache.size > limit) {
       const oldest = this.commitCache.keys().next().value;
       if (oldest !== undefined) this.commitCache.delete(oldest);
+      else break;
     }
+  }
+
+  private setHeadFingerprint(bookDir: string, hash: string, fingerprint: string): void {
+    if (!hash) return;
+    const key = this.cacheKey(bookDir, hash);
+    if (this.headFingerprintCache.has(key)) this.headFingerprintCache.delete(key);
+    this.headFingerprintCache.set(key, fingerprint);
+    while (this.headFingerprintCache.size > HEAD_FINGERPRINT_CACHE_MAX) {
+      const oldest = this.headFingerprintCache.keys().next().value;
+      if (oldest !== undefined) this.headFingerprintCache.delete(oldest);
+      else break;
+    }
+  }
+
+  private async getHeadFingerprint(
+    bookDir: string,
+    hash: string,
+    normalizedHeadHint?: NovelData
+  ): Promise<string> {
+    const key = this.cacheKey(bookDir, hash);
+    const cached = this.headFingerprintCache.get(key);
+    if (cached !== undefined) return cached;
+    const headData = normalizedHeadHint ?? (await this.readCommitData(bookDir, hash));
+    const fp = computeNormalizedFingerprint(JSON.stringify(headData));
+    this.setHeadFingerprint(bookDir, hash, fp);
+    return fp;
   }
 
   private parseMetaRaw(raw: string, filePath: string): MiniGitMetaFile {
@@ -272,8 +310,13 @@ export class VaultMiniGit {
       parsed.headHash && parsed.commits[parsed.headHash]
         ? parsed.headHash
         : parsed.branches[currentBranch] || '';
+    const bookTitle =
+      typeof parsed.bookTitle === 'string' && parsed.bookTitle.trim()
+        ? parsed.bookTitle.trim()
+        : undefined;
     return {
       schemaVersion: 1,
+      ...(bookTitle ? { bookTitle } : {}),
       currentBranch,
       headHash,
       branches: parsed.branches,
@@ -357,19 +400,19 @@ export class VaultMiniGit {
     if (!recoveredData) return null;
 
     const date = new Date().toISOString();
-    const hash = stableHashHex(
-      `recover|${date}|${Math.random()}|${JSON.stringify(recoveredData).length}`
-    );
+    const recoveredJson = JSON.stringify(recoveredData);
+    const hash = stableHashHex(`recover|${date}|${Math.random()}|${recoveredJson.length}`);
     const shortHash = hash.slice(0, 7);
-    await this.writeImmutableCommit(normDir, hash, recoveredData);
+    await this.writeImmutableCommit(normDir, hash, recoveredData, recoveredJson);
     await this.ensureDir(normDir);
-    await this.adapter.write(
-      joinVaultPath(normDir, WORKING_FILE),
-      JSON.stringify(recoveredData, null, 2)
-    );
+    await this.adapter.write(joinVaultPath(normDir, WORKING_FILE), recoveredJson);
+    this.lastWorkingJson.set(normDir.toLowerCase(), recoveredJson);
 
     const rebuilt: MiniGitMetaFile = {
       schemaVersion: 1,
+      ...(recoveredData.meta?.title?.trim()
+        ? { bookTitle: recoveredData.meta.title.trim() }
+        : {}),
       currentBranch: 'main',
       headHash: hash,
       branches: { main: hash },
@@ -444,11 +487,12 @@ export class VaultMiniGit {
   private async writeWorking(
     bookDir: string,
     data: NovelData,
-    forceBackup = false
-  ): Promise<NovelData> {
+    forceBackup = false,
+    preNormalized?: { data: NovelData; json: string }
+  ): Promise<{ data: NovelData; json: string }> {
     const normDir = normalizeVaultPath(bookDir);
-    const normalized = validateAndNormalizeNovelData(data);
-    const nextRaw = JSON.stringify(normalized, null, 2);
+    const normalized = preNormalized?.data ?? validateAndNormalizeNovelData(data);
+    const nextRaw = preNormalized?.json ?? JSON.stringify(normalized);
     await this.ensureDir(normDir);
 
     const workingPath = joinVaultPath(normDir, WORKING_FILE);
@@ -464,11 +508,19 @@ export class VaultMiniGit {
         !(await this.adapter.exists(backupPath));
       if (shouldBackup) {
         try {
-          const prevRaw = await this.adapter.read(workingPath);
-          if (prevRaw && prevRaw !== nextRaw) {
-            validateAndNormalizeNovelData(JSON.parse(prevRaw));
-            await this.adapter.write(backupPath, prevRaw);
-            this.lastWorkingBackupAt.set(bookKey, now);
+          const cachedPrevRaw = this.lastWorkingJson.get(bookKey);
+          if (cachedPrevRaw !== undefined) {
+            if (cachedPrevRaw && cachedPrevRaw !== nextRaw) {
+              await this.adapter.write(backupPath, cachedPrevRaw);
+              this.lastWorkingBackupAt.set(bookKey, now);
+            }
+          } else {
+            const prevRaw = await this.adapter.read(workingPath);
+            if (prevRaw && prevRaw !== nextRaw) {
+              validateAndNormalizeNovelData(JSON.parse(prevRaw));
+              await this.adapter.write(backupPath, prevRaw);
+              this.lastWorkingBackupAt.set(bookKey, now);
+            }
           }
         } catch {
           // Never overwrite a valid backup with corrupted working.json
@@ -477,18 +529,23 @@ export class VaultMiniGit {
     }
 
     await this.adapter.write(workingPath, nextRaw);
-    return normalized;
+    this.lastWorkingJson.set(bookKey, nextRaw);
+    return { data: normalized, json: nextRaw };
   }
 
   private async readWorking(bookDir: string, metaHint?: MiniGitMetaFile): Promise<NovelData> {
     const normDir = normalizeVaultPath(bookDir);
+    const bookKey = normDir.toLowerCase();
     const workingPath = joinVaultPath(normDir, WORKING_FILE);
     if (await this.adapter.exists(workingPath)) {
       let raw = '';
       try {
         raw = await this.adapter.read(workingPath);
-        return validateAndNormalizeNovelData(JSON.parse(raw));
+        const normalized = validateAndNormalizeNovelData(JSON.parse(raw));
+        this.lastWorkingJson.set(bookKey, raw);
+        return normalized;
       } catch {
+        this.lastWorkingJson.delete(bookKey);
         await this.backupCorruptFile(normDir, WORKING_FILE, raw);
       }
     }
@@ -518,7 +575,9 @@ export class VaultMiniGit {
         return b.priority - a.priority;
       });
       const best = candidates[0].data;
-      await this.adapter.write(workingPath, JSON.stringify(best, null, 2));
+      const bestJson = JSON.stringify(best);
+      await this.adapter.write(workingPath, bestJson);
+      this.lastWorkingJson.set(bookKey, bestJson);
       return best;
     }
 
@@ -536,15 +595,18 @@ export class VaultMiniGit {
   private async writeImmutableCommit(
     bookDir: string,
     hash: string,
-    data: NovelData
+    data: NovelData,
+    preNormalizedJson?: string
   ): Promise<NovelData> {
-    const normalized = validateAndNormalizeNovelData(data);
+    const normalized = preNormalizedJson ? data : validateAndNormalizeNovelData(data);
+    const json = preNormalizedJson ?? JSON.stringify(normalized);
     await this.ensureDir(joinVaultPath(bookDir, COMMITS_DIR));
     const p = this.commitFilePath(bookDir, hash);
     if (!(await this.adapter.exists(p))) {
-      await this.adapter.write(p, JSON.stringify(normalized, null, 2));
+      await this.adapter.write(p, json);
     }
     this.setCommitCache(bookDir, hash, normalized);
+    this.setHeadFingerprint(bookDir, hash, computeNormalizedFingerprint(json));
     return normalized;
   }
 
@@ -714,7 +776,16 @@ export class VaultMiniGit {
     const headData =
       headDataOverride ??
       (meta.headHash ? await this.readCommitData(normDir, meta.headHash) : data);
-    const isDirty = normalizeJsonComparable(data) !== normalizeJsonComparable(headData);
+    let isDirty = false;
+    if (data !== headData) {
+      if (meta.headHash) {
+        const headFp = await this.getHeadFingerprint(normDir, meta.headHash, headData);
+        const workingFp = computeNormalizedFingerprint(JSON.stringify(data));
+        isDirty = workingFp !== headFp;
+      } else {
+        isDirty = JSON.stringify(data) !== JSON.stringify(headData);
+      }
+    }
 
     const branches: GitBranchInfo[] = await Promise.all(
       Object.entries(meta.branches).map(async ([name, commitHash]) => ({
@@ -756,13 +827,30 @@ export class VaultMiniGit {
         (await this.adapter.exists(joinVaultPath(norm, WORKING_BACKUP_FILE)))
       ) {
         let displayName = base;
-        try {
-          const w =
-            (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_FILE))) ??
-            (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_BACKUP_FILE)));
-          if (w?.meta?.title) displayName = w.meta.title;
-        } catch {
-          // fallback to folder name
+        let resolvedFromMeta = false;
+        for (const metaFile of [META_FILE, META_BACKUP_FILE]) {
+          const mp = joinVaultPath(norm, metaFile);
+          if (!(await this.adapter.exists(mp))) continue;
+          try {
+            const parsed = JSON.parse(await this.adapter.read(mp)) as Partial<MiniGitMetaFile>;
+            if (typeof parsed?.bookTitle === 'string' && parsed.bookTitle.trim()) {
+              displayName = parsed.bookTitle.trim();
+              resolvedFromMeta = true;
+              break;
+            }
+          } catch {
+            // fallback to backup meta or legacy working.json
+          }
+        }
+        if (!resolvedFromMeta) {
+          try {
+            const w =
+              (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_FILE))) ??
+              (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_BACKUP_FILE)));
+            if (w?.meta?.title) displayName = w.meta.title;
+          } catch {
+            // fallback to folder name
+          }
         }
         books.push({ path: norm, name: displayName });
       }
@@ -786,16 +874,18 @@ export class VaultMiniGit {
     await this.ensureDir(joinVaultPath(normDir, ASSETS_DIR));
 
     const normalized = validateAndNormalizeNovelData(initialData);
+    const normalizedJson = JSON.stringify(normalized);
     const date = new Date().toISOString();
-    const hash = stableHashHex(`init|${date}|${Math.random()}|${JSON.stringify(normalized).length}`);
+    const hash = stableHashHex(`init|${date}|${Math.random()}|${normalizedJson.length}`);
     const shortHash = hash.slice(0, 7);
 
-    await this.writeImmutableCommit(normDir, hash, normalized);
-    await this.writeWorking(normDir, normalized);
+    await this.writeImmutableCommit(normDir, hash, normalized, normalizedJson);
+    await this.writeWorking(normDir, normalized, false, { data: normalized, json: normalizedJson });
     await this.writeOutline(normDir, normalized, 'main');
 
     const meta: MiniGitMetaFile = {
       schemaVersion: 1,
+      ...(normalized.meta?.title?.trim() ? { bookTitle: normalized.meta.title.trim() } : {}),
       currentBranch: 'main',
       headHash: hash,
       branches: { main: hash },
@@ -881,6 +971,8 @@ export class VaultMiniGit {
           throw new Error('当前环境不支持重命名目录');
         }
         await this.adapter.rename(oldDir, targetDir);
+        this.lastWorkingJson.delete(oldDir.toLowerCase());
+        this.lastWorkingBackupAt.delete(oldDir.toLowerCase());
         finalDir = targetDir;
       }
 
@@ -894,10 +986,14 @@ export class VaultMiniGit {
           updatedAt: new Date().toISOString(),
         },
       };
-      await this.writeWorking(finalDir, updatedData, true);
-      await this.writeOutline(finalDir, updatedData, meta.currentBranch);
+      const { data: normalizedUpdated } = await this.writeWorking(finalDir, updatedData, true);
+      if (meta.bookTitle !== cleanTitle) {
+        meta.bookTitle = cleanTitle;
+        await this.writeMeta(finalDir, meta);
+      }
+      await this.writeOutline(finalDir, normalizedUpdated, meta.currentBranch);
 
-      const snapshot = await this.buildSnapshot(finalDir, meta, updatedData);
+      const snapshot = await this.buildSnapshot(finalDir, meta, normalizedUpdated);
       return { newPath: finalDir, snapshot };
     });
   }
@@ -914,12 +1010,18 @@ export class VaultMiniGit {
     return this.withBookLock(bookDir, async () => {
       const normDir = normalizeVaultPath(bookDir);
       const meta = await this.readMeta(normDir);
-      const normalized = await this.writeWorking(normDir, data);
-      const headData = meta.headHash
-        ? await this.readCommitData(normDir, meta.headHash)
-        : normalized;
-      const isDirty = normalizeJsonComparable(normalized) !== normalizeJsonComparable(headData);
-      return { isDirty };
+      const { data: normalized, json: nextRaw } = await this.writeWorking(normDir, data);
+      const nextTitle = normalized.meta?.title?.trim();
+      if (nextTitle && meta.bookTitle !== nextTitle) {
+        meta.bookTitle = nextTitle;
+        await this.writeMeta(normDir, meta);
+      }
+      if (!meta.headHash) {
+        return { isDirty: false };
+      }
+      const headFp = await this.getHeadFingerprint(normDir, meta.headHash);
+      const workingFp = computeNormalizedFingerprint(nextRaw);
+      return { isDirty: workingFp !== headFp };
     });
   }
 
@@ -941,16 +1043,22 @@ export class VaultMiniGit {
     const normDir = normalizeVaultPath(bookDir);
     const meta = await this.readMeta(normDir);
     const normalized = validateAndNormalizeNovelData(data);
+    const normalizedJson = JSON.stringify(normalized);
+    const workingFp = computeNormalizedFingerprint(normalizedJson);
 
-    const headData = meta.headHash ? await this.readCommitData(normDir, meta.headHash) : null;
+    const headFp = meta.headHash ? await this.getHeadFingerprint(normDir, meta.headHash) : null;
     const isSameAsHead =
-      headData &&
-      extraParents.length === 0 &&
-      normalizeJsonComparable(normalized) === normalizeJsonComparable(headData);
+      headFp !== null && extraParents.length === 0 && workingFp === headFp;
 
-    if (isSameAsHead && headData) {
-      await this.writeWorking(normDir, normalized, true);
+    if (isSameAsHead) {
+      const headData = await this.readCommitData(normDir, meta.headHash);
+      await this.writeWorking(normDir, normalized, true, { data: normalized, json: normalizedJson });
       await this.removeBranchDraft(normDir, meta.currentBranch);
+      const nextTitle = normalized.meta?.title?.trim();
+      if (nextTitle && meta.bookTitle !== nextTitle) {
+        meta.bookTitle = nextTitle;
+        await this.writeMeta(normDir, meta);
+      }
       return this.buildSnapshot(normDir, meta, normalized, headData);
     }
 
@@ -958,19 +1066,21 @@ export class VaultMiniGit {
     const date = new Date().toISOString();
     const msg = message.trim() || '保存大纲里程碑';
     const hash = stableHashHex(
-      `${parents.join(',')}|${date}|${msg}|${Math.random()}|${JSON.stringify(normalized).length}`
+      `${parents.join(',')}|${date}|${msg}|${Math.random()}|${normalizedJson.length}`
     );
     const shortHash = hash.slice(0, 7);
 
-    await this.writeImmutableCommit(normDir, hash, normalized);
-    await this.writeWorking(normDir, normalized, true);
-    await this.adapter.write(
-      joinVaultPath(normDir, WORKING_BACKUP_FILE),
-      JSON.stringify(normalized, null, 2)
-    );
+    await this.writeImmutableCommit(normDir, hash, normalized, normalizedJson);
+    await this.writeWorking(normDir, normalized, true, { data: normalized, json: normalizedJson });
+    await this.adapter.write(joinVaultPath(normDir, WORKING_BACKUP_FILE), normalizedJson);
+    this.lastWorkingBackupAt.set(normDir.toLowerCase(), Date.now());
     await this.removeBranchDraft(normDir, meta.currentBranch);
     await this.writeOutline(normDir, normalized, meta.currentBranch);
 
+    const nextTitle = normalized.meta?.title?.trim();
+    if (nextTitle) {
+      meta.bookTitle = nextTitle;
+    }
     meta.commits[hash] = {
       hash,
       shortHash,
@@ -1009,8 +1119,8 @@ export class VaultMiniGit {
       // 若原分支存在未打快照的草稿，在切往新分支前自动为原分支保留独立草稿，避免丢失
       if (!dataToCommit && meta.headHash && (await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
         const curWorking = await this.readWorking(normDir);
-        const curHead = await this.readCommitData(normDir, meta.headHash);
-        if (normalizeJsonComparable(curWorking) !== normalizeJsonComparable(curHead)) {
+        const curHeadFp = await this.getHeadFingerprint(normDir, meta.headHash);
+        if (computeNormalizedFingerprint(JSON.stringify(curWorking)) !== curHeadFp) {
           await this.writeBranchDraft(normDir, meta.currentBranch, curWorking);
         } else {
           await this.removeBranchDraft(normDir, meta.currentBranch);
@@ -1054,8 +1164,8 @@ export class VaultMiniGit {
         await this.removeBranchDraft(normDir, meta.currentBranch);
       } else if (meta.headHash && (await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
         const curWorking = await this.readWorking(normDir);
-        const curHead = await this.readCommitData(normDir, meta.headHash);
-        if (normalizeJsonComparable(curWorking) !== normalizeJsonComparable(curHead)) {
+        const curHeadFp = await this.getHeadFingerprint(normDir, meta.headHash);
+        if (computeNormalizedFingerprint(JSON.stringify(curWorking)) !== curHeadFp) {
           await this.writeBranchDraft(normDir, meta.currentBranch, curWorking);
         } else {
           await this.removeBranchDraft(normDir, meta.currentBranch);
@@ -1065,8 +1175,11 @@ export class VaultMiniGit {
       const targetHeadData = await this.readCommitData(normDir, targetHash);
       const savedDraft = await this.readBranchDraft(normDir, safeName);
       const targetWorkingData = savedDraft ?? targetHeadData;
-      if (savedDraft && normalizeJsonComparable(savedDraft) === normalizeJsonComparable(targetHeadData)) {
-        await this.removeBranchDraft(normDir, safeName);
+      if (savedDraft) {
+        const targetHeadFp = await this.getHeadFingerprint(normDir, targetHash, targetHeadData);
+        if (computeNormalizedFingerprint(JSON.stringify(savedDraft)) === targetHeadFp) {
+          await this.removeBranchDraft(normDir, safeName);
+        }
       }
 
       meta.currentBranch = safeName;
@@ -1144,7 +1257,8 @@ export class VaultMiniGit {
 
       const working = await this.readWorking(normDir);
       const oursData = await this.readCommitData(normDir, meta.headHash);
-      if (normalizeJsonComparable(working) !== normalizeJsonComparable(oursData)) {
+      const oursFp = await this.getHeadFingerprint(normDir, meta.headHash, oursData);
+      if (computeNormalizedFingerprint(JSON.stringify(working)) !== oursFp) {
         return {
           result: {
             ok: false,
@@ -1268,6 +1382,7 @@ export class VaultMiniGit {
       }
     };
 
+    const trashStore = new VaultTrashStore(this.adapter);
     const books = await this.listBooks();
     for (const book of books) {
       const workingPath = joinVaultPath(book.path, WORKING_FILE);
@@ -1278,21 +1393,30 @@ export class VaultMiniGit {
           // Ignore malformed working file
         }
       }
-      const commitsDir = joinVaultPath(book.path, COMMITS_DIR);
-      if (await this.adapter.exists(commitsDir)) {
-        try {
-          const listed = await this.adapter.list(commitsDir);
-          for (const commitFile of listed.files) {
-            if (!commitFile.endsWith('.json')) continue;
-            try {
-              extractFromNovel(JSON.parse(await this.adapter.read(commitFile)) as unknown);
-            } catch {
-              // Ignore malformed commit snapshot
-            }
-          }
-        } catch {
-          // Ignore unreadable commits dir
+      // 仅扫描所有活跃分支 tip 指向的不可变快照（去重），避免遍历上百个历史提交重复解析数百 MB JSON
+      try {
+        const meta = await this.readMeta(book.path);
+        const tipHashes = new Set<string>();
+        for (const commitHash of Object.values(meta.branches)) {
+          if (commitHash) tipHashes.add(commitHash);
         }
+        if (meta.headHash) tipHashes.add(meta.headHash);
+        for (const hash of tipHashes) {
+          const cached = this.commitCache.get(this.cacheKey(book.path, hash));
+          if (cached) {
+            extractFromNovel(cached);
+            continue;
+          }
+          const commitPath = this.commitFilePath(book.path, hash);
+          if (!(await this.adapter.exists(commitPath))) continue;
+          try {
+            extractFromNovel(JSON.parse(await this.adapter.read(commitPath)) as unknown);
+          } catch {
+            // Ignore malformed commit snapshot
+          }
+        }
+      } catch {
+        // Ignore unreadable meta
       }
       const draftsDir = joinVaultPath(book.path, DRAFTS_DIR);
       if (await this.adapter.exists(draftsDir)) {
@@ -1310,9 +1434,140 @@ export class VaultMiniGit {
           // Ignore unreadable drafts dir
         }
       }
+      // 保护废稿箱侧车（trash.json）内引用的图片，避免被孤儿素材清理误删
+      try {
+        const trashRefs = await trashStore.collectMediaRefs(book.path);
+        for (const ref of trashRefs) {
+          if (ref.trim()) out.add(ref.trim());
+        }
+      } catch {
+        // Ignore unreadable trash file
+      }
     }
 
     return Array.from(out);
+  }
+
+  /**
+   * 扫描当前工作区、各分支暂存草稿与所有活跃分支 tip 提交，检测某章节的外部正文文件与单章小 Git 引用情况，
+   * 供废稿箱彻底删除章节时防止误删仍被其他分支或未提交历史引用的资产。
+   */
+  checkChapterExternalAssetRefs(
+    bookDir: string,
+    chapterId: string,
+    linkedNotePath?: string,
+    manuscriptGitId?: string
+  ): Promise<ChapterExternalAssetRefs> {
+    return this.withBookLock(bookDir, async () => {
+      const normBookDir = normalizeVaultPath(bookDir);
+      const normNotePath = linkedNotePath?.trim()
+        ? normalizeVaultPath(linkedNotePath.trim())
+        : undefined;
+      const effectiveGitId = manuscriptGitId?.trim() || chapterId.trim();
+      const safeGitId = effectiveGitId ? sanitizeFolderSegment(effectiveGitId) : '';
+
+      const noteExists = normNotePath ? await this.adapter.exists(normNotePath) : false;
+      const gitMetaPath = safeGitId
+        ? joinVaultPath(normBookDir, 'manuscript-git', safeGitId, META_FILE)
+        : '';
+      const gitMetaBakPath = safeGitId
+        ? joinVaultPath(normBookDir, 'manuscript-git', safeGitId, META_BACKUP_FILE)
+        : '';
+      const gitDirExists =
+        Boolean(safeGitId) &&
+        ((await this.adapter.exists(gitMetaPath)) || (await this.adapter.exists(gitMetaBakPath)));
+
+      const noteRefBranches = new Set<string>();
+      const gitRefBranches = new Set<string>();
+
+      const inspectNovelChapters = (raw: unknown, branchName: string) => {
+        if (!raw || typeof raw !== 'object') return;
+        const chapters = (raw as Partial<NovelData>).chapters;
+        if (!Array.isArray(chapters)) return;
+        for (const ch of chapters) {
+          if (!ch || typeof ch !== 'object') continue;
+          if (normNotePath && typeof ch.linkedNotePath === 'string' && ch.linkedNotePath.trim()) {
+            if (normalizeVaultPath(ch.linkedNotePath.trim()) === normNotePath) {
+              noteRefBranches.add(branchName);
+            }
+          }
+          if (effectiveGitId) {
+            const chGitId =
+              (typeof ch.manuscriptGitId === 'string' && ch.manuscriptGitId.trim()) ||
+              (typeof ch.id === 'string' ? ch.id.trim() : '');
+            if (
+              chGitId &&
+              (chGitId === effectiveGitId || sanitizeFolderSegment(chGitId) === safeGitId)
+            ) {
+              gitRefBranches.add(branchName);
+            }
+          }
+        }
+      };
+
+      const workingPath = joinVaultPath(normBookDir, WORKING_FILE);
+      let parsedWorking: unknown = null;
+      if (await this.adapter.exists(workingPath)) {
+        try {
+          parsedWorking = JSON.parse(await this.adapter.read(workingPath)) as unknown;
+        } catch {
+          // Ignore malformed working file
+        }
+      }
+
+      try {
+        const meta = await this.readMeta(normBookDir);
+        for (const [branchName, commitHash] of Object.entries(meta.branches)) {
+          if (commitHash) {
+            const cached = this.commitCache.get(this.cacheKey(normBookDir, commitHash));
+            if (cached) {
+              inspectNovelChapters(cached, branchName);
+            } else {
+              const commitPath = this.commitFilePath(normBookDir, commitHash);
+              if (await this.adapter.exists(commitPath)) {
+                try {
+                  inspectNovelChapters(
+                    JSON.parse(await this.adapter.read(commitPath)) as unknown,
+                    branchName
+                  );
+                } catch {
+                  // Ignore malformed commit snapshot
+                }
+              }
+            }
+          }
+
+          if (branchName === meta.currentBranch && parsedWorking) {
+            inspectNovelChapters(parsedWorking, branchName);
+          }
+
+          const draftPath = this.branchDraftFilePath(normBookDir, branchName);
+          if (await this.adapter.exists(draftPath)) {
+            try {
+              inspectNovelChapters(
+                JSON.parse(await this.adapter.read(draftPath)) as unknown,
+                branchName
+              );
+            } catch {
+              // Ignore malformed draft file
+            }
+          }
+        }
+      } catch {
+        if (parsedWorking) {
+          inspectNovelChapters(parsedWorking, 'main');
+        }
+      }
+
+      return {
+        ...(normNotePath ? { linkedNotePath: normNotePath } : {}),
+        noteExists,
+        noteReferencedByBranches: Array.from(noteRefBranches),
+        manuscriptGitId: effectiveGitId,
+        gitDirExists,
+        gitReferencedByBranches: Array.from(gitRefBranches),
+      };
+    });
   }
 
   async exportMarkdownToVault(

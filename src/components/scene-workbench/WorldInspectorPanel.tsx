@@ -3,6 +3,7 @@ import { ArrowLeft, ImagePlus, MapPin, Plus, Trash2, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import { isExternalImageUrl } from '../../types/inspiration';
 import type { NovelData, WorldEntry } from '../../types/novel';
+import { AutoResizeTextarea } from '../AutoResizeTextarea';
 import { useConfirm } from '../ConfirmDialog';
 import { MentionTextarea } from '../MentionField';
 import { SmartImage } from '../SmartImage';
@@ -166,11 +167,11 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
           <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
             {tr('一句话核心摘要', 'One-line summary')}
           </label>
-          <textarea
-            rows={2}
+          <AutoResizeTextarea
+            minRows={2}
             value={entry.summary}
             onChange={(e) => onUpdateWorldEntry(entry.id, { summary: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg outline-none resize-y"
+            className="w-full px-3 py-2 rounded-lg outline-none leading-relaxed"
             style={inputStyle}
           />
         </div>
@@ -186,7 +187,7 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
             rows={5}
             value={entry.details}
             onChange={(v) => onUpdateWorldEntry(entry.id, { details: v })}
-            className="w-full px-3 py-2 rounded-lg outline-none resize-y leading-relaxed"
+            className="w-full px-3 py-2 rounded-lg outline-none leading-relaxed"
             style={inputStyle}
           />
         </div>

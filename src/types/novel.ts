@@ -65,9 +65,9 @@ export interface PlotCard {
   images?: string[];
   links?: SceneReferenceLink[];
   linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
-  /** 同分异构场景组 ID：共享同一 ID 的多个场景互为同分异构变体，方便组织关联与并排对比 */
+  /** 平行场景组 ID：共享同一 ID 的多个场景互为平行版本，方便组织关联与并排对比 */
   variantGroupId?: string;
-  /** 本变体的细微差异标注（例如：初次发生 / 二次循环 / 沈砚视角 / 记忆扭曲版） */
+  /** 本平行版本的细微差异标注（例如：初次发生 / 二次循环 / 沈砚视角 / 记忆扭曲版） */
   variantLabel?: string;
   position: Point2D;
 }
@@ -176,6 +176,11 @@ export interface AxisLabels {
   rowLabel: string;    // 纵轴维度名称（如：线索、POV人物、地点、势力线）
 }
 
+export interface ChapterSceneDirective {
+  note?: string;
+  transitionOut?: string;
+}
+
 export interface Chapter {
   id: string;
   title: string;
@@ -183,9 +188,14 @@ export interface Chapter {
   sceneIds: string[];
   status: PlotStatus;
   notes: string;
+  hook?: string; // 章末钩子 / 断章点
+  sceneDirectives?: Record<string, ChapterSceneDirective>; // 仅属于本章的场景切入批注与场间转场
   draft?: string;
   linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
+  /** 单章小 Git 仓库标识（默认回退为 chapter.id；派生分支独立稿时分配独立 ID 以隔离版本库） */
+  manuscriptGitId?: string;
   targetWords?: number;
+  checkedBeatKeys?: string[]; // 写作版块中已勾选完成的桥段 key（如 `${sceneId}::${beatIndex}`）
 }
 
 export interface NovelData {
@@ -259,6 +269,7 @@ export type ViewMode =
   | 'inspirations'
   | 'scenes'
   | 'chapters'
+  | 'write'
   | 'characters'
   | 'world'
   | 'foreshadowing'
@@ -348,6 +359,54 @@ export interface ObsidianHostBridge {
     existingPath?: string;
     initialContent?: string;
   }) => Promise<string>;
+}
+
+export interface ManuscriptFileSnapshot {
+  path: string;
+  content: string;
+  mtime: number;
+  exists: boolean;
+}
+
+export interface ManuscriptWriteResult {
+  path: string;
+  mtime: number;
+  conflict?: {
+    diskContent: string;
+    diskMtime: number;
+  };
+}
+
+export type ManuscriptVaultEvent =
+  | { kind: 'modify'; path: string; mtime: number }
+  | { kind: 'rename'; oldPath: string; newPath: string }
+  | { kind: 'delete'; path: string };
+
+export interface InkBranchManuscriptBridge {
+  isPersistentVault: boolean;
+  resolveDefaultChapterPath: (params: {
+    bookTitle: string;
+    chapterTitle: string;
+    branchSuffix?: string;
+  }) => string;
+  readManuscript: (path: string) => Promise<ManuscriptFileSnapshot>;
+  writeManuscript: (params: {
+    path: string;
+    content: string;
+    expectedMtime?: number;
+    expectedContent?: string;
+    forceOverwrite?: boolean;
+  }) => Promise<ManuscriptWriteResult>;
+  copyManuscript: (
+    sourcePath: string,
+    targetPath: string,
+    fallbackContent?: string
+  ) => Promise<string>;
+  statManuscripts: (
+    paths: string[]
+  ) => Promise<Record<string, { exists: boolean; mtime: number; wordCount: number }>>;
+  subscribeVaultEvents?: (listener: (ev: ManuscriptVaultEvent) => void) => () => void;
+  openInNativePane?: (path: string) => Promise<boolean>;
 }
 
 declare global {

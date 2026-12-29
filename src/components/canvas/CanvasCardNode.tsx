@@ -218,8 +218,8 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
                 color: 'var(--accent-amber)',
               }}
               title={tr(
-                `同场多版（共 ${variantCount} 版）· 点击并排对比`,
-                `Scene variants (${variantCount} versions) · Click to compare`
+                `平行场景（共 ${variantCount} 版）· 点击平行对比`,
+                `Parallel versions (${variantCount}) · Click to compare`
               )}
             >
               <GitCompare className="w-2.5 h-2.5" />

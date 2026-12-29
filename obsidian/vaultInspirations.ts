@@ -3,7 +3,9 @@ import type {
   InspirationKind,
   InspirationPayload,
   OrphanMediaEntry,
-} from '../types/inspiration';
+} from '../src/types/inspiration';
+import type { InspirationTrashRecord } from '../src/types/trash';
+import { VaultTrashStore } from '../src/lib/vaultTrash';
 import {
   joinVaultPath,
   normalizeVaultPath,
@@ -32,6 +34,7 @@ function base64ToArrayBuffer(dataBase64: string): ArrayBuffer {
  */
 export class VaultInspirations {
   private readonly adapter: VaultAdapterLike;
+  private readonly trashStore: VaultTrashStore;
   private rootFolder: string;
   private materialsFolder: string;
   private lastBackupAt = 0;
@@ -42,6 +45,7 @@ export class VaultInspirations {
     materialsFolder?: string
   ) {
     this.adapter = adapter;
+    this.trashStore = new VaultTrashStore(adapter);
     this.rootFolder = normalizeVaultPath(rootFolder) || 'InkBranch';
     this.materialsFolder =
       normalizeVaultPath(materialsFolder || '') || joinVaultPath(this.rootFolder, 'materials');
@@ -180,6 +184,18 @@ export class VaultInspirations {
     return dir;
   }
 
+  async loadTrash(): Promise<InspirationTrashRecord[]> {
+    return this.trashStore.loadRecords<InspirationTrashRecord>(this.getStorageDir());
+  }
+
+  async saveTrash(records: InspirationTrashRecord[]): Promise<void> {
+    await this.trashStore.saveRecords<InspirationTrashRecord>(this.getStorageDir(), records);
+  }
+
+  private async collectTrashMediaRefs(): Promise<string[]> {
+    return this.trashStore.collectMediaRefs(this.getStorageDir());
+  }
+
   async saveMedia(
     fileName: string,
     dataBase64: string,
@@ -273,7 +289,7 @@ export class VaultInspirations {
   }
 
   /**
-   * 删除或编辑条目移除图片后，仅清理已不再被任何灵感素材和任何作品引用的受管本地图片。
+   * 删除或编辑条目移除图片后，仅清理已不再被任何灵感素材、灵感废稿和任何作品引用的受管本地图片。
    */
   async cleanupUnusedRefs(
     candidateRefs: string[],
@@ -281,7 +297,11 @@ export class VaultInspirations {
     extraRefs: string[] = []
   ): Promise<string[]> {
     if (candidateRefs.length === 0) return [];
-    const referenced = this.buildReferencedVaultPaths(currentItems, extraRefs);
+    const trashRefs = await this.collectTrashMediaRefs();
+    const referenced = this.buildReferencedVaultPaths(currentItems, [
+      ...extraRefs,
+      ...trashRefs,
+    ]);
     const deleted: string[] = [];
     const seen = new Set<string>();
 
@@ -307,7 +327,11 @@ export class VaultInspirations {
     currentItems: InspirationItem[],
     extraRefs: string[] = []
   ): Promise<OrphanMediaEntry[]> {
-    const referenced = this.buildReferencedVaultPaths(currentItems, extraRefs);
+    const trashRefs = await this.collectTrashMediaRefs();
+    const referenced = this.buildReferencedVaultPaths(currentItems, [
+      ...extraRefs,
+      ...trashRefs,
+    ]);
     const dirs: { path: string; folder: 'materials' | 'inspirations' }[] = [
       { path: this.getMaterialsDir(), folder: 'materials' },
       { path: joinVaultPath(this.getStorageDir(), 'media'), folder: 'inspirations' },
@@ -350,7 +374,11 @@ export class VaultInspirations {
     extraRefs: string[] = []
   ): Promise<string[]> {
     if (paths.length === 0) return [];
-    const referenced = this.buildReferencedVaultPaths(currentItems, extraRefs);
+    const trashRefs = await this.collectTrashMediaRefs();
+    const referenced = this.buildReferencedVaultPaths(currentItems, [
+      ...extraRefs,
+      ...trashRefs,
+    ]);
     const deleted: string[] = [];
     const seen = new Set<string>();
 

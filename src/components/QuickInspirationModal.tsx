@@ -24,6 +24,7 @@ import {
   type InspirationLink,
   type VaultNoteRef,
 } from '../types/inspiration';
+import { AutoResizeTextarea } from './AutoResizeTextarea';
 import { ImageLightbox } from './inspirations/ImageLightbox';
 import {
   QuickCaptureLinkForm,
@@ -522,9 +523,10 @@ export const QuickInspirationModal: React.FC<QuickInspirationModalProps> = ({
               style={INPUT_STYLE}
             />
 
-            <textarea
+            <AutoResizeTextarea
               ref={textareaRef}
-              rows={5}
+              minRows={5}
+              maxHeight={360}
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder={

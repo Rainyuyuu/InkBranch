@@ -54,39 +54,9 @@ const SHORTCUTS: ShortcutItem[] = [
     en: 'Mention characters or world entries inline with auto-linking',
   },
   {
-    keys: ['Ctrl', '1'],
-    zh: '切换到「全局灵感库」视图',
-    en: 'Switch to Inspirations view',
-  },
-  {
-    keys: ['Ctrl', '2'],
-    zh: '切换到「场景」核心工作区（列表 / 场景线 / 画布）',
-    en: 'Switch to Scenes workspace (library / matrix / canvas)',
-  },
-  {
-    keys: ['Ctrl', '3'],
-    zh: '切换到「章节编排」视图',
-    en: 'Switch to Chapters view',
-  },
-  {
-    keys: ['Ctrl', '4'],
-    zh: '切换到「角色关系」视图',
-    en: 'Switch to Characters view',
-  },
-  {
-    keys: ['Ctrl', '5'],
-    zh: '切换到「设定地图」视图',
-    en: 'Switch to Worldbuilding view',
-  },
-  {
-    keys: ['Ctrl', '6'],
-    zh: '切换到「伏笔坑位」视图',
-    en: 'Switch to Foreshadowing view',
-  },
-  {
-    keys: ['Ctrl', '7'],
-    zh: '切换到「剧情分支与挑拣合并」视图',
-    en: 'Switch to Branches & selective merge view',
+    keys: ['Ctrl', '1~8'],
+    zh: '切换主视图（灵感/场景/章节/写作/角色/设定/伏笔/分支）',
+    en: 'Switch main views (Inspirations / Scenes / Chapters / Write / Characters / World / Threads / Branches)',
   },
   {
     keys: ['Esc'],

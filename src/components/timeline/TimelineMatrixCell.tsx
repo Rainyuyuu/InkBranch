@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, PlotCard, TimelineAct, TimelineTrack, WorldEntry } from '../../types/novel';
@@ -60,6 +60,29 @@ const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
 }) => {
   const { tr } = useI18n();
   const cellKey = `${act.id}::${track.id}`;
+
+  // Cache per-card move callbacks so React.memo on TimelineSceneCard stays intact
+  const moveHandlerCache = useMemo(
+    () => new Map<string, (dir: -1 | 1) => void>(),
+    [act.id, track.id, onMoveCardInCell]
+  );
+
+  useEffect(() => {
+    if (moveHandlerCache.size <= cards.length + 16) return;
+    const activeIds = new Set(cards.map((c) => c.id));
+    for (const key of moveHandlerCache.keys()) {
+      if (!activeIds.has(key)) moveHandlerCache.delete(key);
+    }
+  }, [cards, moveHandlerCache]);
+
+  const getMoveInCellHandler = (cardId: string) => {
+    let handler = moveHandlerCache.get(cardId);
+    if (!handler) {
+      handler = (dir: -1 | 1) => onMoveCardInCell(act.id, track.id, cardId, dir);
+      moveHandlerCache.set(cardId, handler);
+    }
+    return handler;
+  };
 
   if (isColCollapsed || isRowCollapsed) {
     return (
@@ -123,7 +146,7 @@ const TimelineMatrixCellInner: React.FC<TimelineMatrixCellProps> = ({
           onSelect={onSelectCard}
           onContextMenu={onCardContextMenu}
           onForkWhatIf={onForkWhatIf}
-          onMoveInCell={(dir) => onMoveCardInCell(act.id, track.id, card.id, dir)}
+          onMoveInCell={getMoveInCellHandler(card.id)}
         />
       ))}
 

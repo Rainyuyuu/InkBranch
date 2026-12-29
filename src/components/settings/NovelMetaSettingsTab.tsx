@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
+import { AutoResizeTextarea } from '../AutoResizeTextarea';
 
 const INPUT_STYLE: React.CSSProperties = {
   background: 'var(--bg-input)',
@@ -90,13 +91,13 @@ export const NovelMetaSettingsTab: React.FC = () => {
         <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
           {tr('一句话核心梗概', 'Core logline')}
         </label>
-        <textarea
-          rows={3}
+        <AutoResizeTextarea
+          minRows={3}
           value={data.meta.logline}
           onChange={(e) =>
             updateNovel((d) => ({ ...d, meta: { ...d.meta, logline: e.target.value } }))
           }
-          className="w-full px-3 py-2 rounded-lg outline-none resize-y leading-relaxed"
+          className="w-full px-3 py-2 rounded-lg outline-none leading-relaxed"
           style={INPUT_STYLE}
         />
       </div>

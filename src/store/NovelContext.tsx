@@ -8,11 +8,23 @@ import React, {
   useState,
 } from 'react';
 import { createBlankNovel } from '../data/demoNovel';
-import { registerBeforeUnloadFlush } from '../lib/hostBridge';
+import {
+  getTrashBridge,
+  registerBeforeUnloadFlush,
+  resolveBookTrashDir,
+} from '../lib/hostBridge';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import { formatBranchDisplayName } from '../lib/storyConstants';
+import {
+  extractChapterForTrash,
+  extractCharacterForTrash,
+  extractForeshadowingForTrash,
+  extractPlotCardForTrash,
+  extractWorldEntryForTrash,
+  restoreBookRecord,
+} from '../lib/vaultTrash';
 import {
   createCanvasFrameEntity,
   createChapterEntity,
@@ -39,16 +51,12 @@ import {
   mutateCreateSceneVariant,
   mutateDeleteAct,
   mutateDeleteCanvasFrame,
-  mutateDeleteChapter,
-  mutateDeleteCharacter,
-  mutateDeleteForeshadowing,
   mutateDeleteForeshadowingMilestone,
-  mutateDeletePlotCard,
   mutateDeletePlotEdge,
   mutateDeleteRelation,
   mutateDeleteSceneStateChange,
   mutateDeleteTrack,
-  mutateDeleteWorldEntry,
+  mutateForkAndUpdateSceneInChapter,
   mutateLinkSceneAsVariant,
   mutateMoveAct,
   mutateMoveChapter,
@@ -72,11 +80,12 @@ import {
   mutateUpdateWorldEntry,
 } from './novelMutations';
 import { useSettings } from './SettingsContext';
-import { useNovelHistory } from './useNovelHistory';
+import { HISTORY_COALESCE_MS, useNovelHistory } from './useNovelHistory';
 import {
   WorkbenchUIProvider,
   useWorkbenchUI,
   useWorkbenchUIActions,
+  type ToastAction,
   type ToastMessage,
   type WhatIfSeed,
   type WorkbenchUIContextValue,
@@ -103,9 +112,15 @@ import type {
   VaultRecord,
   WorldEntry,
 } from '../types/novel';
+import type {
+  BookTrashRecord,
+  ChapterExternalAssetRefs,
+  RestoreConflictStrategy,
+  RestoreResult,
+} from '../types/trash';
 
 export { useWorkbenchUI };
-export type { ToastMessage, WhatIfSeed, WorkbenchUIContextValue };
+export type { ToastAction, ToastMessage, WhatIfSeed, WorkbenchUIContextValue };
 
 export interface NovelDataContextValue {
   repo: RepoSnapshot | null;
@@ -170,6 +185,13 @@ export interface NovelDataContextValue {
     targetIndex?: number
   ) => void;
   reorderSceneInChapter: (chapterId: string, sceneId: string, dir: -1 | 1) => void;
+  forkAndUpdateSceneInChapter: (
+    chapterId: string,
+    slotIndex: number,
+    sceneId: string,
+    patch: Partial<PlotCard>,
+    variantLabel?: string
+  ) => PlotCard | null;
 
   addCharacter: (partial?: Partial<Character>) => Character | null;
   updateCharacter: (id: string, patch: Partial<Character>) => void;
@@ -259,6 +281,21 @@ export interface NovelDataContextValue {
   openDemoVault: () => Promise<boolean>;
   removeVaultFromList: (dirPath: string) => void;
   revealVaultFolder: (dirPath: string) => Promise<void>;
+
+  // Book Trash (soft delete & restore)
+  bookTrashRecords: BookTrashRecord[];
+  restoreBookTrashRecord: (
+    trashId: string,
+    strategy?: RestoreConflictStrategy
+  ) => Promise<void>;
+  permanentlyDeleteBookTrashRecord: (
+    trashId: string,
+    options?: { trashManuscriptFile?: boolean; removeChapterGit?: boolean }
+  ) => Promise<void>;
+  clearBookTrash: () => Promise<void>;
+  checkChapterTrashRefs: (
+    record: BookTrashRecord
+  ) => Promise<ChapterExternalAssetRefs | null>;
 }
 
 export type NovelContextValue = NovelDataContextValue & WorkbenchUIContextValue;
@@ -284,7 +321,7 @@ function saveVaultsList(list: VaultRecord[]): void {
 
 const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { settings, locale, tr } = useSettings();
-  const { notify, setInspector } = useWorkbenchUIActions();
+  const { notify, setInspector, setTrashModalOpen } = useWorkbenchUIActions();
 
   const trRef = useRef(tr);
   trRef.current = tr;
@@ -296,8 +333,16 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
+  const [bookTrashRecords, setBookTrashRecords] = useState<BookTrashRecord[]>([]);
 
   const mountedRef = useRef(true);
+  const bookTrashRecordsRef = useRef<BookTrashRecord[]>([]);
+  bookTrashRecordsRef.current = bookTrashRecords;
+  const trashLoadSeqRef = useRef(0);
+  const loadedTrashDirRef = useRef<string | null>(null);
+  const softDeleteByStateRef = useRef<WeakMap<NovelData, BookTrashRecord[]>>(new WeakMap());
+  const permanentlyDeletedTrashIdsRef = useRef<Set<string>>(new Set());
+  const lastHistoryPushAtRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<{ projectPath: string | null; data: NovelData } | null>(null);
   const evalSaveTimerRef = useRef<number | null>(null);
@@ -321,8 +366,13 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     pushSnapshot,
     undo: popUndo,
     redo: popRedo,
-    clearHistory,
+    clearHistory: clearHistoryRaw,
   } = useNovelHistory();
+
+  const clearHistory = useCallback(() => {
+    lastHistoryPushAtRef.current = null;
+    clearHistoryRaw();
+  }, [clearHistoryRaw]);
 
   const rememberVault = useCallback((snap: RepoSnapshot) => {
     if (!snap.projectPath) return;
@@ -349,9 +399,12 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       const key = cacheKeyFor(projectPath, commitHash);
       if (cache.has(key)) cache.delete(key);
       cache.set(key, data);
-      if (cache.size > 48) {
+      const maxEntries =
+        typeof window !== 'undefined' && window.innerWidth < 768 ? 6 : 16;
+      while (cache.size > maxEntries) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
+        else break;
       }
     },
     [cacheKeyFor]
@@ -436,6 +489,69 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     void runInitialize();
   }, [runInitialize]);
 
+  const bookTrashDir = repo
+    ? resolveBookTrashDir(repo.projectPath, repo.data.meta.title || repo.projectName)
+    : null;
+
+  const saveBookTrashForDir = useCallback(async (dir: string, next: BookTrashRecord[]) => {
+    try {
+      await getTrashBridge().saveBookTrash(dir, next);
+    } catch (err) {
+      console.error('Failed to save book trash records', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    trashLoadSeqRef.current += 1;
+    const seq = trashLoadSeqRef.current;
+
+    if (!bookTrashDir) {
+      loadedTrashDirRef.current = null;
+      bookTrashRecordsRef.current = [];
+      permanentlyDeletedTrashIdsRef.current.clear();
+      setBookTrashRecords([]);
+      return;
+    }
+
+    if (loadedTrashDirRef.current !== bookTrashDir) {
+      bookTrashRecordsRef.current = [];
+      permanentlyDeletedTrashIdsRef.current.clear();
+      setBookTrashRecords([]);
+    }
+
+    let active = true;
+    void getTrashBridge()
+      .loadBookTrash(bookTrashDir)
+      .then((records) => {
+        if (!active || !mountedRef.current || trashLoadSeqRef.current !== seq) return;
+        loadedTrashDirRef.current = bookTrashDir;
+        const diskRecords = Array.isArray(records) ? records : [];
+        const pendingLocal = bookTrashRecordsRef.current;
+        if (pendingLocal.length > 0) {
+          const localIds = new Set(pendingLocal.map((r) => r.trashId));
+          const merged = [
+            ...pendingLocal,
+            ...diskRecords.filter((r) => !localIds.has(r.trashId)),
+          ];
+          bookTrashRecordsRef.current = merged;
+          setBookTrashRecords(merged);
+          void saveBookTrashForDir(bookTrashDir, merged);
+        } else {
+          bookTrashRecordsRef.current = diskRecords;
+          setBookTrashRecords(diskRecords);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load book trash records', err);
+        if (!active || !mountedRef.current || trashLoadSeqRef.current !== seq) return;
+        loadedTrashDirRef.current = bookTrashDir;
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [bookTrashDir, saveBookTrashForDir]);
+
   const branchesSig = repo
     ? `${repo.projectPath ?? ''}::${repo.branches.map((b) => `${b.name}@${b.commitHash}`).join('|')}`
     : '';
@@ -448,6 +564,12 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     if (cur.headHash) {
       putRefCache(projectPath, cur.headHash, cur.headData);
     }
+    // 移动端跳过自动预热，桌面端最多预热最近 2 个分支，降低百万字小说启动内存峰值
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
+    const commitDateByHash = new Map<string, number>();
+    for (const c of cur.commits) {
+      commitDateByHash.set(c.hash, Date.parse(c.date) || 0);
+    }
     const missing = cur.branches
       .filter(
         (b) =>
@@ -455,7 +577,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           b.commitHash &&
           !refDataCacheRef.current.has(cacheKeyFor(projectPath, b.commitHash))
       )
-      .slice(0, 6);
+      .sort(
+        (a, b) =>
+          (commitDateByHash.get(b.commitHash) ?? 0) - (commitDateByHash.get(a.commitHash) ?? 0)
+      )
+      .slice(0, 2);
     if (missing.length === 0) return;
 
     let cancelled = false;
@@ -609,36 +735,160 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         meta: { ...nextData.meta, updatedAt: new Date().toISOString() },
       };
 
+      const now = Date.now();
+      const coalesced =
+        lastHistoryPushAtRef.current !== null &&
+        now - lastHistoryPushAtRef.current <= HISTORY_COALESCE_MS;
+      if (coalesced) {
+        const inherited = softDeleteByStateRef.current.get(prevSnapshot);
+        if (inherited && inherited.length > 0) {
+          softDeleteByStateRef.current.set(stampedData, inherited);
+        }
+      }
+      lastHistoryPushAtRef.current = now;
+
       editEpochRef.current += 1;
       repoRef.current = { ...curRepo, data: stampedData, isDirty: true };
       setRepo((prev) => (prev ? { ...prev, data: stampedData, isDirty: true } : prev));
-      pushSnapshot(prevSnapshot);
+      pushSnapshot(prevSnapshot, now);
       persistWorking(curRepo.projectPath, stampedData);
     },
     [persistWorking, pushSnapshot]
   );
 
+  const performSoftDelete = useCallback(
+    <T extends BookTrashRecord>(
+      extractor: (
+        prev: NovelData,
+        sourceBranch: string,
+        headHash?: string
+      ) => { nextData: NovelData; record: T } | null
+    ): T | null => {
+      const curRepo = repoRef.current;
+      if (!curRepo) return null;
+      const prevSnapshot = curRepo.data;
+      const extracted = extractor(
+        prevSnapshot,
+        curRepo.currentBranch,
+        curRepo.headHash || undefined
+      );
+      if (!extracted) return null;
+
+      const { nextData, record } = extracted;
+      const stampedData: NovelData = {
+        ...nextData,
+        meta: { ...nextData.meta, updatedAt: new Date().toISOString() },
+      };
+
+      const now = Date.now();
+      const coalesced =
+        lastHistoryPushAtRef.current !== null &&
+        now - lastHistoryPushAtRef.current <= HISTORY_COALESCE_MS;
+      const inherited = coalesced ? (softDeleteByStateRef.current.get(prevSnapshot) ?? []) : [];
+      softDeleteByStateRef.current.set(stampedData, [...inherited, record]);
+      lastHistoryPushAtRef.current = now;
+
+      editEpochRef.current += 1;
+      repoRef.current = { ...curRepo, data: stampedData, isDirty: true };
+      setRepo((prev) => (prev ? { ...prev, data: stampedData, isDirty: true } : prev));
+      pushSnapshot(prevSnapshot, now);
+      persistWorking(curRepo.projectPath, stampedData);
+
+      const dir = resolveBookTrashDir(
+        curRepo.projectPath,
+        curRepo.data.meta.title || curRepo.projectName
+      );
+      const nextTrash = [
+        record,
+        ...bookTrashRecordsRef.current.filter((r) => r.trashId !== record.trashId),
+      ];
+      bookTrashRecordsRef.current = nextTrash;
+      setBookTrashRecords(nextTrash);
+      if (loadedTrashDirRef.current === dir) {
+        void saveBookTrashForDir(dir, nextTrash);
+      }
+
+      notify(
+        trRef.current(
+          `已移入废稿箱「${record.title}」（可随时还原或 Ctrl+Z 撤销）`,
+          `Moved "${record.title}" to Trash (restore anytime or Ctrl+Z)`
+        ),
+        'info',
+        {
+          label: trRef.current('查看废稿箱', 'Open Trash'),
+          onClick: () => setTrashModalOpen(true),
+        }
+      );
+      return record;
+    },
+    [notify, persistWorking, pushSnapshot, saveBookTrashForDir, setTrashModalOpen]
+  );
+
   const undo = useCallback(() => {
     const curRepo = repoRef.current;
     if (!curRepo) return;
-    const restored = popUndo(curRepo.data);
+    const currentData = curRepo.data;
+    const restored = popUndo(currentData);
     if (!restored) return;
+    lastHistoryPushAtRef.current = null;
     editEpochRef.current += 1;
     repoRef.current = { ...curRepo, data: restored, isDirty: true };
     setRepo((prev) => (prev ? { ...prev, data: restored, isDirty: true } : prev));
     persistWorking(curRepo.projectPath, restored);
-  }, [persistWorking, popUndo]);
+
+    const undoneRecords = softDeleteByStateRef.current.get(currentData);
+    if (undoneRecords && undoneRecords.length > 0) {
+      const removeIds = new Set(undoneRecords.map((r) => r.trashId));
+      const prevTrash = bookTrashRecordsRef.current;
+      const nextTrash = prevTrash.filter((r) => !removeIds.has(r.trashId));
+      if (nextTrash.length !== prevTrash.length) {
+        bookTrashRecordsRef.current = nextTrash;
+        setBookTrashRecords(nextTrash);
+        const dir = resolveBookTrashDir(
+          curRepo.projectPath,
+          curRepo.data.meta.title || curRepo.projectName
+        );
+        if (loadedTrashDirRef.current === dir) {
+          void saveBookTrashForDir(dir, nextTrash);
+        }
+      }
+    }
+  }, [persistWorking, popUndo, saveBookTrashForDir]);
 
   const redo = useCallback(() => {
     const curRepo = repoRef.current;
     if (!curRepo) return;
     const restored = popRedo(curRepo.data);
     if (!restored) return;
+    lastHistoryPushAtRef.current = null;
     editEpochRef.current += 1;
     repoRef.current = { ...curRepo, data: restored, isDirty: true };
     setRepo((prev) => (prev ? { ...prev, data: restored, isDirty: true } : prev));
     persistWorking(curRepo.projectPath, restored);
-  }, [persistWorking, popRedo]);
+
+    const redoneRecords = softDeleteByStateRef.current.get(restored);
+    if (redoneRecords && redoneRecords.length > 0) {
+      const existingIds = new Set(bookTrashRecordsRef.current.map((r) => r.trashId));
+      const toRestore = redoneRecords
+        .filter(
+          (r) =>
+            !existingIds.has(r.trashId) && !permanentlyDeletedTrashIdsRef.current.has(r.trashId)
+        )
+        .reverse();
+      if (toRestore.length > 0) {
+        const nextTrash = [...toRestore, ...bookTrashRecordsRef.current];
+        bookTrashRecordsRef.current = nextTrash;
+        setBookTrashRecords(nextTrash);
+        const dir = resolveBookTrashDir(
+          curRepo.projectPath,
+          curRepo.data.meta.title || curRepo.projectName
+        );
+        if (loadedTrashDirRef.current === dir) {
+          void saveBookTrashForDir(dir, nextTrash);
+        }
+      }
+    }
+  }, [persistWorking, popRedo, saveBookTrashForDir]);
 
   // Custom axis labels (horizontal columns & vertical rows)
   const updateAxisLabels = useCallback(
@@ -728,10 +978,14 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const deletePlotCard = useCallback(
     (id: string) => {
-      updateNovel((d) => mutateDeletePlotCard(d, id));
-      setInspector((cur) => (cur?.kind === 'plot' && cur.id === id ? null : cur));
+      const rec = performSoftDelete((prev, branch, headHash) =>
+        extractPlotCardForTrash(prev, id, branch, headHash)
+      );
+      if (rec) {
+        setInspector((cur) => (cur?.kind === 'plot' && cur.id === id ? null : cur));
+      }
     },
-    [setInspector, updateNovel]
+    [performSoftDelete, setInspector]
   );
 
   const createSceneVariant = useCallback(
@@ -758,8 +1012,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         }
         notify(
           trRef.current(
-            `已新建同场多版场景「${createdCard.title}」`,
-            `Created scene variant "${createdCard.title}"`
+            `已派生平行场景「${createdCard.title}」`,
+            `Forked parallel version "${createdCard.title}"`
           ),
           'success'
         );
@@ -771,11 +1025,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const linkSceneAsVariant = useCallback(
     (sceneIdA: string, sceneIdB: string) => {
-      const labelA = trRef.current('版本 1', 'Variant 1');
-      const labelB = trRef.current('版本 2', 'Variant 2');
+      const labelA = trRef.current('版本 1', 'Version 1');
+      const labelB = trRef.current('版本 2', 'Version 2');
       updateNovel((d) => mutateLinkSceneAsVariant(d, sceneIdA, sceneIdB, labelA, labelB));
       notify(
-        trRef.current('已关联为同场多版', 'Linked as scene variants'),
+        trRef.current('已关联为平行版本', 'Linked as parallel versions'),
         'success'
       );
     },
@@ -786,7 +1040,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     (sceneId: string) => {
       updateNovel((d) => mutateUnlinkSceneVariant(d, sceneId));
       notify(
-        trRef.current('已移出同场多版组', 'Unlinked from variant group'),
+        trRef.current('已取消平行关联', 'Unlinked parallel version'),
         'info'
       );
     },
@@ -850,9 +1104,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const deleteChapter = useCallback(
     (id: string) => {
-      updateNovel((d) => mutateDeleteChapter(d, id));
+      performSoftDelete((prev, branch, headHash) =>
+        extractChapterForTrash(prev, id, branch, headHash)
+      );
     },
-    [updateNovel]
+    [performSoftDelete]
   );
 
   const assignSceneToChapter = useCallback(
@@ -892,6 +1148,33 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     [updateNovel]
   );
 
+  const forkAndUpdateSceneInChapter = useCallback(
+    (
+      chapterId: string,
+      slotIndex: number,
+      sceneId: string,
+      patch: Partial<PlotCard>,
+      variantLabel?: string
+    ): PlotCard | null => {
+      if (!repoRef.current?.data) return null;
+      let forked: PlotCard | null = null;
+      updateNovel((d) => {
+        const res = mutateForkAndUpdateSceneInChapter(
+          d,
+          chapterId,
+          slotIndex,
+          sceneId,
+          patch,
+          variantLabel
+        );
+        forked = res.forked;
+        return res.data;
+      });
+      return forked;
+    },
+    [updateNovel]
+  );
+
   // Characters
   const addCharacter = useCallback(
     (partial?: Partial<Character>): Character | null => {
@@ -914,10 +1197,14 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const deleteCharacter = useCallback(
     (id: string) => {
-      updateNovel((d) => mutateDeleteCharacter(d, id));
-      setInspector((cur) => (cur?.kind === 'character' && cur.id === id ? null : cur));
+      const rec = performSoftDelete((prev, branch, headHash) =>
+        extractCharacterForTrash(prev, id, branch, headHash)
+      );
+      if (rec) {
+        setInspector((cur) => (cur?.kind === 'character' && cur.id === id ? null : cur));
+      }
     },
-    [setInspector, updateNovel]
+    [performSoftDelete, setInspector]
   );
 
   const addRelation = useCallback(
@@ -972,10 +1259,14 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const deleteWorldEntry = useCallback(
     (id: string) => {
-      updateNovel((d) => mutateDeleteWorldEntry(d, id));
-      setInspector((cur) => (cur?.kind === 'world' && cur.id === id ? null : cur));
+      const rec = performSoftDelete((prev, branch, headHash) =>
+        extractWorldEntryForTrash(prev, id, branch, headHash)
+      );
+      if (rec) {
+        setInspector((cur) => (cur?.kind === 'world' && cur.id === id ? null : cur));
+      }
     },
-    [setInspector, updateNovel]
+    [performSoftDelete, setInspector]
   );
 
   // Foreshadowing threads CRUD
@@ -999,9 +1290,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const deleteForeshadowing = useCallback(
     (id: string) => {
-      updateNovel((d) => mutateDeleteForeshadowing(d, id));
+      performSoftDelete((prev, branch, headHash) =>
+        extractForeshadowingForTrash(prev, id, branch, headHash)
+      );
     },
-    [updateNovel]
+    [performSoftDelete]
   );
 
   const addForeshadowingMilestone = useCallback(
@@ -1450,9 +1743,9 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         return cur.isDirty ? cur.data : cur.headData;
       }
 
-      // 按 commitHash 查前端缓存（0ms）
+      // 按 commitHash 查前端缓存（0ms，兼容 16 位 MiniGit hash 与 40 位 Git SHA）
       const matchedBranch = cur.branches.find((b) => b.name === ref);
-      const targetHash = matchedBranch?.commitHash || (/^[0-9a-f]{40}$/i.test(ref) ? ref : '');
+      const targetHash = matchedBranch?.commitHash || (/^[0-9a-f]{16,40}$/i.test(ref) ? ref : '');
       if (targetHash) {
         const hit = refDataCacheRef.current.get(cacheKeyFor(cur.projectPath, targetHash));
         if (hit) return hit;
@@ -1703,6 +1996,143 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     await repoClient.revealFolder(dirPath);
   }, []);
 
+  const restoreBookTrashRecord = useCallback(
+    async (trashId: string, strategy: RestoreConflictStrategy = 'duplicate') => {
+      const curRepo = repoRef.current;
+      if (!curRepo) return;
+      const record = bookTrashRecordsRef.current.find((r) => r.trashId === trashId);
+      if (!record) return;
+
+      let result: RestoreResult | null = null;
+      updateNovel((prev) => {
+        const res = restoreBookRecord(prev, record, strategy);
+        result = res;
+        return res.nextData;
+      });
+      if (!result) return;
+      const resolvedResult: RestoreResult = result;
+
+      const nextTrash = bookTrashRecordsRef.current.filter((r) => r.trashId !== trashId);
+      bookTrashRecordsRef.current = nextTrash;
+      setBookTrashRecords(nextTrash);
+
+      const dir = resolveBookTrashDir(
+        curRepo.projectPath,
+        curRepo.data.meta.title || curRepo.projectName
+      );
+      await saveBookTrashForDir(dir, nextTrash);
+      notify(trRef.current(resolvedResult.summaryZh, resolvedResult.summaryEn), 'success');
+    },
+    [notify, saveBookTrashForDir, updateNovel]
+  );
+
+  const permanentlyDeleteBookTrashRecord = useCallback(
+    async (
+      trashId: string,
+      options?: { trashManuscriptFile?: boolean; removeChapterGit?: boolean }
+    ) => {
+      const curRepo = repoRef.current;
+      if (!curRepo) return;
+      const record = bookTrashRecordsRef.current.find((r) => r.trashId === trashId);
+      if (!record) return;
+
+      const dir = resolveBookTrashDir(
+        curRepo.projectPath,
+        curRepo.data.meta.title || curRepo.projectName
+      );
+      const bridge = getTrashBridge();
+
+      if (
+        record.entityKind === 'chapter' &&
+        (options?.trashManuscriptFile || options?.removeChapterGit)
+      ) {
+        const refs = await bridge.checkChapterAssetRefs(
+          dir,
+          record.entity.id,
+          record.entity.linkedNotePath,
+          record.entity.manuscriptGitId
+        );
+        if (
+          options.trashManuscriptFile &&
+          refs.linkedNotePath &&
+          refs.noteExists &&
+          refs.noteReferencedByBranches.length === 0 &&
+          bridge.trashManuscriptFile
+        ) {
+          await bridge.trashManuscriptFile(refs.linkedNotePath);
+        }
+        if (
+          options.removeChapterGit &&
+          refs.manuscriptGitId &&
+          refs.gitDirExists &&
+          refs.gitReferencedByBranches.length === 0 &&
+          bridge.removeChapterGitDir
+        ) {
+          await bridge.removeChapterGitDir(dir, refs.manuscriptGitId);
+        }
+      }
+
+      permanentlyDeletedTrashIdsRef.current.add(trashId);
+      const nextTrash = bookTrashRecordsRef.current.filter((r) => r.trashId !== trashId);
+      bookTrashRecordsRef.current = nextTrash;
+      setBookTrashRecords(nextTrash);
+      await saveBookTrashForDir(dir, nextTrash);
+
+      notify(
+        trRef.current(
+          `已彻底删除「${record.title}」`,
+          `Permanently deleted "${record.title}"`
+        ),
+        'info'
+      );
+    },
+    [notify, saveBookTrashForDir]
+  );
+
+  const clearBookTrash = useCallback(async () => {
+    const curRepo = repoRef.current;
+    if (!curRepo) return;
+    if (bookTrashRecordsRef.current.length === 0) return;
+
+    const dir = resolveBookTrashDir(
+      curRepo.projectPath,
+      curRepo.data.meta.title || curRepo.projectName
+    );
+    for (const r of bookTrashRecordsRef.current) {
+      permanentlyDeletedTrashIdsRef.current.add(r.trashId);
+    }
+    bookTrashRecordsRef.current = [];
+    setBookTrashRecords([]);
+    await saveBookTrashForDir(dir, []);
+
+    notify(
+      trRef.current(
+        '已清空当前作品废稿箱（正文笔记与版本历史均保留完好）',
+        'Cleared book trash (manuscript notes and version history preserved)'
+      ),
+      'info'
+    );
+  }, [notify, saveBookTrashForDir]);
+
+  const checkChapterTrashRefs = useCallback(
+    async (record: BookTrashRecord): Promise<ChapterExternalAssetRefs | null> => {
+      if (record.entityKind !== 'chapter') return null;
+      const curRepo = repoRef.current;
+      if (!curRepo) return null;
+      const dir = resolveBookTrashDir(
+        curRepo.projectPath,
+        curRepo.data.meta.title || curRepo.projectName
+      );
+      return getTrashBridge().checkChapterAssetRefs(
+        dir,
+        record.entity.id,
+        record.entity.linkedNotePath,
+        record.entity.manuscriptGitId
+      );
+    },
+    []
+  );
+
   const exportCurrentMarkdown = useCallback(async () => {
     const cur = repoRef.current;
     if (!cur) return;
@@ -1764,6 +2194,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       removeSceneFromChapter,
       moveSceneBetweenChapters,
       reorderSceneInChapter,
+      forkAndUpdateSceneInChapter,
       addCharacter,
       updateCharacter,
       deleteCharacter,
@@ -1808,6 +2239,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       openDemoVault,
       removeVaultFromList,
       revealVaultFolder,
+      bookTrashRecords,
+      restoreBookTrashRecord,
+      permanentlyDeleteBookTrashRecord,
+      clearBookTrash,
+      checkChapterTrashRefs,
     }),
     [
       repo,
@@ -1853,6 +2289,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       removeSceneFromChapter,
       moveSceneBetweenChapters,
       reorderSceneInChapter,
+      forkAndUpdateSceneInChapter,
       addCharacter,
       updateCharacter,
       deleteCharacter,
@@ -1897,6 +2334,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       openDemoVault,
       removeVaultFromList,
       revealVaultFolder,
+      bookTrashRecords,
+      restoreBookTrashRecord,
+      permanentlyDeleteBookTrashRecord,
+      clearBookTrash,
+      checkChapterTrashRefs,
     ]
   );
 

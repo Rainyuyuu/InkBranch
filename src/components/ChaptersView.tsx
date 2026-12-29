@@ -3,7 +3,6 @@ import { LayoutList, PenTool, Plus } from 'lucide-react';
 import { getObsidianHost } from '../lib/hostBridge';
 import { repoClient } from '../lib/repoClient';
 import {
-  countManuscriptWords,
   formatChapterOutlineForWriting,
 } from '../lib/storyAnalytics';
 import { buildVariantGroupMap } from '../lib/textDiff';
@@ -35,8 +34,11 @@ export const ChaptersView: React.FC = () => {
     moveSceneBetweenChapters,
     reorderSceneInChapter,
     addPlotCard,
+    updatePlotCard,
     createSceneVariant,
+    forkAndUpdateSceneInChapter,
     openVariantCompare,
+    openChapterInWriter,
     notify,
   } = useNovel();
 
@@ -128,10 +130,6 @@ export const ChaptersView: React.FC = () => {
   const unassignedCount = data.plotCards.filter(
     (s) => (sceneChaptersMap.get(s.id)?.length ?? 0) === 0
   ).length;
-  const totalDraftWords = chapters.reduce(
-    (acc, ch) => acc + countManuscriptWords(ch.draft || ''),
-    0
-  );
 
   const clearDragState = () => {
     setDragPayload(null);
@@ -182,15 +180,59 @@ export const ChaptersView: React.FC = () => {
   };
 
   const exportChapterDraft = async (chap: Chapter) => {
-    const noteLine = chap.notes
-      ? `> ${tr('备注：', 'Notes: ')}${chap.notes}\n\n`
-      : '';
-    const content = `# ${chap.title}\n\n${noteLine}${chap.draft || ''}`;
+    const lines: string[] = [`# ${chap.title}`, ''];
+    if (chap.notes.trim()) {
+      lines.push(`${tr('> **备注**：', '> **Notes**: ')}${chap.notes.trim()}`);
+    }
+    if (chap.hook?.trim()) {
+      lines.push(`${tr('> **补充备注**：', '> **Additional Notes**: ')}${chap.hook.trim()}`);
+    }
+    if (chap.notes.trim() || chap.hook?.trim()) {
+      lines.push('');
+    }
+
+    const scenes = chap.sceneIds
+      .map((sid) => sceneMap.get(sid))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+    scenes.forEach((sc, idx) => {
+      lines.push(`## ${idx + 1}. ${sc.title}${sc.timeLabel ? `（${sc.timeLabel}）` : ''}`);
+      lines.push('');
+      if (sc.summary.trim()) {
+        lines.push(sc.summary.trim());
+        lines.push('');
+      }
+      if (sc.beats.length > 0) {
+        lines.push(`**${tr('关键桥段', 'Key Beats')}**`);
+        sc.beats.forEach((b, bi) => {
+          lines.push(`${bi + 1}. ${b}`);
+        });
+        lines.push('');
+      }
+      const directive = chap.sceneDirectives?.[sc.id];
+      if (directive?.note?.trim()) {
+        lines.push(`${tr('> **备注**：', '> **Note**: ')}${directive.note.trim()}`);
+        lines.push('');
+      }
+      if (directive?.transitionOut?.trim()) {
+        lines.push(`> **${tr('场间转场', 'Transition')}**：${directive.transitionOut.trim()}`);
+        lines.push('');
+      }
+    });
+
+    if (chap.draft?.trim()) {
+      lines.push(`## ${tr('关键台词 / 片段摘录', 'Key Lines / Excerpts')}`);
+      lines.push('');
+      lines.push(chap.draft.trim());
+      lines.push('');
+    }
+
+    const content = lines.join('\n').trimEnd() + '\n';
     const safeName = `${chap.title.replace(/[\\/:*?"<>|]/g, '_')}.md`;
     const saved = await repoClient.exportMarkdown(repo.projectPath ?? null, content, safeName);
     if (saved) {
       notify(
-        tr(`已导出章节草稿至 ${saved}`, `Exported chapter draft to ${saved}`),
+        tr(`已导出本章细纲至 ${saved}`, `Exported chapter outline to ${saved}`),
         'success'
       );
     }
@@ -300,11 +342,10 @@ export const ChaptersView: React.FC = () => {
                 color: subMode === 'write' ? 'var(--accent-indigo)' : 'var(--text-muted)',
                 boxShadow: subMode === 'write' ? 'var(--shadow-card)' : 'none',
               }}
-              title={tr('可选：留存章节摘录或临时片段', 'Optional chapter excerpts or snippets')}
+              title={tr('串联编辑本章场景细纲、场间转场与关键摘录', 'Edit chained scene outlines, transitions, and key excerpts')}
             >
               <PenTool className="w-3.5 h-3.5" />
-              {tr('摘录', 'Excerpts')}
-              {totalDraftWords > 0 ? ` (${totalDraftWords})` : ''}
+              {tr('细纲台', 'Outline')}
             </button>
           </div>
 
@@ -330,20 +371,36 @@ export const ChaptersView: React.FC = () => {
         </div>
       </header>
 
-      {/* MODE A: SPLIT-SCREEN WRITING */}
+      {/* MODE A: CHAPTER OUTLINE DESK */}
       {subMode === 'write' ? (
         <ChapterDetailEditor
           data={data}
           chapters={chapters}
           targetChapter={targetChapter}
           sceneMap={sceneMap}
+          trackMap={trackMap}
           charMap={charMap}
           worldMap={worldMap}
+          sceneChaptersMap={sceneChaptersMap}
+          variantGroupMap={variantGroupMap}
+          copiedChapId={copiedChapId}
           onSelectChapter={setActiveChapterId}
           onAddChapter={handleAddChapter}
+          onSwitchToCompose={() => setSubMode('compose')}
+          onCreateSceneInChapter={(chapterId) => {
+            const created = addPlotCard({ title: tr('新场景', 'New scene') });
+            if (created) addSceneToChapter(created.id, chapterId);
+          }}
           onUpdateChapter={updateChapter}
+          onUpdatePlotCard={updatePlotCard}
+          onForkAndUpdateSceneInChapter={forkAndUpdateSceneInChapter}
+          onOpenVariantCompare={(groupId, sceneId) => openVariantCompare(groupId, sceneId)}
           onSetInspector={setInspector}
+          onCopyChapterBrief={copyChapterBrief}
+          onOpenInWriter={openChapterInWriter}
+          onOpenObsidianDraft={openObsidianDraft}
           onExportChapterDraft={exportChapterDraft}
+          notify={notify}
         />
       ) : (
         /* MODE B: COMPOSE CHAPTERS FROM SCENES */
@@ -448,6 +505,7 @@ export const ChaptersView: React.FC = () => {
             onDropScene={handleDropScene}
             onDropChapter={handleDropChapter}
             onCopyChapterBrief={copyChapterBrief}
+            onOpenInWriter={openChapterInWriter}
             onOpenObsidianDraft={openObsidianDraft}
           />
         </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Check, GitCompare, GripVertical, Plus, Search } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import type {
@@ -9,6 +9,8 @@ import type {
   TimelineAct,
   TimelineTrack,
 } from '../../types/novel';
+
+const POOL_PAGE_SIZE = 80;
 
 interface ChapterScenePoolPanelProps {
   mobileVisible?: boolean;
@@ -60,6 +62,30 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
   onDragEnd,
 }) => {
   const { tr } = useI18n();
+  const [visibleCount, setVisibleCount] = useState(POOL_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(POOL_PAGE_SIZE);
+  }, [poolFilter, actFilter, search]);
+
+  const displayedScenes =
+    poolScenes.length > visibleCount ? poolScenes.slice(0, visibleCount) : poolScenes;
+  const remainingCount = poolScenes.length - displayedScenes.length;
+
+  const loadMoreScenes = useCallback(() => {
+    setVisibleCount((prev) => Math.min(poolScenes.length, prev + POOL_PAGE_SIZE));
+  }, [poolScenes.length]);
+
+  const handlePoolScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (remainingCount <= 0) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+        loadMoreScenes();
+      }
+    },
+    [remainingCount, loadMoreScenes]
+  );
 
   return (
     <div
@@ -144,7 +170,7 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div onScroll={handlePoolScroll} className="flex-1 overflow-y-auto p-3 space-y-2">
         {poolScenes.length === 0 ? (
           <div className="text-center py-10 text-xs" style={{ color: 'var(--text-faint)' }}>
             {poolFilter === 'unassigned'
@@ -155,7 +181,8 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
               : tr('没有匹配的场景', 'No matching scenes')}
           </div>
         ) : (
-          poolScenes.map((sc) => {
+          <>
+          {displayedScenes.map((sc) => {
             const track = trackMap.get(sc.trackId);
             const act = actMap.get(sc.actId);
             const assignedChapters = sceneChaptersMap.get(sc.id) ?? [];
@@ -265,15 +292,15 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                           color: 'var(--accent-amber)',
                         }}
                         title={tr(
-                          `同场多版（共 ${variantMembers.length} 版）· 点击并排对比差异`,
-                          `Scene variants (${variantMembers.length} versions) · Click to compare`
+                          `平行场景（共 ${variantMembers.length} 版）· 点击平行对比`,
+                          `Parallel versions (${variantMembers.length}) · Click to compare`
                         )}
                       >
                         <GitCompare className="w-2.5 h-2.5" />
                         <span>
                           {sc.variantLabel
-                            ? tr(`多版·${sc.variantLabel}`, `Var·${sc.variantLabel}`)
-                            : tr(`多版 ×${variantMembers.length}`, `Var ×${variantMembers.length}`)}
+                            ? tr(`平行版·${sc.variantLabel}`, `Parallel·${sc.variantLabel}`)
+                            : tr(`平行版 ×${variantMembers.length}`, `Parallel ×${variantMembers.length}`)}
                         </span>
                       </button>
                     )}
@@ -294,7 +321,25 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                 )}
               </div>
             );
-          })
+          })}
+          {remainingCount > 0 && (
+            <button
+              type="button"
+              onClick={loadMoreScenes}
+              className="w-full py-2 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+              style={{
+                background: 'var(--bg-canvas)',
+                border: '1px solid var(--border-ink)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {tr(
+                `加载更多场景（剩余 ${remainingCount} 场）`,
+                `Load more scenes (${remainingCount} remaining)`
+              )}
+            </button>
+          )}
+          </>
         )}
       </div>
     </div>

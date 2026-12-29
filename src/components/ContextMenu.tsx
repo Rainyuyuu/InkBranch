@@ -763,7 +763,7 @@ export function useSceneContextMenu() {
           : []),
         { type: 'divider' },
         {
-          label: tr('派生同分异构场景版', 'Create scene isomer variant'),
+          label: tr('派生平行版', 'Fork parallel version'),
           icon: <CopyPlus className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
           onClick: () => {
             createSceneVariant(card.id);
@@ -773,8 +773,8 @@ export function useSceneContextMenu() {
           ? [
               {
                 label: tr(
-                  `并排对比同分异构变体（共 ${variantSiblings.length} 版）`,
-                  `Compare scene variants (${variantSiblings.length})`
+                  `平行对比（共 ${variantSiblings.length} 版）`,
+                  `Compare parallel versions (${variantSiblings.length})`
                 ),
                 icon: <GitCompare className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
                 onClick: () => {

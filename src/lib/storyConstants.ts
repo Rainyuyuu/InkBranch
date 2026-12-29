@@ -64,7 +64,7 @@ export const PLOT_STATUS_LIST: readonly PlotStatusMeta[] = [
   },
   {
     id: 'cut',
-    zh: '弃稿',
+    zh: '暂弃',
     en: 'Cut',
     badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
     dotColor: '#C94035',

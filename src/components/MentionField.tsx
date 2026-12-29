@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BookOpen, Sparkles, User } from 'lucide-react';
 import { getCharacterStateTimeline } from '../lib/storyAnalytics';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
-import type { Character, NovelData, WorldEntry } from '../types/novel';
+import type { Character, WorldEntry } from '../types/novel';
+import { AutoResizeTextarea } from './AutoResizeTextarea';
 
 interface MentionCandidate {
   kind: 'character' | 'world';
@@ -13,84 +15,136 @@ interface MentionCandidate {
   color?: string;
 }
 
-function buildCandidates(
-  data: NovelData,
-  charFallback: string,
-  worldFallback: string
-): MentionCandidate[] {
-  const list: MentionCandidate[] = [];
-  for (const c of data.characters) {
-    if (c.name.trim()) {
-      list.push({
-        kind: 'character',
-        id: c.id,
-        label: c.name.trim(),
-        sub: [c.role, c.faction].filter(Boolean).join(' · ') || charFallback,
-        color: c.color,
-      });
-    }
-  }
-  for (const w of data.worldEntries) {
-    if (w.title.trim()) {
-      list.push({
-        kind: 'world',
-        id: w.id,
-        label: w.title.trim(),
-        sub: w.category || worldFallback,
-      });
-    }
-  }
-  return list;
+interface CompiledMentionIndex {
+  regex: RegExp | null;
+  byLabel: Map<string, MentionCandidate>;
+  charMap: Map<string, Character>;
+  worldMap: Map<string, WorldEntry>;
+  candidates: MentionCandidate[];
 }
+
+const compiledMentionCache = new WeakMap<
+  Character[],
+  WeakMap<WorldEntry[], CompiledMentionIndex>
+>();
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function getCompiledMentionIndex(
+  characters: Character[],
+  worldEntries: WorldEntry[]
+): CompiledMentionIndex {
+  let byWorld = compiledMentionCache.get(characters);
+  if (byWorld) {
+    const cached = byWorld.get(worldEntries);
+    if (cached) return cached;
+  } else {
+    byWorld = new WeakMap<WorldEntry[], CompiledMentionIndex>();
+    compiledMentionCache.set(characters, byWorld);
+  }
+
+  const candidates: MentionCandidate[] = [];
+  const charMap = new Map<string, Character>();
+  const worldMap = new Map<string, WorldEntry>();
+
+  for (const c of characters) {
+    charMap.set(c.id, c);
+    const label = c.name.trim();
+    if (label) {
+      candidates.push({
+        kind: 'character',
+        id: c.id,
+        label,
+        sub: [c.role, c.faction].filter(Boolean).join(' · '),
+        color: c.color,
+      });
+    }
+  }
+
+  for (const w of worldEntries) {
+    worldMap.set(w.id, w);
+    const label = w.title.trim();
+    if (label) {
+      candidates.push({
+        kind: 'world',
+        id: w.id,
+        label,
+        sub: w.category || '',
+      });
+    }
+  }
+
+  const matchable = candidates.filter((c) => c.label.length >= 2);
+  matchable.sort((a, b) => b.label.length - a.label.length);
+
+  const byLabel = new Map<string, MentionCandidate>();
+  const uniqueLabels: string[] = [];
+  for (const c of matchable) {
+    if (!byLabel.has(c.label)) {
+      byLabel.set(c.label, c);
+      uniqueLabels.push(c.label);
+    }
+  }
+
+  const regex =
+    uniqueLabels.length > 0
+      ? new RegExp(`(\\[\\[[^\\]]+\\]\\]|${uniqueLabels.map(escapeRegExp).join('|')})`, 'g')
+      : null;
+
+  const compiled: CompiledMentionIndex = {
+    regex,
+    byLabel,
+    charMap,
+    worldMap,
+    candidates,
+  };
+  byWorld.set(worldEntries, compiled);
+  return compiled;
+}
+
 interface HoverCardProps {
   kind: 'character' | 'world';
   entity: Character | WorldEntry;
-  data: NovelData;
   onJump: () => void;
 }
 
-const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump }) => {
+const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, onJump }) => {
   const { tr } = useI18n();
-  const { resolveAssetUrl } = useNovel();
+  const { repo, resolveAssetUrl } = useNovel();
+  const data = repo?.data;
 
   if (kind === 'character') {
     const ch = entity as Character;
-    const states = getCharacterStateTimeline(ch.id, data);
+    const states = data ? getCharacterStateTimeline(ch.id, data) : [];
     const latestStates = states.slice(-3);
     const avatarUrl = resolveAssetUrl(ch.avatar);
 
     return (
-      <div
-        className="w-72 paper-elevated rounded-xl p-3 space-y-2 text-left shadow-xl pointer-events-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2.5">
+      <div className="w-full p-4 space-y-3 text-left">
+        <div className="flex items-center gap-3">
           {avatarUrl ? (
             <img
               src={avatarUrl}
               alt={ch.name}
-              className="w-9 h-9 rounded-full object-cover shrink-0 border"
+              className="w-11 h-11 rounded-full object-cover shrink-0 border"
               style={{ borderColor: ch.color }}
             />
           ) : (
             <div
-              className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
+              className="w-11 h-11 rounded-full flex items-center justify-center text-white text-base font-bold shrink-0"
               style={{ background: ch.color }}
             >
               {ch.name.slice(0, 1)}
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="font-serif-editorial font-semibold text-xs truncate">{ch.name}</span>
+            <div className="flex items-center gap-2">
+              <span className="font-serif-editorial font-bold text-base truncate">{ch.name}</span>
               {ch.role && (
                 <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
+                  className="text-xs px-2 py-0.5 rounded-full shrink-0"
                   style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
                 >
                   {ch.role}
@@ -98,26 +152,26 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
               )}
             </div>
             {(ch.alias || ch.faction) && (
-              <div className="text-[10.5px] truncate" style={{ color: 'var(--text-faint)' }}>
+              <div className="text-[13px] truncate mt-0.5" style={{ color: 'var(--text-faint)' }}>
                 {[ch.alias, ch.faction].filter(Boolean).join(' · ')}
               </div>
             )}
           </div>
         </div>
         {ch.summary && (
-          <p className="text-[11px] leading-relaxed line-clamp-3" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-[13.5px] leading-relaxed line-clamp-3" style={{ color: 'var(--text-muted)' }}>
             {ch.summary}
           </p>
         )}
         {latestStates.length > 0 && (
-          <div className="pt-1.5 border-t space-y-1" style={{ borderColor: 'var(--border-ink)' }}>
-            <div className="text-[10px] font-semibold" style={{ color: 'var(--text-faint)' }}>
+          <div className="pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--border-ink)' }}>
+            <div className="text-[12.5px] font-semibold" style={{ color: 'var(--text-faint)' }}>
               {tr('近期状态变动', 'Recent state changes')}
             </div>
             {latestStates.map((st) => (
-              <div key={st.change.id} className="text-[10.5px] leading-snug">
+              <div key={st.change.id} className="text-[13px] leading-relaxed">
                 <span
-                  className="px-1 py-0.2 rounded mr-1 text-[9.5px]"
+                  className="px-1.5 py-0.5 rounded mr-1.5 text-xs"
                   style={{ background: 'var(--accent-indigo-soft)', color: 'var(--accent-indigo)' }}
                 >
                   {st.change.category}
@@ -130,7 +184,7 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
         <button
           type="button"
           onClick={onJump}
-          className="w-full text-center text-[10.5px] py-1 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
+          className="w-full text-center text-[13px] py-2 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
           style={{ background: 'var(--bg-subtle)', color: 'var(--accent-indigo)' }}
         >
           {tr('打开角色完整档案 →', 'Open character profile →')}
@@ -141,15 +195,12 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
 
   const w = entity as WorldEntry;
   return (
-    <div
-      className="w-72 paper-elevated rounded-xl p-3 space-y-2 text-left shadow-xl pointer-events-auto"
-      onClick={(e) => e.stopPropagation()}
-    >
+    <div className="w-full p-4 space-y-3 text-left">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-serif-editorial font-semibold text-xs truncate">{w.title}</span>
+        <span className="font-serif-editorial font-bold text-base truncate">{w.title}</span>
         {w.category && (
           <span
-            className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0"
+            className="text-xs px-2 py-0.5 rounded-full shrink-0"
             style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
           >
             {w.category}
@@ -157,14 +208,17 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
         )}
       </div>
       {w.summary && (
-        <p className="text-[11px] leading-relaxed line-clamp-3" style={{ color: 'var(--text-muted)' }}>
+        <p className="text-[13.5px] leading-relaxed line-clamp-3" style={{ color: 'var(--text-muted)' }}>
           {w.summary}
         </p>
       )}
       {w.attributes.length > 0 && (
-        <div className="pt-1.5 border-t space-y-0.5" style={{ borderColor: 'var(--border-ink)' }}>
+        <div className="pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--border-ink)' }}>
+          <div className="text-[12.5px] font-semibold" style={{ color: 'var(--text-faint)' }}>
+            {tr('核心属性', 'Key attributes')}
+          </div>
           {w.attributes.slice(0, 3).map((attr, idx) => (
-            <div key={idx} className="text-[10.5px] flex gap-1.5">
+            <div key={idx} className="text-[13px] leading-relaxed flex gap-1.5">
               <span className="shrink-0 font-medium" style={{ color: 'var(--text-faint)' }}>
                 {attr.key}:
               </span>
@@ -178,7 +232,7 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
       <button
         type="button"
         onClick={onJump}
-        className="w-full text-center text-[10.5px] py-1 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
+        className="w-full text-center text-[13px] py-2 rounded-lg font-medium cursor-pointer transition hover:opacity-90"
         style={{ background: 'var(--bg-subtle)', color: 'var(--accent-indigo)' }}
       >
         {tr('打开设定词条详情 →', 'Open world entry →')}
@@ -187,62 +241,225 @@ const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, data, onJump 
   );
 };
 
+const HOVER_VIEWPORT_MARGIN = 12;
+const HOVER_CARD_GAP = 8;
+const HOVER_CARD_TARGET_WIDTH = 372;
+const HOVER_CARD_MIN_BELOW_SPACE = 240;
+const HOVER_CARD_MAX_HEIGHT = 440;
+const HOVER_CLOSE_DELAY_MS = 120;
+
+interface HoverCardPosition {
+  left: number;
+  width: number;
+  maxHeight: number;
+  placement: 'below' | 'above';
+  top?: number;
+  bottom?: number;
+}
+
+function computeHoverCardPosition(rect: DOMRect, portalTarget: Element): HoverCardPosition {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isBodyTarget = portalTarget === document.body;
+  const containerRect = isBodyTarget ? null : portalTarget.getBoundingClientRect();
+
+  // Compute safe visible bounds in viewport coordinates so the card stays inside
+  // both the browser viewport and `.inkbranch-obsidian-root` (`overflow: hidden`).
+  const visibleLeft = containerRect ? Math.max(0, containerRect.left) : 0;
+  const visibleTop = containerRect ? Math.max(0, containerRect.top) : 0;
+  const visibleRight = containerRect ? Math.min(vw, containerRect.right) : vw;
+  const visibleBottom = containerRect ? Math.min(vh, containerRect.bottom) : vh;
+
+  const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+  const width = Math.max(0, Math.min(HOVER_CARD_TARGET_WIDTH, visibleWidth - HOVER_VIEWPORT_MARGIN * 2));
+  const minViewportLeft = visibleLeft + HOVER_VIEWPORT_MARGIN;
+  const maxViewportLeft = Math.max(minViewportLeft, visibleRight - width - HOVER_VIEWPORT_MARGIN);
+  const viewportLeft = Math.min(Math.max(rect.left, minViewportLeft), maxViewportLeft);
+
+  const spaceBelow = Math.max(0, visibleBottom - rect.bottom - HOVER_CARD_GAP - HOVER_VIEWPORT_MARGIN);
+  const spaceAbove = Math.max(0, rect.top - visibleTop - HOVER_CARD_GAP - HOVER_VIEWPORT_MARGIN);
+  const placeAbove = spaceBelow < HOVER_CARD_MIN_BELOW_SPACE && spaceAbove > spaceBelow;
+
+  // `.inkbranch-obsidian-root` uses `transform: translateZ(0)` and `contain: layout style`,
+  // which establishes the containing block for `position: fixed` descendants.
+  const originLeft = containerRect ? containerRect.left : 0;
+  const originTop = containerRect ? containerRect.top : 0;
+  const originBottom = containerRect ? containerRect.bottom : vh;
+  const left = viewportLeft - originLeft;
+
+  if (placeAbove) {
+    const viewportBottom = Math.min(visibleBottom - HOVER_VIEWPORT_MARGIN, rect.top - HOVER_CARD_GAP);
+    const availableAbove = Math.max(0, viewportBottom - (visibleTop + HOVER_VIEWPORT_MARGIN));
+    return {
+      left,
+      width,
+      placement: 'above',
+      bottom: originBottom - viewportBottom,
+      maxHeight: Math.min(HOVER_CARD_MAX_HEIGHT, availableAbove),
+    };
+  }
+
+  const viewportTop = Math.max(visibleTop + HOVER_VIEWPORT_MARGIN, rect.bottom + HOVER_CARD_GAP);
+  const availableBelow = Math.max(0, visibleBottom - HOVER_VIEWPORT_MARGIN - viewportTop);
+  return {
+    left,
+    width,
+    placement: 'below',
+    top: viewportTop - originTop,
+    maxHeight: Math.min(HOVER_CARD_MAX_HEIGHT, availableBelow),
+  };
+}
+
 interface MentionChipProps {
   label: string;
   candidate: MentionCandidate;
-  data: NovelData;
+  charMap: Map<string, Character>;
+  worldMap: Map<string, WorldEntry>;
   onJump: () => void;
 }
 
-const MentionChip: React.FC<MentionChipProps> = ({ label, candidate, data, onJump }) => {
-  const [open, setOpen] = useState(false);
+const MentionChip: React.FC<MentionChipProps> = ({
+  label,
+  candidate,
+  charMap,
+  worldMap,
+  onJump,
+}) => {
+  const triggerRef = useRef<HTMLSpanElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const closeTimer = useRef<number | null>(null);
+  const [cardState, setCardState] = useState<{
+    position: HoverCardPosition;
+    container: Element;
+  } | null>(null);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  const closeImmediately = useCallback(() => {
+    clearCloseTimer();
+    setCardState(null);
+  }, [clearCloseTimer]);
+
+  const scheduleClose = useCallback(() => {
+    clearCloseTimer();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setCardState(null);
+    }, HOVER_CLOSE_DELAY_MS);
+  }, [clearCloseTimer]);
+
+  const handleTriggerEnter = useCallback(() => {
+    clearCloseTimer();
+    const triggerEl = triggerRef.current;
+    if (!triggerEl) return;
+    const container = triggerEl.closest('.inkbranch-obsidian-root') ?? document.body;
+    const position = computeHoverCardPosition(triggerEl.getBoundingClientRect(), container);
+    setCardState({ position, container });
+  }, [clearCloseTimer]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimer.current !== null) {
+        window.clearTimeout(closeTimer.current);
+        closeTimer.current = null;
+      }
+    };
+  }, []);
+
+  const isOpen = cardState !== null;
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleScroll = (event: Event) => {
+      if (cardRef.current && event.target instanceof Node && cardRef.current.contains(event.target)) {
+        return;
+      }
+      closeImmediately();
+    };
+
+    const handleResize = () => {
+      closeImmediately();
+    };
+
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, closeImmediately]);
 
   const entity =
     candidate.kind === 'character'
-      ? data.characters.find((c) => c.id === candidate.id)
-      : data.worldEntries.find((w) => w.id === candidate.id);
+      ? charMap.get(candidate.id)
+      : worldMap.get(candidate.id);
 
   if (!entity) return <>{label}</>;
 
-  const handleEnter = () => {
-    if (closeTimer.current) window.clearTimeout(closeTimer.current);
-    setOpen(true);
-  };
-  const handleLeave = () => {
-    closeTimer.current = window.setTimeout(() => setOpen(false), 180);
-  };
-
   return (
-    <span
-      className="relative inline-block"
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onJump();
-        }}
-        className="inline px-0.5 rounded cursor-pointer transition hover:opacity-80"
-        style={{
-          color:
-            candidate.kind === 'character' && candidate.color
-              ? `color-mix(in srgb, ${candidate.color} 55%, var(--text-ink))`
-              : 'var(--accent-text)',
-          borderBottom: '1px dashed currentColor',
-          fontWeight: 500,
-        }}
+    <>
+      <span
+        ref={triggerRef}
+        className="inline-block"
+        onMouseEnter={handleTriggerEnter}
+        onMouseLeave={scheduleClose}
       >
-        {label}
-      </button>
-      {open && (
-        <span className="absolute left-0 top-full mt-1.5 z-50 block">
-          <EntityHoverCard kind={candidate.kind} entity={entity} data={data} onJump={onJump} />
-        </span>
-      )}
-    </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            closeImmediately();
+            onJump();
+          }}
+          className="inline px-0.5 rounded cursor-pointer transition hover:opacity-80"
+          style={{
+            color:
+              candidate.kind === 'character' && candidate.color
+                ? `color-mix(in srgb, ${candidate.color} 55%, var(--text-ink))`
+                : 'var(--accent-text)',
+            borderBottom: '1px dashed currentColor',
+            fontWeight: 500,
+          }}
+        >
+          {label}
+        </button>
+      </span>
+      {cardState &&
+        createPortal(
+          <div
+            ref={cardRef}
+            className="fixed z-[120] paper-elevated rounded-xl shadow-xl pointer-events-auto overflow-y-auto"
+            style={{
+              left: cardState.position.left,
+              ...(cardState.position.placement === 'above'
+                ? { bottom: cardState.position.bottom }
+                : { top: cardState.position.top }),
+              width: cardState.position.width,
+              maxHeight: cardState.position.maxHeight,
+              color: 'var(--text-ink)',
+            }}
+            onMouseEnter={clearCloseTimer}
+            onMouseLeave={scheduleClose}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <EntityHoverCard
+              kind={candidate.kind}
+              entity={entity}
+              onJump={() => {
+                closeImmediately();
+                onJump();
+              }}
+            />
+          </div>,
+          cardState.container
+        )}
+    </>
   );
 };
 
@@ -254,35 +471,25 @@ export const MentionRichText: React.FC<{
   text: string;
   className?: string;
   style?: React.CSSProperties;
-}> = ({ text, className = '', style }) => {
-  const { tr } = useI18n();
+}> = React.memo(({ text, className = '', style }) => {
   const { repo, setInspector } = useNovel();
-  const data = repo?.data;
-  const charFallback = tr('角色', 'Character');
-  const worldFallback = tr('设定词条', 'World entry');
+  const characters = repo?.data.characters;
+  const worldEntries = repo?.data.worldEntries;
 
   const nodes = useMemo(() => {
-    if (!data || !text) return [text];
-    const candidates = buildCandidates(data, charFallback, worldFallback).filter(
-      (c) => c.label.length >= 2
+    if (!characters || !worldEntries || !text) return [text];
+    const { regex, byLabel, charMap, worldMap } = getCompiledMentionIndex(
+      characters,
+      worldEntries
     );
-    if (candidates.length === 0) return [text];
-
-    // Sort by descending length so longer terms match before substrings
-    const sorted = [...candidates].sort((a, b) => b.label.length - a.label.length);
-    const byLabel = new Map<string, MentionCandidate>();
-    for (const c of sorted) {
-      if (!byLabel.has(c.label)) byLabel.set(c.label, c);
-    }
-
-    const termPattern = sorted.map((c) => escapeRegExp(c.label)).join('|');
-    const regex = new RegExp(`(\\[\\[[^\\]]+\\]\\]|${termPattern})`, 'g');
+    if (!regex) return [text];
 
     const result: React.ReactNode[] = [];
     let lastIndex = 0;
     let match: RegExpExecArray | null;
     let keyIdx = 0;
 
+    regex.lastIndex = 0;
     while ((match = regex.exec(text)) !== null) {
       if (match.index > lastIndex) {
         result.push(text.slice(lastIndex, match.index));
@@ -296,7 +503,8 @@ export const MentionRichText: React.FC<{
             key={`m-${keyIdx++}`}
             label={stripped}
             candidate={cand}
-            data={data}
+            charMap={charMap}
+            worldMap={worldMap}
             onJump={() => setInspector({ kind: cand.kind, id: cand.id })}
           />
         );
@@ -309,14 +517,14 @@ export const MentionRichText: React.FC<{
       result.push(text.slice(lastIndex));
     }
     return result;
-  }, [charFallback, data, setInspector, text, worldFallback]);
+  }, [characters, worldEntries, setInspector, text]);
 
   return (
     <span className={className} style={style}>
       {nodes}
     </span>
   );
-};
+});
 
 interface MentionTextareaProps {
   value: string;
@@ -324,6 +532,7 @@ interface MentionTextareaProps {
   onMentionEntity?: (kind: 'character' | 'world', id: string) => void;
   placeholder?: string;
   rows?: number;
+  maxHeight?: number;
   className?: string;
   style?: React.CSSProperties;
   showDetectedBar?: boolean;
@@ -339,13 +548,15 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   onMentionEntity,
   placeholder,
   rows = 4,
+  maxHeight,
   className = '',
   style,
   showDetectedBar = true,
 }) => {
   const { tr } = useI18n();
   const { repo, setInspector } = useNovel();
-  const data = repo?.data;
+  const characters = repo?.data.characters;
+  const worldEntries = repo?.data.worldEntries;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const charFallback = tr('角色', 'Character');
   const worldFallback = tr('设定词条', 'World entry');
@@ -357,18 +568,23 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   } | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
 
-  const candidates = useMemo(
-    () => (data ? buildCandidates(data, charFallback, worldFallback) : []),
-    [charFallback, data, worldFallback]
+  const compiled = useMemo(
+    () => (characters && worldEntries ? getCompiledMentionIndex(characters, worldEntries) : null),
+    [characters, worldEntries]
   );
+  const candidates = compiled?.candidates ?? [];
 
   const filtered = useMemo(() => {
     if (!trigger) return [];
     const q = trigger.query.trim().toLowerCase();
     return candidates
-      .filter((c) => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q))
+      .filter((c) => {
+        if (!q) return true;
+        const subText = c.sub || (c.kind === 'character' ? charFallback : worldFallback);
+        return c.label.toLowerCase().includes(q) || subText.toLowerCase().includes(q);
+      })
       .slice(0, 8);
-  }, [candidates, trigger]);
+  }, [candidates, charFallback, trigger, worldFallback]);
 
   const detectedRefs = useMemo(() => {
     if (!showDetectedBar || !value || candidates.length === 0) return [];
@@ -419,10 +635,11 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
 
   return (
     <div className="relative space-y-1.5">
-      <textarea
+      <AutoResizeTextarea
         ref={textareaRef}
         value={value}
-        rows={rows}
+        minRows={rows}
+        maxHeight={maxHeight}
         placeholder={placeholder}
         onChange={(e) => {
           onChange(e.target.value);
@@ -490,14 +707,14 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
                 <span className="truncate">{cand.label}</span>
               </span>
               <span className="text-[10px] shrink-0 truncate max-w-[90px]" style={{ color: 'var(--text-faint)' }}>
-                {cand.sub}
+                {cand.sub || (cand.kind === 'character' ? charFallback : worldFallback)}
               </span>
             </button>
           ))}
         </div>
       )}
 
-      {showDetectedBar && detectedRefs.length > 0 && data && (
+      {showDetectedBar && detectedRefs.length > 0 && compiled && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           <span className="text-[10px]" style={{ color: 'var(--text-faint)' }}>
             {tr('提及速查：', 'Mentions:')}
@@ -511,7 +728,8 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
               <MentionChip
                 label={cand.label}
                 candidate={cand}
-                data={data}
+                charMap={compiled.charMap}
+                worldMap={compiled.worldMap}
                 onJump={() => setInspector({ kind: cand.kind, id: cand.id })}
               />
             </span>

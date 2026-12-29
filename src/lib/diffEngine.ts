@@ -1,5 +1,6 @@
 import type {
   Chapter,
+  ChapterSceneDirective,
   Character,
   CharacterRelation,
   ForeshadowingThread,
@@ -104,7 +105,7 @@ export function computeSemanticDiff(
         p,
         [
           { key: 'title', label: t('场景标题', 'Scene title') },
-          { key: 'variantLabel', label: t('同构变体标注', 'Variant label') },
+          { key: 'variantLabel', label: t('平行版本标注', 'Parallel version label') },
           { key: 'timeLabel', label: t('时间/地点', 'Time / location') },
           { key: 'summary', label: t('场景概要', 'Summary') },
           {
@@ -229,6 +230,44 @@ export function computeSemanticDiff(
   }
 
   // Chapters diff
+  const formatDirectives = (
+    raw: unknown,
+    sceneLookup: Map<string, PlotCard>
+  ): string => {
+    if (!raw || typeof raw !== 'object') return '';
+    const entries = Object.entries(raw as Record<string, ChapterSceneDirective>)
+      .map(([sid, dir]) => {
+        if (!dir) return null;
+        const note = dir.note?.trim() ?? '';
+        const trans = dir.transitionOut?.trim() ?? '';
+        if (!note && !trans) return null;
+        const title = sceneLookup.get(sid)?.title ?? compPlotMap.get(sid)?.title ?? basePlotMap.get(sid)?.title ?? sid;
+        const parts: string[] = [];
+        if (note) parts.push(isEn ? `Note "${note}"` : `备注「${note}」`);
+        if (trans) parts.push(`${t('转场', 'Transition')}「${trans}」`);
+        return { sid, text: `${title}：${parts.join(' / ')}` };
+      })
+      .filter((x): x is { sid: string; text: string } => Boolean(x))
+      .sort((a, b) => a.sid.localeCompare(b.sid));
+    return entries.map((e) => e.text).join(listSep);
+  };
+
+  const formatExcerptSummary = (raw: string | undefined, diffIdx: number): string => {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return emptyLabel;
+    const count = trimmed.replace(/\s+/g, '').length;
+    const compact = trimmed.replace(/\s+/g, ' ');
+    const maxLen = 68;
+    let snippet = compact;
+    if (compact.length > maxLen) {
+      const start = Math.max(0, Math.min(diffIdx - 18, compact.length - maxLen));
+      snippet = `${start > 0 ? '…' : ''}${compact.slice(start, start + maxLen)}${
+        start + maxLen < compact.length ? '…' : ''
+      }`;
+    }
+    return isEn ? `${snippet} (${count} chars)` : `${snippet}（共 ${count} 字）`;
+  };
+
   const chapDiff: EntityDiff<Chapter> = { added: [], removed: [], modified: [] };
   const baseChapMap = new Map((base.chapters ?? []).map((c) => [c.id, c]));
   const compChapMap = new Map((compare.chapters ?? []).map((c) => [c.id, c]));
@@ -256,18 +295,39 @@ export function computeSemanticDiff(
             },
           },
           { key: 'notes', label: t('备注', 'Notes') },
-          {
-            key: 'draft',
-            label: t('细纲/正文草稿', 'Outline / draft'),
-            format: (v) => {
-              const count = String(v ?? '').replace(/\s/g, '').length;
-              return isEn ? `${count} chars` : `${count} 字`;
-            },
-          },
+          { key: 'hook', label: t('补充备注', 'Additional notes') },
         ],
         emptyLabel,
         listSep
       );
+
+      const beforeDirStr = formatDirectives(bch.sceneDirectives, basePlotMap);
+      const afterDirStr = formatDirectives(ch.sceneDirectives, compPlotMap);
+      if (beforeDirStr !== afterDirStr) {
+        changes.push({
+          field: 'sceneDirectives',
+          label: t('场景备注与转场', 'Scene notes & transitions'),
+          before: beforeDirStr || emptyLabel,
+          after: afterDirStr || emptyLabel,
+        });
+      }
+
+      const beforeDraft = String(bch.draft ?? '').trim();
+      const afterDraft = String(ch.draft ?? '').trim();
+      if (beforeDraft !== afterDraft) {
+        let diffIdx = 0;
+        const minLen = Math.min(beforeDraft.length, afterDraft.length);
+        while (diffIdx < minLen && beforeDraft[diffIdx] === afterDraft[diffIdx]) {
+          diffIdx += 1;
+        }
+        changes.push({
+          field: 'draft',
+          label: t('关键台词 / 片段摘录', 'Key lines / excerpts'),
+          before: formatExcerptSummary(beforeDraft, diffIdx),
+          after: formatExcerptSummary(afterDraft, diffIdx),
+        });
+      }
+
       if (changes.length > 0) {
         chapDiff.modified.push({ id: ch.id, before: bch, after: ch, changes });
       }

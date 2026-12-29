@@ -13,6 +13,7 @@ const INPUT_STYLE: React.CSSProperties = {
 export const InspectorDrawer: React.FC = () => {
   const {
     repo,
+    viewMode,
     inspector,
     setInspector,
     returnToSceneId,
@@ -36,11 +37,21 @@ export const InspectorDrawer: React.FC = () => {
     ? data.plotCards.find((p) => p.id === returnToSceneId) ?? null
     : null;
 
+  const isOverlay = viewMode === 'write';
+  const wrapPanel = (panel: React.ReactNode) =>
+    isOverlay ? (
+      <div className="absolute inset-y-0 right-0 z-30 flex w-full sm:w-auto max-w-full shadow-2xl">
+        {panel}
+      </div>
+    ) : (
+      panel
+    );
+
   if (inspector.kind === 'character') {
     const ch = data.characters.find((c) => c.id === inspector.id);
     if (!ch) return null;
 
-    return (
+    return wrapPanel(
       <CharacterInspectorPanel
         character={ch}
         data={data}
@@ -60,7 +71,7 @@ export const InspectorDrawer: React.FC = () => {
   const entry = data.worldEntries.find((w) => w.id === inspector.id);
   if (!entry) return null;
 
-  return (
+  return wrapPanel(
     <WorldInspectorPanel
       entry={entry}
       data={data}

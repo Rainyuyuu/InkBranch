@@ -5,6 +5,7 @@ import {
   Flag,
   GitBranch,
   Layers,
+  PenLine,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ export interface NavBadgeCounts {
   activeInspCount: number;
   plotCardCount: number;
   chapterCount: number;
+  linkedWriteChapterCount: number;
   characterCount: number;
   worldEntryCount: number;
   openForeCount: number;
@@ -84,6 +86,18 @@ export const NAV_ITEMS: NavItemDef[] = [
     icon: BookMarked,
   },
   {
+    id: 'write',
+    label: '写作',
+    enLabel: 'Write',
+    shortZh: '写作',
+    shortEn: 'Write',
+    desc: '沉浸正文写作台与细纲提词器',
+    enDesc: 'Manuscript studio with chapter outline prompter',
+    shortcut: 'Ctrl+4',
+    section: 'create',
+    icon: PenLine,
+  },
+  {
     id: 'characters',
     label: '角色关系',
     enLabel: 'Characters',
@@ -91,7 +105,7 @@ export const NAV_ITEMS: NavItemDef[] = [
     shortEn: 'Characters',
     desc: '档案与随剧情状态演变',
     enDesc: 'Character profiles, relationship graph & state evolution',
-    shortcut: 'Ctrl+4',
+    shortcut: 'Ctrl+5',
     section: 'world',
     icon: Users,
   },
@@ -103,7 +117,7 @@ export const NAV_ITEMS: NavItemDef[] = [
     shortEn: 'World',
     desc: '百科图集与交互地图钉点',
     enDesc: 'Wiki codex, galleries & interactive map pins',
-    shortcut: 'Ctrl+5',
+    shortcut: 'Ctrl+6',
     section: 'world',
     icon: BookOpen,
   },
@@ -115,7 +129,7 @@ export const NAV_ITEMS: NavItemDef[] = [
     shortEn: 'Threads',
     desc: '埋坑、推进与回收追踪',
     enDesc: 'Track plants, hints, payoffs & recovery rate',
-    shortcut: 'Ctrl+6',
+    shortcut: 'Ctrl+7',
     section: 'world',
     icon: Flag,
   },
@@ -127,7 +141,7 @@ export const NAV_ITEMS: NavItemDef[] = [
     shortEn: 'Branches',
     desc: 'Git 分支与挑拣合并',
     enDesc: 'Multi-branch story DAG, semantic diff & selective merge',
-    shortcut: 'Ctrl+7',
+    shortcut: 'Ctrl+8',
     section: 'git',
     icon: GitBranch,
   },
@@ -144,10 +158,12 @@ export function computeNavBadgeCounts(
   activeInspCount: number
 ): NavBadgeCounts {
   const { data } = repo;
+  const chapters = data.chapters ?? [];
   return {
     activeInspCount,
     plotCardCount: data.plotCards.length,
-    chapterCount: (data.chapters ?? []).length,
+    chapterCount: chapters.length,
+    linkedWriteChapterCount: chapters.filter((c) => Boolean(c.linkedNotePath?.trim())).length,
     characterCount: data.characters.length,
     worldEntryCount: data.worldEntries.length,
     openForeCount: (data.foreshadowings ?? []).filter((f) => f.status === 'open').length,
@@ -166,6 +182,10 @@ export function getNavBadgeCount(id: ViewMode, counts: NavBadgeCounts): NavBadge
     case 'chapters':
       return counts.chapterCount > 0
         ? { text: String(counts.chapterCount), tone: 'muted' }
+        : null;
+    case 'write':
+      return counts.linkedWriteChapterCount > 0
+        ? { text: String(counts.linkedWriteChapterCount), tone: 'muted' }
         : null;
     case 'characters':
       return counts.characterCount > 0

@@ -7,8 +7,16 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { getObsidianHost, registerBeforeUnloadFlush } from '../lib/hostBridge';
+import {
+  getObsidianHost,
+  getTrashBridge,
+  registerBeforeUnloadFlush,
+} from '../lib/hostBridge';
+import { makeId } from '../lib/id';
 import { inspirationClient } from '../lib/inspirationClient';
+import { createInspirationTrashRecord } from '../lib/vaultTrash';
+import { useSettings } from './SettingsContext';
+import { useWorkbenchUIActions } from './WorkbenchUIContext';
 import type {
   InspirationAdoption,
   InspirationItem,
@@ -17,6 +25,7 @@ import type {
   OrphanMediaEntry,
   VaultNoteRef,
 } from '../types/inspiration';
+import type { InspirationTrashRecord } from '../types/trash';
 
 export interface QuickCaptureSeed {
   kind?: InspirationKind;
@@ -62,12 +71,25 @@ interface InspirationContextValue {
   listVaultMarkdownNotes: () => { path: string; basename: string }[];
   openVaultNote: (notePath: string) => Promise<boolean>;
   revealFolder: () => Promise<void>;
+
+  inspirationTrashRecords: InspirationTrashRecord[];
+  restoreInspirationTrashRecord: (trashId: string) => Promise<void>;
+  permanentlyDeleteInspirationTrashRecord: (trashId: string) => Promise<void>;
+  clearInspirationTrash: () => Promise<void>;
 }
 
 const InspirationContext = createContext<InspirationContextValue | null>(null);
 
 export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { tr } = useSettings();
+  const { notify, setTrashModalOpen } = useWorkbenchUIActions();
+  const trRef = useRef(tr);
+  trRef.current = tr;
+
   const [items, setItems] = useState<InspirationItem[]>([]);
+  const [inspirationTrashRecords, setInspirationTrashRecords] = useState<InspirationTrashRecord[]>(
+    []
+  );
   const [storageDir, setStorageDir] = useState<string | null>(null);
   const [materialsDir, setMaterialsDir] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -76,6 +98,9 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const itemsRef = useRef<InspirationItem[]>([]);
   itemsRef.current = items;
+  const inspirationTrashRecordsRef = useRef<InspirationTrashRecord[]>([]);
+  inspirationTrashRecordsRef.current = inspirationTrashRecords;
+  const trashHydratedRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<{
     items: InspirationItem[];
@@ -148,6 +173,39 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   useEffect(() => {
     let active = true;
+    const loadTrashRecords = () => {
+      void getTrashBridge()
+        .loadInspirationTrash()
+        .then((records) => {
+          if (!active) return;
+          const diskRecords = Array.isArray(records) ? records : [];
+          if (!trashHydratedRef.current && inspirationTrashRecordsRef.current.length > 0) {
+            const pendingLocal = inspirationTrashRecordsRef.current;
+            const localIds = new Set(pendingLocal.map((r) => r.trashId));
+            const merged = [
+              ...pendingLocal,
+              ...diskRecords.filter((r) => !localIds.has(r.trashId)),
+            ];
+            trashHydratedRef.current = true;
+            inspirationTrashRecordsRef.current = merged;
+            setInspirationTrashRecords(merged);
+            void getTrashBridge()
+              .saveInspirationTrash(merged)
+              .catch((err) => console.error('Failed to save inspiration trash', err));
+          } else {
+            trashHydratedRef.current = true;
+            inspirationTrashRecordsRef.current = diskRecords;
+            setInspirationTrashRecords(diskRecords);
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to load inspiration trash records:', err);
+          if (active) trashHydratedRef.current = true;
+        });
+    };
+
+    loadTrashRecords();
+
     inspirationClient
       .load()
       .then((payload) => {
@@ -185,6 +243,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       });
 
     const onReload = () => {
+      loadTrashRecords();
       void inspirationClient
         .load()
         .then((payload) => {
@@ -295,16 +354,151 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const deleteInspiration = useCallback(
     (id: string) => {
-      mutate(
-        (prev) => prev.filter((item) => item.id !== id),
-        (prev) => {
-          const target = prev.find((item) => item.id === id);
-          return target ? [...target.images] : [];
+      if (loadFailedRef.current) {
+        console.warn('Blocked inspiration delete because initial disk load failed.');
+        return;
+      }
+      const target = itemsRef.current.find((item) => item.id === id);
+      if (!target) return;
+
+      const record = createInspirationTrashRecord(target);
+      const nextTrash = [
+        record,
+        ...inspirationTrashRecordsRef.current.filter((r) => r.trashId !== record.trashId),
+      ];
+      inspirationTrashRecordsRef.current = nextTrash;
+      setInspirationTrashRecords(nextTrash);
+      if (trashHydratedRef.current) {
+        void getTrashBridge()
+          .saveInspirationTrash(nextTrash)
+          .catch((err) => console.error('Failed to save inspiration trash', err));
+      }
+
+      // 软删除绝不传 candidateCleanupRefs，保护关联图片不被物理删除
+      mutate((prev) => prev.filter((item) => item.id !== id));
+      notify(
+        trRef.current(
+          `已移入废稿箱「${record.title}」`,
+          `Moved "${record.title}" to Trash`
+        ),
+        'info',
+        {
+          label: trRef.current('查看废稿箱', 'Open Trash'),
+          onClick: () => setTrashModalOpen(true),
         }
       );
     },
-    [mutate]
+    [mutate, notify, setTrashModalOpen]
   );
+
+  const restoreInspirationTrashRecord = useCallback(
+    async (trashId: string) => {
+      if (loadFailedRef.current) return;
+      const record = inspirationTrashRecordsRef.current.find((r) => r.trashId === trashId);
+      if (!record) return;
+
+      const cloned = JSON.parse(JSON.stringify(record.entity)) as InspirationItem;
+      const hasConflict = itemsRef.current.some((it) => it.id === cloned.id);
+      const restoredItem: InspirationItem = {
+        ...cloned,
+        id: hasConflict ? makeId('insp') : cloned.id,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextTrash = inspirationTrashRecordsRef.current.filter((r) => r.trashId !== trashId);
+      inspirationTrashRecordsRef.current = nextTrash;
+      setInspirationTrashRecords(nextTrash);
+
+      if (!hydratedRef.current) {
+        mutate((prev) => {
+          const conflictInPrev = prev.some((it) => it.id === restoredItem.id);
+          const finalItem = conflictInPrev
+            ? { ...restoredItem, id: makeId('insp') }
+            : restoredItem;
+          return [finalItem, ...prev];
+        });
+        await getTrashBridge()
+          .saveInspirationTrash(nextTrash)
+          .catch((err) => console.error('Failed to save inspiration trash', err));
+      } else {
+        const nextItems = [restoredItem, ...itemsRef.current];
+        itemsRef.current = nextItems;
+        setItems(nextItems);
+        persistItems(nextItems);
+        await Promise.all([
+          flushPendingSave(),
+          getTrashBridge()
+            .saveInspirationTrash(nextTrash)
+            .catch((err) => console.error('Failed to save inspiration trash', err)),
+        ]);
+      }
+
+      notify(
+        trRef.current(
+          `已还原灵感「${record.title}」`,
+          `Restored inspiration "${record.title}"`
+        ),
+        'success'
+      );
+    },
+    [flushPendingSave, mutate, notify]
+  );
+
+  const permanentlyDeleteInspirationTrashRecord = useCallback(
+    async (trashId: string) => {
+      const record = inspirationTrashRecordsRef.current.find((r) => r.trashId === trashId);
+      if (!record) return;
+
+      const nextTrash = inspirationTrashRecordsRef.current.filter((r) => r.trashId !== trashId);
+      inspirationTrashRecordsRef.current = nextTrash;
+      setInspirationTrashRecords(nextTrash);
+
+      await getTrashBridge()
+        .saveInspirationTrash(nextTrash)
+        .catch((err) => console.error('Failed to save inspiration trash', err));
+
+      if (record.mediaRefs.length > 0) {
+        await inspirationClient
+          .cleanupUnusedMedia(record.mediaRefs, itemsRef.current)
+          .catch((err) => console.error('Failed to cleanup deleted inspiration media', err));
+      }
+
+      notify(
+        trRef.current(
+          `已彻底删除「${record.title}」`,
+          `Permanently deleted "${record.title}"`
+        ),
+        'info'
+      );
+    },
+    [notify]
+  );
+
+  const clearInspirationTrash = useCallback(async () => {
+    const prevTrash = inspirationTrashRecordsRef.current;
+    if (prevTrash.length === 0) return;
+
+    const allMediaRefs = Array.from(
+      new Set(prevTrash.flatMap((r) => r.mediaRefs).filter((ref) => Boolean(ref?.trim())))
+    );
+    inspirationTrashRecordsRef.current = [];
+    setInspirationTrashRecords([]);
+
+    await getTrashBridge()
+      .saveInspirationTrash([])
+      .catch((err) => console.error('Failed to clear inspiration trash', err));
+
+    if (allMediaRefs.length > 0) {
+      await inspirationClient
+        .cleanupUnusedMedia(allMediaRefs, itemsRef.current)
+        .catch((err) => console.error('Failed to cleanup cleared inspiration media', err));
+    }
+
+    notify(
+      trRef.current('已清空灵感废稿箱', 'Cleared inspiration trash'),
+      'info'
+    );
+  }, [notify]);
 
   const togglePin = useCallback(
     (id: string) => {
@@ -427,6 +621,10 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       listVaultMarkdownNotes,
       openVaultNote,
       revealFolder,
+      inspirationTrashRecords,
+      restoreInspirationTrashRecord,
+      permanentlyDeleteInspirationTrashRecord,
+      clearInspirationTrash,
     }),
     [
       items,
@@ -452,6 +650,10 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       listVaultMarkdownNotes,
       openVaultNote,
       revealFolder,
+      inspirationTrashRecords,
+      restoreInspirationTrashRecord,
+      permanentlyDeleteInspirationTrashRecord,
+      clearInspirationTrash,
     ]
   );
 

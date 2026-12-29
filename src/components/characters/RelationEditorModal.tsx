@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character } from '../../types/novel';
+import { AutoResizeTextarea } from '../AutoResizeTextarea';
 
 export interface RelationEditorModalProps {
   open: boolean;
@@ -192,12 +193,12 @@ export const RelationEditorModal: React.FC<RelationEditorModalProps> = ({
           <label className="text-xs block mb-1" style={{ color: 'var(--text-muted)' }}>
             {tr('关系补充说明（可选）', 'Notes (optional)')}
           </label>
-          <textarea
-            rows={2}
+          <AutoResizeTextarea
+            minRows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={tr('写下两人关系的来龙去脉…', 'Describe the history or tension between them…')}
-            className="w-full px-2.5 py-2 rounded-lg text-xs outline-none resize-none"
+            className="w-full px-2.5 py-2 rounded-lg text-xs leading-relaxed outline-none"
             style={{
               background: 'var(--bg-canvas)',
               border: '1px solid var(--border-ink)',

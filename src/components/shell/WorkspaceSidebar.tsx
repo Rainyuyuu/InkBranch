@@ -17,6 +17,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react';
@@ -56,7 +57,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 }) => {
   const { locale, isEn, tr } = useI18n();
   const { settings, isDark, cycleLightDark, toggleSidebar, setSettingsOpen } = useSettings();
-  const { items: inspirations, openQuickCapture } = useInspirations();
+  const { items: inspirations, inspirationTrashRecords, openQuickCapture } = useInspirations();
   const {
     repo,
     saveStatus,
@@ -70,8 +71,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     undo,
     redo,
     exportCurrentMarkdown,
+    bookTrashRecords,
   } = useNovelData();
-  const { viewMode, setViewMode, setVaultModalOpen } = useWorkbenchUI();
+  const { viewMode, setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;
 
@@ -80,6 +82,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const activeInspCount = inspirations.filter((i) => !i.archived).length;
   const badgeCounts = computeNavBadgeCounts(repo, activeInspCount);
   const unassignedSceneCount = data.plotCards.filter((s) => isSceneUnassigned(s, data)).length;
+  const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
 
   return (
     <>
@@ -563,6 +566,31 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setTrashModalOpen(true)}
+                className="relative w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                style={{ color: 'var(--text-muted)' }}
+                title={
+                  totalTrashCount > 0
+                    ? tr(`废稿箱（${totalTrashCount} 条）`, `Trash & Scraps (${totalTrashCount})`)
+                    : tr('废稿箱', 'Trash & Scraps')
+                }
+                aria-label={tr('废稿箱', 'Trash & Scraps')}
+              >
+                <Trash2 className="w-4 h-4" />
+                {totalTrashCount > 0 && (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full flex items-center justify-center text-[9.5px] font-mono-code leading-none"
+                    style={{
+                      background: 'var(--accent-amber-soft)',
+                      color: 'var(--accent-amber)',
+                    }}
+                  >
+                    {totalTrashCount > 99 ? '99+' : totalTrashCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={cycleLightDark}
                 className="w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
                 style={{ color: 'var(--text-muted)' }}
@@ -597,6 +625,34 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <span>{tr('书架', 'Books')}</span>
               </button>
               <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrashModalOpen(true);
+                    if (isCompact) onCloseMobileDrawer();
+                  }}
+                  className="flex items-center gap-1 px-1.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={
+                    totalTrashCount > 0
+                      ? tr(`废稿箱（${totalTrashCount} 条）`, `Trash & Scraps (${totalTrashCount})`)
+                      : tr('废稿箱', 'Trash & Scraps')
+                  }
+                  aria-label={tr('废稿箱', 'Trash & Scraps')}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  {totalTrashCount > 0 && (
+                    <span
+                      className="text-[10px] font-mono-code leading-none px-1 py-0.5 rounded-md"
+                      style={{
+                        background: 'var(--accent-amber-soft)',
+                        color: 'var(--accent-amber)',
+                      }}
+                    >
+                      {totalTrashCount > 99 ? '99+' : totalTrashCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

@@ -12,10 +12,98 @@ export const CARD_H = 148;
 export const CARD_LAYOUT_H = 184;
 export const CANVAS_WORLD_W = 3200;
 export const CANVAS_WORLD_H = 2000;
+export const CANVAS_WORLD_PADDING = 800;
+export const CANVAS_VIEWPORT_BUFFER = 420;
 export const DEFAULT_CANVAS_ZOOM = 0.82;
 export const DEFAULT_CANVAS_PAN: Point2D = { x: 24, y: 24 };
 export const CANVAS_MIN_ZOOM = 0.45;
 export const CANVAS_MAX_ZOOM = 1.6;
+
+export interface CanvasWorldBounds {
+  width: number;
+  height: number;
+}
+
+export interface WorldRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * Dynamically computes the world dimensions from all cards and grouping frames
+ * with generous trailing padding, using CANVAS_WORLD_W x CANVAS_WORLD_H as minimums.
+ */
+export function computeDynamicCanvasBounds(
+  cards: readonly PlotCard[],
+  frames: readonly CanvasFrame[] = [],
+  padding = CANVAS_WORLD_PADDING
+): CanvasWorldBounds {
+  let maxRight = 0;
+  let maxBottom = 0;
+
+  for (const card of cards) {
+    const x = card.position?.x;
+    const y = card.position?.y;
+    if (Number.isFinite(x)) {
+      const right = x + CARD_W;
+      if (right > maxRight) maxRight = right;
+    }
+    if (Number.isFinite(y)) {
+      const bottom = y + CARD_LAYOUT_H;
+      if (bottom > maxBottom) maxBottom = bottom;
+    }
+  }
+
+  for (const frame of frames) {
+    if (Number.isFinite(frame.x) && Number.isFinite(frame.width)) {
+      const right = frame.x + frame.width;
+      if (right > maxRight) maxRight = right;
+    }
+    if (Number.isFinite(frame.y) && Number.isFinite(frame.height)) {
+      const bottom = frame.y + frame.height;
+      if (bottom > maxBottom) maxBottom = bottom;
+    }
+  }
+
+  return {
+    width: Math.max(CANVAS_WORLD_W, Math.ceil(maxRight + padding)),
+    height: Math.max(CANVAS_WORLD_H, Math.ceil(maxBottom + padding)),
+  };
+}
+
+/**
+ * Computes the visible world-space bounding rectangle for the current viewport,
+ * expanded outward on all four sides by `buffer` world pixels.
+ */
+export function computeVisibleWorldRect(
+  pan: Point2D,
+  zoom: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  buffer = CANVAS_VIEWPORT_BUFFER
+): WorldRect {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const safeW = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
+  const safeH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 800;
+
+  return {
+    minX: -pan.x / safeZoom - buffer,
+    minY: -pan.y / safeZoom - buffer,
+    maxX: (safeW - pan.x) / safeZoom + buffer,
+    maxY: (safeH - pan.y) / safeZoom + buffer,
+  };
+}
+
+export function isCardInWorldRect(pos: Point2D, rect: WorldRect): boolean {
+  return (
+    pos.x + CARD_W >= rect.minX &&
+    pos.x <= rect.maxX &&
+    pos.y + CARD_LAYOUT_H >= rect.minY &&
+    pos.y <= rect.maxY
+  );
+}
 
 export interface SmartBezierResult {
   pathD: string;

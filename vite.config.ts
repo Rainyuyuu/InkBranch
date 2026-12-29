@@ -19,6 +19,12 @@ export default defineConfig({
             return 'demo-data';
           }
           if (
+            id.includes('/src/components/writing/') ||
+            id.includes('/src/components/WritingView.tsx')
+          ) {
+            return 'views-writing';
+          }
+          if (
             id.includes('/src/components/canvas/') ||
             id.includes('/src/components/characters/') ||
             id.includes('/src/components/scene-workbench/') ||

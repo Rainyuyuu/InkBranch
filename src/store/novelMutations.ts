@@ -226,7 +226,7 @@ export interface CreateSceneVariantOptions {
 }
 
 /**
- * 基于已有场景派生一个「同分异构变体」：
+ * 基于已有场景派生一个「平行场景 / 平行版本」：
  * - 表现上是独立的新 PlotCard（可独立修改细纲、桥段、状态变动并编入任意章节）
  * - 组织结构上共享同一 variantGroupId，方便关联切换与并排对比细微差异
  */
@@ -246,7 +246,7 @@ export function mutateCreateSceneVariant(
   const sourceLabel =
     source.variantLabel?.trim() ||
     (sourceNeedsGroup ? (options?.sourceDefaultLabel ?? '原版') : undefined);
-  const variantLabel = options?.variantLabel?.trim() || `变体 ${nextIndex}`;
+  const variantLabel = options?.variantLabel?.trim() || `平行版 ${nextIndex}`;
 
   const siblings = d.plotCards.filter(
     (c) => c.actId === source.actId && c.trackId === source.trackId
@@ -312,7 +312,7 @@ export function mutateCreateSceneVariant(
 }
 
 /**
- * 将两个已有场景关联为同一组「同分异构场景」（若两者分属不同同构组则自动合并为同一组）
+ * 将两个已有场景关联为同一组「平行场景」（若两者分属不同平行组则自动合并为同一组）
  */
 export function mutateLinkSceneAsVariant(
   d: NovelData,
@@ -356,7 +356,7 @@ export function mutateLinkSceneAsVariant(
 }
 
 /**
- * 将某场景移出当前同分异构组（若组内仅剩 1 个场景则自动清理孤立组 ID）
+ * 将某场景移出当前平行场景组（若组内仅剩 1 个场景则自动清理孤立组 ID）
  */
 export function mutateUnlinkSceneVariant(d: NovelData, sceneId: string): NovelData {
   const target = d.plotCards.find((c) => c.id === sceneId);
@@ -591,6 +591,112 @@ export function mutateReorderSceneInChapter(
       next.splice(target, 0, item);
       return { ...ch, sceneIds: next };
     }),
+  };
+}
+
+/**
+ * 共享场景 Copy-on-Write 自动派生平行版本（原子变更）：
+ * 1. 若原场景尚无 variantGroupId，则生成并写回原场景；新场景共享该组并合并 patch
+ * 2. 仅将目标章节对应槽位的 sceneId 替换为新派生场景 ID，其他章节原场景保持不变
+ * 3. 无损迁移该章节下属于原场景的 sceneDirectives 到新派生场景 ID 下
+ */
+export function mutateForkAndUpdateSceneInChapter(
+  d: NovelData,
+  chapterId: string,
+  slotIndex: number,
+  sceneId: string,
+  patch: Partial<PlotCard>,
+  variantLabel?: string
+): { data: NovelData; forked: PlotCard | null } {
+  const source = d.plotCards.find((c) => c.id === sceneId);
+  const chapter = (d.chapters ?? []).find((ch) => ch.id === chapterId);
+  if (!source || !chapter) return { data: d, forked: null };
+
+  const targetSlot =
+    slotIndex >= 0 && slotIndex < chapter.sceneIds.length && chapter.sceneIds[slotIndex] === sceneId
+      ? slotIndex
+      : chapter.sceneIds.indexOf(sceneId);
+  if (targetSlot === -1) return { data: d, forked: null };
+
+  const groupId = source.variantGroupId?.trim() || makeId('vgrp');
+  const sourceNeedsGroup = !source.variantGroupId?.trim();
+  const sourceLabel = source.variantLabel?.trim() || (sourceNeedsGroup ? '原版' : undefined);
+  const resolvedVariantLabel = variantLabel?.trim() || chapter.title.trim() || '平行版';
+
+  const siblings = d.plotCards.filter(
+    (c) => c.actId === source.actId && c.trackId === source.trackId
+  );
+
+  const baseCopy: PlotCard = {
+    ...source,
+    beats: [...source.beats],
+    characterIds: [...source.characterIds],
+    worldIds: [...source.worldIds],
+    tags: [...source.tags],
+    stateChanges: (source.stateChanges ?? []).map((sc) => ({
+      ...sc,
+      id: makeId('sc'),
+    })),
+    images: [...(source.images ?? [])],
+    links: (source.links ?? []).map((lk) => ({
+      ...lk,
+      id: makeId('lnk'),
+    })),
+    order: siblings.length,
+    position: {
+      x: (source.position?.x ?? 100) + 46,
+      y: (source.position?.y ?? 100) + 40,
+    },
+  };
+
+  const forked: PlotCard = {
+    ...baseCopy,
+    ...patch,
+    id: makeId('plot'),
+    variantGroupId: groupId,
+    variantLabel: patch.variantLabel !== undefined ? patch.variantLabel : resolvedVariantLabel,
+    position: patch.position ?? baseCopy.position,
+  };
+
+  const updatedCards = d.plotCards.map((c) =>
+    c.id === sceneId
+      ? {
+          ...c,
+          variantGroupId: groupId,
+          ...(sourceLabel ? { variantLabel: sourceLabel } : {}),
+        }
+      : c
+  );
+
+  const nextChapters = (d.chapters ?? []).map((ch) => {
+    if (ch.id !== chapterId) return ch;
+    const nextSceneIds = [...ch.sceneIds];
+    nextSceneIds[targetSlot] = forked.id;
+
+    let nextDirectives = ch.sceneDirectives;
+    if (ch.sceneDirectives && Object.prototype.hasOwnProperty.call(ch.sceneDirectives, sceneId)) {
+      const migrated = { ...ch.sceneDirectives };
+      migrated[forked.id] = { ...ch.sceneDirectives[sceneId] };
+      if (!nextSceneIds.includes(sceneId)) {
+        delete migrated[sceneId];
+      }
+      nextDirectives = migrated;
+    }
+
+    return {
+      ...ch,
+      sceneIds: nextSceneIds,
+      ...(nextDirectives !== undefined ? { sceneDirectives: nextDirectives } : {}),
+    };
+  });
+
+  return {
+    data: {
+      ...d,
+      plotCards: [...updatedCards, forked],
+      chapters: nextChapters,
+    },
+    forked,
   };
 }
 
