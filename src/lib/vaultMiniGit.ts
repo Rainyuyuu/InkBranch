@@ -43,11 +43,14 @@ interface MiniGitMetaFile {
 }
 
 const META_FILE = 'meta.json';
+const META_BACKUP_FILE = 'meta.bak.json';
 const WORKING_FILE = 'working.json';
+const WORKING_BACKUP_FILE = 'working.bak.json';
 const OUTLINE_FILE = 'OUTLINE.md';
 const COMMITS_DIR = 'commits';
 const DRAFTS_DIR = 'drafts';
 const ASSETS_DIR = 'assets';
+const WORKING_BACKUP_INTERVAL_MS = 30_000;
 
 export function normalizeVaultPath(p: string): string {
   return p
@@ -138,6 +141,7 @@ export class VaultMiniGit {
   private rootFolder: string;
   private readonly commitCache = new Map<string, NovelData>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly lastWorkingBackupAt = new Map<string, number>();
 
   constructor(adapter: VaultAdapterLike, rootFolder = 'InkBranch') {
     this.adapter = adapter;
@@ -244,41 +248,281 @@ export class VaultMiniGit {
     }
   }
 
-  private async readMeta(bookDir: string): Promise<MiniGitMetaFile> {
-    const p = joinVaultPath(bookDir, META_FILE);
-    const raw = await this.adapter.read(p);
+  private parseMetaRaw(raw: string, filePath: string): MiniGitMetaFile {
     const parsed = JSON.parse(raw) as Partial<MiniGitMetaFile>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.branches || !parsed.commits) {
-      throw new Error(`作品库元数据损坏：${p}`);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.branches ||
+      typeof parsed.branches !== 'object' ||
+      !parsed.commits ||
+      typeof parsed.commits !== 'object' ||
+      Object.keys(parsed.branches).length === 0
+    ) {
+      throw new Error(`作品库元数据损坏：${filePath}`);
     }
+    const branchNames = Object.keys(parsed.branches);
+    const currentBranch =
+      parsed.currentBranch && parsed.branches[parsed.currentBranch]
+        ? parsed.currentBranch
+        : branchNames.includes('main')
+          ? 'main'
+          : branchNames[0];
+    const headHash =
+      parsed.headHash && parsed.commits[parsed.headHash]
+        ? parsed.headHash
+        : parsed.branches[currentBranch] || '';
     return {
       schemaVersion: 1,
-      currentBranch: parsed.currentBranch || 'main',
-      headHash: parsed.headHash || '',
+      currentBranch,
+      headHash,
       branches: parsed.branches,
       commits: parsed.commits,
       evaluations: parsed.evaluations ?? {},
     };
   }
 
-  private async writeMeta(bookDir: string, meta: MiniGitMetaFile): Promise<void> {
-    await this.ensureDir(bookDir);
-    await this.adapter.write(joinVaultPath(bookDir, META_FILE), JSON.stringify(meta, null, 2));
+  private async backupCorruptFile(
+    bookDir: string,
+    fileName: string,
+    raw: string
+  ): Promise<void> {
+    if (!raw || !raw.trim()) return;
+    try {
+      const base = fileName.replace(/\.json$/i, '');
+      const corruptPath = joinVaultPath(bookDir, `${base}.corrupt-${Date.now()}.json`);
+      await this.adapter.write(corruptPath, raw);
+    } catch {
+      // Best-effort preservation of corrupt content
+    }
   }
 
-  private async writeWorking(bookDir: string, data: NovelData): Promise<NovelData> {
-    const normalized = validateAndNormalizeNovelData(data);
-    await this.ensureDir(bookDir);
-    await this.adapter.write(
-      joinVaultPath(bookDir, WORKING_FILE),
-      JSON.stringify(normalized, null, 2)
+  private async hasAnyExistingBookData(bookDir: string): Promise<boolean> {
+    const normDir = normalizeVaultPath(bookDir);
+    for (const f of [META_FILE, META_BACKUP_FILE, WORKING_FILE, WORKING_BACKUP_FILE]) {
+      if (await this.adapter.exists(joinVaultPath(normDir, f))) {
+        return true;
+      }
+    }
+    const commitsDir = joinVaultPath(normDir, COMMITS_DIR);
+    if (await this.adapter.exists(commitsDir)) {
+      try {
+        const listed = await this.adapter.list(commitsDir);
+        if (listed.files.some((file) => file.endsWith('.json'))) {
+          return true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return false;
+  }
+
+  private async tryReadValidNovelFile(filePath: string): Promise<NovelData | null> {
+    if (!(await this.adapter.exists(filePath))) return null;
+    try {
+      const raw = await this.adapter.read(filePath);
+      if (!raw.trim()) return null;
+      return validateAndNormalizeNovelData(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  private async reconstructMetaFromDisk(bookDir: string): Promise<MiniGitMetaFile | null> {
+    const normDir = normalizeVaultPath(bookDir);
+    let recoveredData =
+      (await this.tryReadValidNovelFile(joinVaultPath(normDir, WORKING_FILE))) ??
+      (await this.tryReadValidNovelFile(joinVaultPath(normDir, WORKING_BACKUP_FILE)));
+
+    if (!recoveredData) {
+      const commitsDir = joinVaultPath(normDir, COMMITS_DIR);
+      if (await this.adapter.exists(commitsDir)) {
+        try {
+          const listed = await this.adapter.list(commitsDir);
+          for (const commitFile of listed.files) {
+            if (!commitFile.endsWith('.json')) continue;
+            const candidate = await this.tryReadValidNovelFile(commitFile);
+            if (candidate) {
+              recoveredData = candidate;
+              break;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!recoveredData) return null;
+
+    const date = new Date().toISOString();
+    const hash = stableHashHex(
+      `recover|${date}|${Math.random()}|${JSON.stringify(recoveredData).length}`
     );
+    const shortHash = hash.slice(0, 7);
+    await this.writeImmutableCommit(normDir, hash, recoveredData);
+    await this.ensureDir(normDir);
+    await this.adapter.write(
+      joinVaultPath(normDir, WORKING_FILE),
+      JSON.stringify(recoveredData, null, 2)
+    );
+
+    const rebuilt: MiniGitMetaFile = {
+      schemaVersion: 1,
+      currentBranch: 'main',
+      headHash: hash,
+      branches: { main: hash },
+      commits: {
+        [hash]: {
+          hash,
+          shortHash,
+          parents: [],
+          message: '自动修复恢复的作品快照',
+          date,
+        },
+      },
+      evaluations: {},
+    };
+    await this.adapter.write(joinVaultPath(normDir, META_FILE), JSON.stringify(rebuilt, null, 2));
+    return rebuilt;
+  }
+
+  private async readMeta(bookDir: string): Promise<MiniGitMetaFile> {
+    const normDir = normalizeVaultPath(bookDir);
+    const p = joinVaultPath(normDir, META_FILE);
+    if (await this.adapter.exists(p)) {
+      let raw = '';
+      try {
+        raw = await this.adapter.read(p);
+        return this.parseMetaRaw(raw, p);
+      } catch {
+        await this.backupCorruptFile(normDir, META_FILE, raw);
+      }
+    }
+
+    const bakPath = joinVaultPath(normDir, META_BACKUP_FILE);
+    if (await this.adapter.exists(bakPath)) {
+      try {
+        const bakRaw = await this.adapter.read(bakPath);
+        const restored = this.parseMetaRaw(bakRaw, bakPath);
+        await this.adapter.write(p, JSON.stringify(restored, null, 2));
+        return restored;
+      } catch {
+        // fall through to disk reconstruction
+      }
+    }
+
+    const rebuilt = await this.reconstructMetaFromDisk(normDir);
+    if (rebuilt) return rebuilt;
+
+    throw new Error(`作品库元数据损坏或缺失：${p}`);
+  }
+
+  private async writeMeta(bookDir: string, meta: MiniGitMetaFile): Promise<void> {
+    const normDir = normalizeVaultPath(bookDir);
+    await this.ensureDir(normDir);
+    const metaPath = joinVaultPath(normDir, META_FILE);
+    const backupPath = joinVaultPath(normDir, META_BACKUP_FILE);
+    const nextRaw = JSON.stringify(meta, null, 2);
+    // 1. 先确保旧版本有效元数据已在备份中，防止写入主文件瞬间断电/同步中断损坏
+    if ((await this.adapter.exists(metaPath)) && !(await this.adapter.exists(backupPath))) {
+      try {
+        const prevRaw = await this.adapter.read(metaPath);
+        this.parseMetaRaw(prevRaw, metaPath);
+        await this.adapter.write(backupPath, prevRaw);
+      } catch {
+        // Do not overwrite good backup with corrupt meta
+      }
+    }
+    // 2. 写入主元数据文件
+    await this.adapter.write(metaPath, nextRaw);
+    // 3. 主文件成功落盘后，同步刷新影子备份，确保备份始终包含最新里程碑与分支指针
+    await this.adapter.write(backupPath, nextRaw);
+  }
+
+  private async writeWorking(
+    bookDir: string,
+    data: NovelData,
+    forceBackup = false
+  ): Promise<NovelData> {
+    const normDir = normalizeVaultPath(bookDir);
+    const normalized = validateAndNormalizeNovelData(data);
+    const nextRaw = JSON.stringify(normalized, null, 2);
+    await this.ensureDir(normDir);
+
+    const workingPath = joinVaultPath(normDir, WORKING_FILE);
+    const backupPath = joinVaultPath(normDir, WORKING_BACKUP_FILE);
+    const bookKey = normDir.toLowerCase();
+    const now = Date.now();
+    const lastBackupAt = this.lastWorkingBackupAt.get(bookKey) ?? 0;
+
+    if (await this.adapter.exists(workingPath)) {
+      const shouldBackup =
+        forceBackup ||
+        now - lastBackupAt >= WORKING_BACKUP_INTERVAL_MS ||
+        !(await this.adapter.exists(backupPath));
+      if (shouldBackup) {
+        try {
+          const prevRaw = await this.adapter.read(workingPath);
+          if (prevRaw && prevRaw !== nextRaw) {
+            validateAndNormalizeNovelData(JSON.parse(prevRaw));
+            await this.adapter.write(backupPath, prevRaw);
+            this.lastWorkingBackupAt.set(bookKey, now);
+          }
+        } catch {
+          // Never overwrite a valid backup with corrupted working.json
+        }
+      }
+    }
+
+    await this.adapter.write(workingPath, nextRaw);
     return normalized;
   }
 
-  private async readWorking(bookDir: string): Promise<NovelData> {
-    const raw = await this.adapter.read(joinVaultPath(bookDir, WORKING_FILE));
-    return validateAndNormalizeNovelData(JSON.parse(raw));
+  private async readWorking(bookDir: string, metaHint?: MiniGitMetaFile): Promise<NovelData> {
+    const normDir = normalizeVaultPath(bookDir);
+    const workingPath = joinVaultPath(normDir, WORKING_FILE);
+    if (await this.adapter.exists(workingPath)) {
+      let raw = '';
+      try {
+        raw = await this.adapter.read(workingPath);
+        return validateAndNormalizeNovelData(JSON.parse(raw));
+      } catch {
+        await this.backupCorruptFile(normDir, WORKING_FILE, raw);
+      }
+    }
+
+    const candidates: { data: NovelData; priority: number }[] = [];
+    const fromBackup = await this.tryReadValidNovelFile(joinVaultPath(normDir, WORKING_BACKUP_FILE));
+    if (fromBackup) candidates.push({ data: fromBackup, priority: 3 });
+
+    const meta = metaHint ?? (await this.readMeta(normDir));
+    const fromDraft = await this.readBranchDraft(normDir, meta.currentBranch);
+    if (fromDraft) candidates.push({ data: fromDraft, priority: 2 });
+
+    if (meta.headHash) {
+      try {
+        const fromHead = await this.readCommitData(normDir, meta.headHash);
+        candidates.push({ data: fromHead, priority: 1 });
+      } catch {
+        // ignore unreadable head commit if other recovery candidates exist
+      }
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => {
+        const ta = Date.parse(a.data.meta.updatedAt) || 0;
+        const tb = Date.parse(b.data.meta.updatedAt) || 0;
+        if (tb !== ta) return tb - ta;
+        return b.priority - a.priority;
+      });
+      const best = candidates[0].data;
+      await this.adapter.write(workingPath, JSON.stringify(best, null, 2));
+      return best;
+    }
+
+    throw new Error(`工作区文件损坏且无法恢复：${workingPath}`);
   }
 
   private async writeOutline(bookDir: string, data: NovelData, branchName: string): Promise<void> {
@@ -466,7 +710,7 @@ export class VaultMiniGit {
     headDataOverride?: NovelData
   ): Promise<RepoSnapshot> {
     const normDir = normalizeVaultPath(bookDir);
-    const data = workingData ?? (await this.readWorking(normDir));
+    const data = workingData ?? (await this.readWorking(normDir, meta));
     const headData =
       headDataOverride ??
       (meta.headHash ? await this.readCommitData(normDir, meta.headHash) : data);
@@ -507,12 +751,16 @@ export class VaultMiniGit {
       if (base.toLowerCase() === 'inspirations' || base.startsWith('.')) continue;
       if (
         (await this.adapter.exists(joinVaultPath(norm, META_FILE))) ||
-        (await this.adapter.exists(joinVaultPath(norm, WORKING_FILE)))
+        (await this.adapter.exists(joinVaultPath(norm, META_BACKUP_FILE))) ||
+        (await this.adapter.exists(joinVaultPath(norm, WORKING_FILE))) ||
+        (await this.adapter.exists(joinVaultPath(norm, WORKING_BACKUP_FILE)))
       ) {
         let displayName = base;
         try {
-          const w = await this.readWorking(norm);
-          if (w.meta?.title) displayName = w.meta.title;
+          const w =
+            (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_FILE))) ??
+            (await this.tryReadValidNovelFile(joinVaultPath(norm, WORKING_BACKUP_FILE)));
+          if (w?.meta?.title) displayName = w.meta.title;
         } catch {
           // fallback to folder name
         }
@@ -528,6 +776,11 @@ export class VaultMiniGit {
     initialEvaluations?: EvaluationMap
   ): Promise<RepoSnapshot> {
     const normDir = normalizeVaultPath(bookDir);
+    if (await this.hasAnyExistingBookData(normDir)) {
+      throw new Error(
+        `作品目录「${normDir}」已存在数据，为防止覆盖原有内容已取消新建。请直接打开已有作品，或换一个作品名称。`
+      );
+    }
     await this.ensureDir(normDir);
     await this.ensureDir(joinVaultPath(normDir, COMMITS_DIR));
     await this.ensureDir(joinVaultPath(normDir, ASSETS_DIR));
@@ -584,19 +837,16 @@ export class VaultMiniGit {
   openOrSeedProject(bookDir: string, seedData?: NovelData): Promise<RepoSnapshot> {
     return this.withBookLock(bookDir, async () => {
       const normDir = normalizeVaultPath(bookDir);
-      const hasMeta = await this.adapter.exists(joinVaultPath(normDir, META_FILE));
-      if (!hasMeta) {
+      const hasExisting = await this.hasAnyExistingBookData(normDir);
+      if (!hasExisting) {
         if (!seedData) {
           throw new Error(`未在「${normDir}」找到墨枝作品库，请先新建作品或切换到已有作品库。`);
         }
         return this.createProjectUnlocked(normDir, seedData);
       }
       const meta = await this.readMeta(normDir);
-      if (!(await this.adapter.exists(joinVaultPath(normDir, WORKING_FILE)))) {
-        const headData = await this.readCommitData(normDir, meta.headHash);
-        await this.writeWorking(normDir, headData);
-      }
-      return this.buildSnapshot(normDir, meta);
+      const working = await this.readWorking(normDir, meta);
+      return this.buildSnapshot(normDir, meta, working);
     });
   }
 
@@ -635,7 +885,7 @@ export class VaultMiniGit {
       }
 
       const meta = await this.readMeta(finalDir);
-      const working = await this.readWorking(finalDir);
+      const working = await this.readWorking(finalDir, meta);
       const updatedData: NovelData = {
         ...working,
         meta: {
@@ -644,7 +894,7 @@ export class VaultMiniGit {
           updatedAt: new Date().toISOString(),
         },
       };
-      await this.writeWorking(finalDir, updatedData);
+      await this.writeWorking(finalDir, updatedData, true);
       await this.writeOutline(finalDir, updatedData, meta.currentBranch);
 
       const snapshot = await this.buildSnapshot(finalDir, meta, updatedData);
@@ -663,8 +913,8 @@ export class VaultMiniGit {
   saveWorkingData(bookDir: string, data: NovelData): Promise<{ isDirty: boolean }> {
     return this.withBookLock(bookDir, async () => {
       const normDir = normalizeVaultPath(bookDir);
-      const normalized = await this.writeWorking(normDir, data);
       const meta = await this.readMeta(normDir);
+      const normalized = await this.writeWorking(normDir, data);
       const headData = meta.headHash
         ? await this.readCommitData(normDir, meta.headHash)
         : normalized;
@@ -699,7 +949,7 @@ export class VaultMiniGit {
       normalizeJsonComparable(normalized) === normalizeJsonComparable(headData);
 
     if (isSameAsHead && headData) {
-      await this.writeWorking(normDir, normalized);
+      await this.writeWorking(normDir, normalized, true);
       await this.removeBranchDraft(normDir, meta.currentBranch);
       return this.buildSnapshot(normDir, meta, normalized, headData);
     }
@@ -713,7 +963,11 @@ export class VaultMiniGit {
     const shortHash = hash.slice(0, 7);
 
     await this.writeImmutableCommit(normDir, hash, normalized);
-    await this.writeWorking(normDir, normalized);
+    await this.writeWorking(normDir, normalized, true);
+    await this.adapter.write(
+      joinVaultPath(normDir, WORKING_BACKUP_FILE),
+      JSON.stringify(normalized, null, 2)
+    );
     await this.removeBranchDraft(normDir, meta.currentBranch);
     await this.writeOutline(normDir, normalized, meta.currentBranch);
 
@@ -770,7 +1024,7 @@ export class VaultMiniGit {
       meta.currentBranch = safeName;
       meta.headHash = startHash;
       await this.writeMeta(normDir, meta);
-      await this.writeWorking(normDir, startData);
+      await this.writeWorking(normDir, startData, true);
       await this.writeOutline(normDir, startData, safeName);
 
       return this.buildSnapshot(normDir, meta, startData, startData);
@@ -818,7 +1072,7 @@ export class VaultMiniGit {
       meta.currentBranch = safeName;
       meta.headHash = targetHash;
       await this.writeMeta(normDir, meta);
-      await this.writeWorking(normDir, targetWorkingData);
+      await this.writeWorking(normDir, targetWorkingData, true);
       await this.writeOutline(normDir, targetWorkingData, safeName);
 
       return this.buildSnapshot(normDir, meta, targetWorkingData, targetHeadData);
@@ -849,7 +1103,7 @@ export class VaultMiniGit {
       const meta = await this.readMeta(normDir);
       const headData = await this.readCommitData(normDir, meta.headHash);
       await this.removeBranchDraft(normDir, meta.currentBranch);
-      await this.writeWorking(normDir, headData);
+      await this.writeWorking(normDir, headData, true);
       await this.writeOutline(normDir, headData, meta.currentBranch);
       return this.buildSnapshot(normDir, meta, headData, headData);
     });

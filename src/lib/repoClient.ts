@@ -56,28 +56,48 @@ export const repoClient = {
   async initialize(): Promise<RepoSnapshot | null> {
     const api = detectBackend();
     if (api) {
-      try {
-        const lastPath = loadVaultStorage(LAST_PROJECT_KEY);
-        if (lastPath) {
-          try {
-            return await api.openProject(lastPath);
-          } catch {
-            removeVaultStorage(LAST_PROJECT_KEY);
-          }
+      let lastPathError: unknown = null;
+      const lastPath = loadVaultStorage(LAST_PROJECT_KEY);
+      if (lastPath) {
+        try {
+          return await api.openProject(lastPath);
+        } catch (err) {
+          lastPathError = err;
         }
-        if (api.listVaultBooks) {
-          const existingBooks = await api.listVaultBooks();
-          if (existingBooks.length > 0) {
-            const firstSnap = await api.openProject(existingBooks[0].path);
-            if (firstSnap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, firstSnap.projectPath);
-            return firstSnap;
-          }
-        }
-        // 全新 Vault 不擅自写入示例小说，交由欢迎页让作者决定新建空白作品或主动体验示例
-        return null;
-      } catch (err) {
-        console.error('Vault backend init failed, falling back to virtual git:', err);
       }
+
+      if (api.listVaultBooks) {
+        const existingBooks = await api.listVaultBooks();
+        const lastStillExists =
+          Boolean(lastPath) &&
+          existingBooks.some((b) => b.path.toLowerCase() === lastPath!.toLowerCase());
+        if (lastPath && !lastStillExists) {
+          removeVaultStorage(LAST_PROJECT_KEY);
+        }
+
+        if (existingBooks.length > 0) {
+          let openErr: unknown = lastPathError;
+          for (const book of existingBooks) {
+            try {
+              const snap = await api.openProject(book.path);
+              if (snap.projectPath) saveVaultStorage(LAST_PROJECT_KEY, snap.projectPath);
+              return snap;
+            } catch (err) {
+              openErr = err;
+              console.error(`Failed to open vault book "${book.path}":`, err);
+            }
+          }
+          // 磁盘上明确存在作品目录但全部读取失败：绝不静默退回演示库或欢迎页，抛出错误以便用户重试/排查
+          throw openErr instanceof Error
+            ? openErr
+            : new Error('检测到本地作品目录，但读取失败，请重试或检查文件完整性。');
+        }
+      } else if (lastPathError) {
+        throw lastPathError instanceof Error ? lastPathError : new Error(String(lastPathError));
+      }
+
+      // 全新 Vault 确认无任何作品目录，交由欢迎页让作者决定新建空白作品或主动体验示例
+      return null;
     }
     return virtualGit.getState();
   },

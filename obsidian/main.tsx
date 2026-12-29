@@ -11,7 +11,11 @@ import {
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
-import { clearHostBridges, setHostBridges } from '../src/lib/hostBridge';
+import {
+  clearHostBridges,
+  flushRegisteredHostHandlers,
+  setHostBridges,
+} from '../src/lib/hostBridge';
 import type { InspirationItem } from '../src/types/inspiration';
 import type { InkBranchHostAPI, ObsidianHostBridge } from '../src/types/novel';
 import { VaultInspirations } from './vaultInspirations';
@@ -66,6 +70,7 @@ class InkBranchView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    await flushRegisteredHostHandlers();
     if (this.reactRoot) {
       this.reactRoot.unmount();
       this.reactRoot = null;
@@ -162,6 +167,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
   settings: InkBranchPluginSettings = { ...DEFAULT_PLUGIN_SETTINGS };
   private miniGit!: VaultMiniGit;
   private vaultInspirations!: VaultInspirations;
+  private readonly bridgeOwner = Symbol('inkbranch-obsidian-plugin');
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -210,7 +216,10 @@ export default class InkBranchObsidianPlugin extends Plugin {
   }
 
   onunload(): void {
-    clearHostBridges();
+    const owner = this.bridgeOwner;
+    void flushRegisteredHostHandlers().finally(() => {
+      clearHostBridges(owner);
+    });
   }
 
   async loadSettings(): Promise<void> {
@@ -366,43 +375,46 @@ export default class InkBranchObsidianPlugin extends Plugin {
       },
     };
 
-    setHostBridges({
-      api,
-      inspirations: {
-        load: () => vaultInsp.load(),
-        save: (items) => vaultInsp.save(items as InspirationItem[]),
-        saveMedia: (fileName, dataBase64, kind) =>
-          vaultInsp.saveMedia(fileName, dataBase64, kind),
-        resolveMediaUrl: (ref) => vaultInsp.resolveMediaUrl(ref),
-        getMaterialsDir: () => vaultInsp.getMaterialsDir(),
-        cleanupUnusedMedia: async (candidateRefs, currentItems) => {
-          const extraRefs = await miniGit.collectAllBookMediaRefs();
-          return vaultInsp.cleanupUnusedRefs(
-            candidateRefs,
-            currentItems as InspirationItem[],
-            extraRefs
-          );
+    setHostBridges(
+      {
+        api,
+        inspirations: {
+          load: () => vaultInsp.load(),
+          save: (items) => vaultInsp.save(items as InspirationItem[]),
+          saveMedia: (fileName, dataBase64, kind) =>
+            vaultInsp.saveMedia(fileName, dataBase64, kind),
+          resolveMediaUrl: (ref) => vaultInsp.resolveMediaUrl(ref),
+          getMaterialsDir: () => vaultInsp.getMaterialsDir(),
+          cleanupUnusedMedia: async (candidateRefs, currentItems) => {
+            const extraRefs = await miniGit.collectAllBookMediaRefs();
+            return vaultInsp.cleanupUnusedRefs(
+              candidateRefs,
+              currentItems as InspirationItem[],
+              extraRefs
+            );
+          },
+          scanOrphanMedia: async (currentItems) => {
+            const extraRefs = await miniGit.collectAllBookMediaRefs();
+            return vaultInsp.scanOrphanMedia(currentItems as InspirationItem[], extraRefs);
+          },
+          removeOrphanMedia: async (paths, currentItems) => {
+            const extraRefs = await miniGit.collectAllBookMediaRefs();
+            return vaultInsp.removeOrphanMedia(paths, currentItems as InspirationItem[], extraRefs);
+          },
+          revealFolder: async () => {
+            new Notice(
+              `灵感目录：${vaultInsp.getStorageDir()} · 素材专用目录：${vaultInsp.getMaterialsDir()}`
+            );
+          },
+          openExternal: async (url) => {
+            if (/^https?:\/\//i.test(url)) {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+          },
         },
-        scanOrphanMedia: async (currentItems) => {
-          const extraRefs = await miniGit.collectAllBookMediaRefs();
-          return vaultInsp.scanOrphanMedia(currentItems as InspirationItem[], extraRefs);
-        },
-        removeOrphanMedia: async (paths, currentItems) => {
-          const extraRefs = await miniGit.collectAllBookMediaRefs();
-          return vaultInsp.removeOrphanMedia(paths, currentItems as InspirationItem[], extraRefs);
-        },
-        revealFolder: async () => {
-          new Notice(
-            `灵感目录：${vaultInsp.getStorageDir()} · 素材专用目录：${vaultInsp.getMaterialsDir()}`
-          );
-        },
-        openExternal: async (url) => {
-          if (/^https?:\/\//i.test(url)) {
-            window.open(url, '_blank', 'noopener,noreferrer');
-          }
-        },
+        obsidian: obsBridge,
       },
-      obsidian: obsBridge,
-    });
+      this.bridgeOwner
+    );
   }
 }

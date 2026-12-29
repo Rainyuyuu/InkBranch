@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { getObsidianHost } from '../lib/hostBridge';
+import { getObsidianHost, registerBeforeUnloadFlush } from '../lib/hostBridge';
 import { inspirationClient } from '../lib/inspirationClient';
 import type {
   InspirationAdoption,
@@ -82,32 +82,42 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
     candidateCleanupRefs: string[];
   } | null>(null);
   const mountedRef = useRef(true);
+  const hydratedRef = useRef(false);
+  const loadFailedRef = useRef(false);
+  const preHydrationMutationsRef = useRef<
+    Array<{
+      updater: (prev: InspirationItem[]) => InspirationItem[];
+      getCandidateCleanupRefs?: (prev: InspirationItem[], next: InspirationItem[]) => string[];
+    }>
+  >([]);
 
-  const flushPendingSave = useCallback(() => {
+  const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     const pending = pendingSaveRef.current;
     if (!pending) return;
+    if (!hydratedRef.current || loadFailedRef.current) {
+      // 未完成初始加载或初始加载失败时绝不把内存空状态回写覆盖磁盘文件
+      pendingSaveRef.current = null;
+      return;
+    }
     pendingSaveRef.current = null;
-    void inspirationClient
-      .save(pending.items)
-      .then((dir) => {
-        if (mountedRef.current && dir) setStorageDir(dir);
-        if (pending.candidateCleanupRefs.length > 0) {
-          return inspirationClient.cleanupUnusedMedia(
-            pending.candidateCleanupRefs,
-            pending.items
-          );
-        }
-        return [];
-      })
-      .catch((err) => console.error('Failed to save global inspirations', err));
+    try {
+      const dir = await inspirationClient.save(pending.items);
+      if (mountedRef.current && dir) setStorageDir(dir);
+      if (pending.candidateCleanupRefs.length > 0) {
+        await inspirationClient.cleanupUnusedMedia(pending.candidateCleanupRefs, pending.items);
+      }
+    } catch (err) {
+      console.error('Failed to save global inspirations', err);
+    }
   }, []);
 
   const persistItems = useCallback(
     (next: InspirationItem[], candidateCleanupRefs?: string[]) => {
+      if (!hydratedRef.current || loadFailedRef.current) return;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -120,7 +130,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       pendingSaveRef.current = { items: next, candidateCleanupRefs: mergedRefs };
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
-        flushPendingSave();
+        void flushPendingSave();
       }, 180);
     },
     [flushPendingSave]
@@ -128,9 +138,11 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   useEffect(() => {
     mountedRef.current = true;
+    const unregisterHostFlush = registerBeforeUnloadFlush(() => flushPendingSave());
     return () => {
+      unregisterHostFlush();
       mountedRef.current = false;
-      flushPendingSave();
+      void flushPendingSave();
     };
   }, [flushPendingSave]);
 
@@ -140,13 +152,36 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       .load()
       .then((payload) => {
         if (!active) return;
+        hydratedRef.current = true;
+        loadFailedRef.current = false;
         setStorageDir(payload.storageDir);
         setMaterialsDir(payload.materialsDir ?? null);
-        setItems(payload.items);
+
+        const queued = preHydrationMutationsRef.current;
+        preHydrationMutationsRef.current = [];
+        if (queued.length > 0) {
+          let merged = payload.items;
+          const cleanupRefs: string[] = [];
+          for (const entry of queued) {
+            const next = entry.updater(merged);
+            if (entry.getCandidateCleanupRefs) {
+              cleanupRefs.push(...entry.getCandidateCleanupRefs(merged, next));
+            }
+            merged = next;
+          }
+          setItems(merged);
+          persistItems(merged, cleanupRefs);
+        } else {
+          setItems(payload.items);
+        }
         setLoading(false);
       })
-      .catch(() => {
-        if (active) setLoading(false);
+      .catch((err) => {
+        console.error('Failed to load global inspirations (writes paused to protect disk data):', err);
+        if (active) {
+          loadFailedRef.current = true;
+          setLoading(false);
+        }
       });
 
     const onReload = () => {
@@ -154,24 +189,37 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
         .load()
         .then((payload) => {
           if (!active) return;
+          hydratedRef.current = true;
+          loadFailedRef.current = false;
           setStorageDir(payload.storageDir);
           setMaterialsDir(payload.materialsDir ?? null);
           setItems(payload.items);
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error('Failed to reload global inspirations:', err);
+        });
     };
     window.addEventListener('inkbranch:reload-inspirations', onReload);
     return () => {
       active = false;
       window.removeEventListener('inkbranch:reload-inspirations', onReload);
     };
-  }, []);
+  }, [persistItems]);
 
   const mutate = useCallback(
     (
       updater: (prev: InspirationItem[]) => InspirationItem[],
       getCandidateCleanupRefs?: (prev: InspirationItem[], next: InspirationItem[]) => string[]
     ) => {
+      if (loadFailedRef.current) {
+        console.warn('Blocked inspiration mutation because initial disk load failed.');
+        return;
+      }
+      if (!hydratedRef.current) {
+        preHydrationMutationsRef.current.push({ updater, getCandidateCleanupRefs });
+        setItems((prev) => updater(prev));
+        return;
+      }
       setItems((prev) => {
         const next = updater(prev);
         const candidates = getCandidateCleanupRefs ? getCandidateCleanupRefs(prev, next) : undefined;

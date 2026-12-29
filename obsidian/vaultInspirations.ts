@@ -11,6 +11,9 @@ import {
 } from './vaultMiniGit';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const INSPIRATIONS_FILE = 'inspirations.json';
+const INSPIRATIONS_BACKUP_FILE = 'inspirations.bak.json';
+const BACKUP_INTERVAL_MS = 30_000;
 
 function base64ToArrayBuffer(dataBase64: string): ArrayBuffer {
   const pure = dataBase64.includes(',') ? dataBase64.split(',').pop() || '' : dataBase64;
@@ -31,6 +34,7 @@ export class VaultInspirations {
   private readonly adapter: VaultAdapterLike;
   private rootFolder: string;
   private materialsFolder: string;
+  private lastBackupAt = 0;
 
   constructor(
     adapter: VaultAdapterLike,
@@ -77,35 +81,102 @@ export class VaultInspirations {
     }
   }
 
+  private parseItemsJson(raw: string): InspirationItem[] {
+    const parsed = JSON.parse(raw) as { items?: InspirationItem[] } | InspirationItem[];
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+      return parsed.items;
+    }
+    throw new Error('灵感库文件结构无效');
+  }
+
   async load(): Promise<InspirationPayload> {
     const dir = this.getStorageDir();
     const materialsDir = this.getMaterialsDir();
-    const filePath = joinVaultPath(dir, 'inspirations.json');
-    if (!(await this.adapter.exists(filePath))) {
-      return { storageDir: dir, materialsDir, items: [] };
+    const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
+    const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
+
+    if (await this.adapter.exists(filePath)) {
+      let raw = '';
+      try {
+        raw = await this.adapter.read(filePath);
+        const items = this.parseItemsJson(raw);
+        return { storageDir: dir, materialsDir, items };
+      } catch (primaryErr) {
+        if (raw.trim()) {
+          try {
+            await this.adapter.write(
+              joinVaultPath(dir, `inspirations.corrupt-${Date.now()}.json`),
+              raw
+            );
+          } catch {
+            // best-effort backup of corrupt file
+          }
+        }
+        if (await this.adapter.exists(backupPath)) {
+          try {
+            const bakRaw = await this.adapter.read(backupPath);
+            const items = this.parseItemsJson(bakRaw);
+            await this.adapter.write(filePath, bakRaw);
+            return { storageDir: dir, materialsDir, items };
+          } catch {
+            // fall through to throw
+          }
+        }
+        throw new Error(
+          `灵感库文件读取或解析失败，已阻止空数据覆盖：${
+            primaryErr instanceof Error ? primaryErr.message : String(primaryErr)
+          }`
+        );
+      }
     }
-    try {
-      const raw = await this.adapter.read(filePath);
-      const parsed = JSON.parse(raw) as { items?: InspirationItem[] } | InspirationItem[];
-      const items = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.items)
-          ? parsed.items
-          : [];
-      return { storageDir: dir, materialsDir, items };
-    } catch {
-      return { storageDir: dir, materialsDir, items: [] };
+
+    if (await this.adapter.exists(backupPath)) {
+      try {
+        const bakRaw = await this.adapter.read(backupPath);
+        const items = this.parseItemsJson(bakRaw);
+        await this.ensureDir(dir);
+        await this.adapter.write(filePath, bakRaw);
+        return { storageDir: dir, materialsDir, items };
+      } catch {
+        // ignore invalid orphan backup
+      }
     }
+
+    return { storageDir: dir, materialsDir, items: [] };
   }
 
   async save(items: InspirationItem[]): Promise<string> {
     const dir = this.getStorageDir();
     await this.ensureDir(dir);
-    const filePath = joinVaultPath(dir, 'inspirations.json');
-    await this.adapter.write(
-      filePath,
-      JSON.stringify({ schemaVersion: 1, updatedAt: new Date().toISOString(), items }, null, 2)
+    const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
+    const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
+    const nextRaw = JSON.stringify(
+      { schemaVersion: 1, updatedAt: new Date().toISOString(), items },
+      null,
+      2
     );
+
+    if (await this.adapter.exists(filePath)) {
+      try {
+        const prevRaw = await this.adapter.read(filePath);
+        const prevItems = this.parseItemsJson(prevRaw);
+        const now = Date.now();
+        const shouldBackup =
+          prevItems.length > 0 &&
+          (items.length < prevItems.length ||
+            now - this.lastBackupAt >= BACKUP_INTERVAL_MS ||
+            !(await this.adapter.exists(backupPath)));
+        if (shouldBackup && prevRaw !== nextRaw) {
+          await this.adapter.write(backupPath, prevRaw);
+          this.lastBackupAt = now;
+        }
+      } catch {
+        // Never overwrite valid backup with corrupt primary file
+      }
+    }
+
+    await this.adapter.write(filePath, nextRaw);
     return dir;
   }
 

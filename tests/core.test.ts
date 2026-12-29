@@ -16,7 +16,17 @@ import {
 import { layoutDag } from '../src/lib/dagLayout';
 import { computeSemanticDiff } from '../src/lib/diffEngine';
 import { parseObsidianDropPayload } from '../src/lib/dropParser';
-import { virtualGit } from '../src/lib/fallbackGit';
+import {
+  migrateLegacyVirtualRepoToAdapter,
+  virtualGit,
+} from '../src/lib/fallbackGit';
+import {
+  clearHostBridges,
+  flushRegisteredHostHandlers,
+  getHostAPI,
+  registerBeforeUnloadFlush,
+  setHostBridges,
+} from '../src/lib/hostBridge';
 import { resolveLocale } from '../src/lib/i18n';
 import { makeId } from '../src/lib/id';
 import {
@@ -1451,4 +1461,183 @@ test('VaultMiniGit per-branch auto-drafts preserve edits across checkouts withou
   assert.equal(formatBranchDisplayName('alt/happy-end', 'zh'), '支线 · happy-end');
   assert.equal(formatBranchDisplayName('大团圆结局', 'zh'), '大团圆结局');
   assert.equal(suggestWhatIfBranchName('钟楼对峙', 'zh'), '钟楼对峙-另一走向');
+});
+
+test('VaultMiniGit refuses to overwrite existing books and self-heals corrupt working/meta files', async () => {
+  const adapter = new MemoryVaultAdapter();
+  const miniGit = new VaultMiniGit(adapter, 'InkBranch');
+  const bookDir = 'InkBranch/防丢稿长篇';
+  const base = createSampleNovel('防丢稿长篇');
+  await miniGit.createProject(bookDir, base);
+
+  // Edit and auto-save working data so working.bak.json is created on subsequent edits
+  const edited1 = clone(base);
+  edited1.plotCards[0].summary = '第一版珍贵细纲';
+  await miniGit.saveWorkingData(bookDir, edited1);
+
+  const edited2 = clone(edited1);
+  edited2.plotCards[0].summary = '第二版更新细纲';
+  await miniGit.commit(bookDir, '保存第二版里程碑', edited2);
+
+  const edited3 = clone(edited2);
+  edited3.plotCards[0].summary = '第三版未存里程碑草稿';
+  await miniGit.saveWorkingData(bookDir, edited3);
+
+  // 1. Creating a new project at the same path / same title MUST refuse to overwrite
+  await assert.rejects(
+    () => miniGit.createProject(bookDir, createBlankNovel('防丢稿长篇')),
+    /已存在数据/
+  );
+  await assert.rejects(
+    () => miniGit.createProjectInParent('InkBranch', '防丢稿长篇', createBlankNovel('防丢稿长篇')),
+    /已存在数据/
+  );
+
+  // Existing content remains completely untouched
+  const intact = await miniGit.openOrSeedProject(bookDir);
+  assert.equal(intact.data.plotCards[0].summary, '第三版未存里程碑草稿');
+
+  // 2. Corrupt working.json auto-recovers from working.bak.json and preserves corrupt snapshot
+  await adapter.write(`${bookDir}/working.json`, '{ truncated json');
+  const recoveredWorking = await miniGit.openOrSeedProject(bookDir);
+  assert.equal(recoveredWorking.data.plotCards[0].summary, '第二版更新细纲');
+  const dirListing = await adapter.list(bookDir);
+  assert.ok(
+    dirListing.files.some((f) => f.includes('working.corrupt-')),
+    'Corrupt working.json content should be preserved for forensic inspection'
+  );
+
+  // 3. Even if BOTH working.json and working.bak.json are missing, recovers from commits/<headHash>.json
+  await adapter.remove(`${bookDir}/working.json`);
+  await adapter.remove(`${bookDir}/working.bak.json`);
+  const recoveredFromCommit = await miniGit.openOrSeedProject(bookDir);
+  assert.equal(recoveredFromCommit.data.plotCards[0].summary, '第二版更新细纲');
+
+  // 4. Corrupt meta.json auto-recovers from meta.bak.json
+  await adapter.write(`${bookDir}/meta.json`, 'NOT_JSON');
+  const recoveredMeta = await miniGit.openOrSeedProject(bookDir);
+  assert.equal(recoveredMeta.commits.length, 2);
+  assert.equal(recoveredMeta.data.plotCards[0].summary, '第二版更新细纲');
+
+  // 5. Even if BOTH meta.json and meta.bak.json are lost, reconstructs from working.json without wiping content
+  const edited4 = clone(recoveredMeta.data);
+  edited4.plotCards[0].summary = '仅存在工作区里的最新大纲';
+  await miniGit.saveWorkingData(bookDir, edited4);
+  await adapter.remove(`${bookDir}/meta.json`);
+  await adapter.remove(`${bookDir}/meta.bak.json`);
+  const reconstructed = await miniGit.openOrSeedProject(bookDir);
+  assert.equal(reconstructed.data.plotCards[0].summary, '仅存在工作区里的最新大纲');
+  assert.equal(reconstructed.currentBranch, 'main');
+});
+
+test('VaultInspirations backs up before overwrite, recovers from backup, and refuses empty fallback on corrupt file', async () => {
+  const adapter = new MemoryVaultAdapter();
+  const insp = new VaultInspirations(adapter, 'InkBranch', 'InkBranch/materials');
+  const now = new Date().toISOString();
+  const seedItems = [
+    {
+      id: 'insp-safe-1',
+      kind: 'inspiration' as const,
+      title: '第一条灵感',
+      content: '不能丢失的灵感内容',
+      tags: ['关键'],
+      images: [],
+      links: [],
+      vaultNotes: [],
+      bookScope: '',
+      pinned: false,
+      archived: false,
+      adoptions: [],
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  await insp.save(seedItems);
+  await insp.save([
+    ...seedItems,
+    { ...seedItems[0], id: 'insp-safe-2', title: '第二条灵感', content: '补充内容' },
+  ]);
+
+  // Corrupt primary file -> auto-recovers from inspirations.bak.json
+  await adapter.write('InkBranch/inspirations/inspirations.json', '{ broken');
+  const recovered = await insp.load();
+  assert.equal(recovered.items.length, 1);
+  assert.equal(recovered.items[0].title, '第一条灵感');
+
+  // Corrupt BOTH primary and backup -> throws instead of silently returning [] (preventing overwrite wipe)
+  await adapter.write('InkBranch/inspirations/inspirations.json', '{ broken');
+  await adapter.write('InkBranch/inspirations/inspirations.bak.json', '{ also broken');
+  await assert.rejects(() => insp.load(), /灵感库文件读取或解析失败/);
+});
+
+test('hostBridge isolates plugin owner lifecycles and flushes handlers before clearing bridges', async () => {
+  const ownerOld = Symbol('old-plugin');
+  const ownerNew = Symbol('new-plugin');
+  const events: string[] = [];
+
+  const mockOldApi = { hasHostBackend: true } as unknown as Parameters<typeof setHostBridges>[0]['api'];
+  const mockNewApi = { hasHostBackend: true } as unknown as Parameters<typeof setHostBridges>[0]['api'];
+
+  setHostBridges({ api: mockOldApi }, ownerOld);
+  const unregister = registerBeforeUnloadFlush(async () => {
+    assert.equal(getHostAPI(), mockOldApi, 'Host bridge must still be available during unload flush');
+    events.push('flushed');
+  });
+
+  await flushRegisteredHostHandlers();
+  assert.deepEqual(events, ['flushed']);
+
+  // Simulate new plugin version loading before old plugin's deferred cleanup finishes
+  setHostBridges({ api: mockNewApi }, ownerNew);
+  clearHostBridges(ownerOld);
+  assert.equal(
+    getHostAPI(),
+    mockNewApi,
+    'Old plugin unload cleanup must not clear bridges owned by newly loaded plugin'
+  );
+
+  unregister();
+  clearHostBridges(ownerNew);
+  assert.equal(getHostAPI(), undefined);
+});
+
+test('fallbackGit migrates legacy v1.2.1 VirtualRepoState without wiping user content', async () => {
+  const adapter = new MemoryVaultAdapter();
+  const base = createSampleNovel('旧版浏览器缓存作品');
+  const committed = clone(base);
+  committed.plotCards[0].summary = '旧版已提交剧情';
+  const working = clone(committed);
+  working.plotCards[0].summary = '旧版未提交草稿';
+
+  const legacyPayload = JSON.stringify({
+    projectName: '旧版浏览器缓存作品',
+    currentBranch: 'main',
+    branches: { main: 'abc1234567890def' },
+    commits: {
+      abc1234567890def: {
+        hash: 'abc1234567890def',
+        parents: [],
+        message: '旧版快照',
+        date: new Date().toISOString(),
+        data: committed,
+      },
+    },
+    commitOrder: ['abc1234567890def'],
+    workingData: working,
+    evaluations: {},
+  });
+
+  const migrated = await migrateLegacyVirtualRepoToAdapter(
+    adapter,
+    'InkBranch/潮汐钟表匠',
+    legacyPayload
+  );
+  assert.equal(migrated, true);
+
+  const miniGit = new VaultMiniGit(adapter, 'InkBranch');
+  const snap = await miniGit.getRepoState('InkBranch/潮汐钟表匠');
+  assert.equal(snap.data.meta.title, '旧版浏览器缓存作品');
+  assert.equal(snap.data.plotCards[0].summary, '旧版未提交草稿');
+  assert.equal(snap.headData.plotCards[0].summary, '旧版已提交剧情');
+  assert.equal(snap.isDirty, true);
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Feather, X } from 'lucide-react';
+import { AlertTriangle, Feather, RotateCw, X } from 'lucide-react';
 import { BranchesView } from './components/BranchesView';
 import { ChaptersView } from './components/ChaptersView';
 import { CharactersView } from './components/CharactersView';
@@ -66,7 +66,7 @@ const WorkbenchShell: React.FC = () => {
   const { tr } = useI18n();
   const { settings, settingsOpen, toggleSidebar, setSettingsOpen } = useSettings();
   const { quickModalOpen, openQuickCapture, closeQuickCapture } = useInspirations();
-  const { repo, loading, undo, redo, flushSaveNow } = useNovelData();
+  const { repo, loading, initError, retryInitialize, undo, redo, flushSaveNow } = useNovelData();
   const {
     viewMode,
     setViewMode,
@@ -257,6 +257,61 @@ const WorkbenchShell: React.FC = () => {
   }
 
   if (!repo) {
+    if (initError) {
+      return (
+        <div
+          className="h-full min-h-[320px] flex items-center justify-center p-6"
+          style={{ background: 'var(--bg-canvas)' }}
+        >
+          <div className="paper-elevated w-full max-w-md rounded-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  background: 'var(--accent-vermilion-soft)',
+                  color: 'var(--accent-vermilion)',
+                }}
+              >
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h2 className="font-serif-editorial text-base font-bold">
+                  {tr('读取本地作品库失败', 'Failed to open local novel vault')}
+                </h2>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  {tr(
+                    '为避免误覆盖你原有的大纲文件，墨枝已暂停进入空白欢迎页。这通常是云同步占用或插件刚完成更新所致，请点击下方按钮重试。',
+                    'To protect your existing outline files from accidental overwrite, InkBranch did not open a blank workspace. Retry below once file sync settles.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <pre
+              className="text-[11px] font-mono-code p-3 rounded-xl overflow-auto max-h-36 whitespace-pre-wrap break-all"
+              style={{
+                background: 'var(--bg-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {initError}
+            </pre>
+
+            <button
+              type="button"
+              onClick={() => {
+                void retryInitialize();
+              }}
+              className="w-full py-2.5 rounded-xl text-xs font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer transition hover:opacity-95"
+              style={{ background: 'var(--accent-indigo)' }}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              {tr('重新读取作品库', 'Retry loading vault')}
+            </button>
+          </div>
+        </div>
+      );
+    }
     return <WelcomeScreen />;
   }
 

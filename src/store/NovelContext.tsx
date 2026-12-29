@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { createBlankNovel } from '../data/demoNovel';
+import { registerBeforeUnloadFlush } from '../lib/hostBridge';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
@@ -109,6 +110,8 @@ export type { ToastMessage, WhatIfSeed, WorkbenchUIContextValue };
 export interface NovelDataContextValue {
   repo: RepoSnapshot | null;
   loading: boolean;
+  initError: string | null;
+  retryInitialize: () => Promise<void>;
   saveStatus: 'saved' | 'saving' | 'error';
   saveError: string | null;
   retrySave: () => Promise<void>;
@@ -288,6 +291,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
   const [vaults, setVaults] = useState<VaultRecord[]>(() => loadSavedVaults());
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -370,64 +374,67 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     };
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-    repoClient
-      .initialize()
-      .then(async (snap) => {
-        if (!mounted) return;
-        if (snap) {
-          putRefCache(snap.projectPath, snap.headHash, snap.headData);
-          setRepo(snap);
-          rememberVault(snap);
-        } else {
-          setRepo(null);
-        }
-        if (repoClient.isObsidian()) {
-          const obsBooks = await repoClient.listObsidianBooks().catch(() => []);
-          if (mounted) {
-            const validPaths = new Set(obsBooks.map((b) => b.path.toLowerCase()));
-            setVaults((prev) => {
-              const map = new Map<string, VaultRecord>();
-              for (const v of prev) {
-                if (validPaths.has(v.path.toLowerCase())) {
-                  map.set(v.path.toLowerCase(), v);
-                }
+  const runInitialize = useCallback(async () => {
+    setLoading(true);
+    setInitError(null);
+    try {
+      const snap = await repoClient.initialize();
+      if (!mountedRef.current) return;
+      if (snap) {
+        putRefCache(snap.projectPath, snap.headHash, snap.headData);
+        setRepo(snap);
+        rememberVault(snap);
+      } else {
+        setRepo(null);
+      }
+      if (repoClient.isObsidian()) {
+        const obsBooks = await repoClient.listObsidianBooks().catch(() => []);
+        if (mountedRef.current) {
+          const validPaths = new Set(obsBooks.map((b) => b.path.toLowerCase()));
+          setVaults((prev) => {
+            const map = new Map<string, VaultRecord>();
+            for (const v of prev) {
+              if (validPaths.has(v.path.toLowerCase())) {
+                map.set(v.path.toLowerCase(), v);
               }
-              for (const b of obsBooks) {
-                const k = b.path.toLowerCase();
-                if (!map.has(k)) {
-                  map.set(k, {
-                    path: b.path,
-                    name: b.name,
-                    lastOpenedAt: new Date().toISOString(),
-                  });
-                } else {
-                  map.set(k, { ...map.get(k)!, name: b.name });
-                }
+            }
+            for (const b of obsBooks) {
+              const k = b.path.toLowerCase();
+              if (!map.has(k)) {
+                map.set(k, {
+                  path: b.path,
+                  name: b.name,
+                  lastOpenedAt: new Date().toISOString(),
+                });
+              } else {
+                map.set(k, { ...map.get(k)!, name: b.name });
               }
-              const next = Array.from(map.values());
-              saveVaultsList(next);
-              return next;
-            });
-          }
+            }
+            const next = Array.from(map.values());
+            saveVaultsList(next);
+            return next;
+          });
         }
+      }
+      if (mountedRef.current) {
         setLoading(false);
-      })
-      .catch((err) => {
-        if (mounted) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          notify(
-            trRef.current(`初始化项目失败：${errMsg}`, `Failed to initialize project: ${errMsg}`),
-            'error'
-          );
-          setLoading(false);
-        }
-      });
-    return () => {
-      mounted = false;
-    };
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        setInitError(errMsg);
+        notify(
+          trRef.current(`初始化项目失败：${errMsg}`, `Failed to initialize project: ${errMsg}`),
+          'error'
+        );
+        setLoading(false);
+      }
+    }
   }, [notify, putRefCache, rememberVault]);
+
+  useEffect(() => {
+    void runInitialize();
+  }, [runInitialize]);
 
   const branchesSig = repo
     ? `${repo.projectPath ?? ''}::${repo.branches.map((b) => `${b.name}@${b.commitHash}`).join('|')}`
@@ -546,15 +553,17 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     await executeSaveNow(cur.projectPath, cur.data);
   }, [executeSaveNow, flushPendingSave]);
 
-  // 浏览器 beforeunload & 卸载兜底保存
+  // 浏览器 beforeunload、Obsidian 插件热更新卸载 & React 卸载兜底保存
   useEffect(() => {
     const onBeforeUnload = () => {
       if (pendingSaveRef.current || pendingEvalSaveRef.current) {
         void flushPendingSave();
       }
     };
+    const unregisterHostFlush = registerBeforeUnloadFlush(() => flushPendingSave());
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      unregisterHostFlush();
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (pendingSaveRef.current || pendingEvalSaveRef.current) {
         void flushPendingSave();
@@ -1714,6 +1723,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     () => ({
       repo,
       loading,
+      initError,
+      retryInitialize: runInitialize,
       saveStatus,
       saveError,
       retrySave,
@@ -1801,6 +1812,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     [
       repo,
       loading,
+      initError,
+      runInitialize,
       saveStatus,
       saveError,
       retrySave,
