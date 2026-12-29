@@ -1,6 +1,6 @@
 {
   "name": "inkbranch",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Visual long-form novel outliner with scene canvas, global inspiration box, and pure-JS multi-branch story diffing for desktop and mobile.",
   "scripts": {
     "dev:web": "vite",
