@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ManuscriptWordStats } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 
@@ -14,6 +14,7 @@ export interface WritingStatusBarProps {
   activeSeconds: number;
   isActivelyTyping: boolean;
   compact?: boolean;
+  placement?: 'top' | 'bottom';
   dashboardOpen: boolean;
   onToggleDashboard: () => void;
   onCloseDashboard: () => void;
@@ -186,6 +187,7 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
     activeSeconds,
     isActivelyTyping,
     compact = false,
+    placement = 'bottom',
     dashboardOpen,
     onToggleDashboard,
     onCloseDashboard,
@@ -193,6 +195,7 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
     onChangeDailyGoal,
   }) => {
     const { tr } = useI18n();
+    const isTop = placement === 'top';
     const popoverRef = useRef<HTMLDivElement | null>(null);
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const editingGoalRef = useRef(false);
@@ -248,13 +251,17 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
 
     return (
       <div className="relative shrink-0 select-none">
-        {/* Upward-popping Speed Dashboard Card */}
+        {/* Speed Dashboard Card (expands downward when placement="top", upward when placement="bottom") */}
         {dashboardOpen && (
           <div
             ref={popoverRef}
             role="dialog"
             aria-label={tr('码字速度仪表盘', 'Typing Speed Dashboard')}
-            className="absolute bottom-full right-3 mb-2 w-[312px] max-w-[calc(100vw-24px)] z-[60] rounded-2xl border p-4 space-y-3.5 text-xs select-none"
+            className={`absolute w-[312px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-96px)] overflow-y-auto rounded-2xl border p-4 space-y-3.5 text-xs select-none ${
+              isTop
+                ? 'top-full mt-2 right-0 mr-3 z-40'
+                : 'bottom-full mb-2 right-3 z-[60]'
+            }`}
             style={{
               background: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
@@ -606,19 +613,23 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
           </div>
         )}
 
-        {/* Bottom Status Bar (32px / h-8) */}
+        {/* Status Bar (32px / h-8, container-query responsive for split panes) */}
         <div
-          className={`h-8 border-t flex items-center justify-between gap-2 text-[12px] font-mono-code tabular-nums ${
-            compact ? 'px-2.5' : 'px-3.5'
+          className={`@container h-8 min-h-[32px] ${
+            isTop ? 'border-b' : 'border-t'
+          } flex items-center justify-between gap-1.5 @[560px]:gap-2 text-[12px] font-mono-code tabular-nums whitespace-nowrap ${
+            compact ? 'px-2.5' : 'px-2.5 @[560px]:px-3.5'
           }`}
           style={{
-            background: 'var(--bg-surface)',
+            background: isTop
+              ? 'color-mix(in srgb, var(--bg-surface) 72%, var(--bg-canvas))'
+              : 'var(--bg-surface)',
             borderColor: 'var(--border-ink)',
             color: 'var(--text-muted)',
           }}
         >
           {/* Left: chapter word count, editable target, ultra-thin progress bar, today/session net */}
-          <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+          <div className="flex items-center gap-1.5 @[560px]:gap-2 min-w-0 flex-1 overflow-hidden">
             <div className="inline-flex items-center gap-1 shrink-0">
               <span
                 className="font-medium"
@@ -648,7 +659,9 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
             {/* 4px rounded progress bar */}
             <div
               className={`${
-                compact ? 'w-10' : 'w-14 sm:w-16'
+                compact
+                  ? 'hidden @[320px]:block w-9'
+                  : 'hidden @[340px]:block w-8 @[460px]:w-10 @[600px]:w-12 @[700px]:w-16'
               } h-1 rounded-full overflow-hidden shrink-0`}
               style={{ background: 'var(--bg-subtle)' }}
               title={tr(
@@ -668,9 +681,9 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
               />
             </div>
 
-            {/* Today & session net words on non-compact screens */}
+            {/* Today & session net words — gracefully revealed by container width */}
             {!compact && (
-              <div className="hidden sm:inline-flex items-center gap-2.5 min-w-0">
+              <div className="hidden @[480px]:inline-flex items-center gap-2 @[640px]:gap-2.5 min-w-0 truncate">
                 <span
                   className="h-3 w-px shrink-0"
                   style={{ background: 'var(--border-ink)' }}
@@ -678,7 +691,7 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
                 />
 
                 <span
-                  className="inline-flex items-center gap-1 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   title={tr(
                     `今日净增 ${todayNetWords.toLocaleString()} 字`,
                     `Today's net words: ${todayNetWords.toLocaleString()}`
@@ -705,7 +718,7 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
 
                 {sessionNetWords !== 0 && (
                   <span
-                    className="hidden md:inline-flex items-center gap-1 whitespace-nowrap"
+                    className="hidden @[590px]:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     title={tr(
                       `本次写作净增 ${sessionNetWords.toLocaleString()} 字`,
                       `Session net words: ${sessionNetWords.toLocaleString()}`
@@ -812,14 +825,14 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
             {activeSeconds > 0 && !compact && (
               <>
                 <span
-                  className="text-[10px]"
+                  className="hidden @[420px]:inline text-[10px]"
                   style={{ color: 'var(--text-faint)' }}
                   aria-hidden="true"
                 >
                   ·
                 </span>
                 <span
-                  className="text-[11px] whitespace-nowrap"
+                  className="hidden @[420px]:inline text-[11px] whitespace-nowrap"
                   style={{
                     color: dashboardOpen
                       ? 'var(--accent-indigo)'
@@ -831,16 +844,29 @@ export const WritingStatusBar: React.FC<WritingStatusBarProps> = React.memo(
               </>
             )}
 
-            <ChevronUp
-              className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
-                dashboardOpen ? 'rotate-180' : ''
-              }`}
-              style={{
-                color: dashboardOpen
-                  ? 'var(--accent-indigo)'
-                  : 'var(--text-faint)',
-              }}
-            />
+            {isTop ? (
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+                  dashboardOpen ? 'rotate-180' : ''
+                }`}
+                style={{
+                  color: dashboardOpen
+                    ? 'var(--accent-indigo)'
+                    : 'var(--text-faint)',
+                }}
+              />
+            ) : (
+              <ChevronUp
+                className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+                  dashboardOpen ? 'rotate-180' : ''
+                }`}
+                style={{
+                  color: dashboardOpen
+                    ? 'var(--accent-indigo)'
+                    : 'var(--text-faint)',
+                }}
+              />
+            )}
           </button>
         </div>
       </div>

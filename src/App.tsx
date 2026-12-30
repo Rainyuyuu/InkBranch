@@ -16,6 +16,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { AppErrorBoundary } from './components/shell/AppErrorBoundary';
 import { CommandPalette } from './components/shell/CommandPalette';
 import { CommitModal } from './components/shell/CommitModal';
+import { ExternalSyncConflictBanner } from './components/shell/ExternalSyncConflictBanner';
 import { MobileTopBar } from './components/shell/MobileTopBar';
 import { NAV_ITEMS } from './components/shell/navItems';
 import { ObsidianTopBar } from './components/shell/ObsidianTopBar';
@@ -27,6 +28,8 @@ import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 import { WorldView } from './components/WorldView';
 import { WritingView } from './components/WritingView';
 import { isObsidianViewActive, isRunningInObsidian } from './lib/hostBridge';
+
+const DashboardView = React.lazy(() => import('./components/DashboardView'));
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
 import { NovelProvider, useNovelData, useWorkbenchUI } from './store/NovelContext';
 import { SettingsProvider, useI18n, useSettings } from './store/SettingsContext';
@@ -200,6 +203,9 @@ const WorkbenchShell: React.FC = () => {
           e.preventDefault();
           setViewMode(NAV_ITEMS[idx].id);
         }
+      } else if (mod && e.key === '9') {
+        e.preventDefault();
+        setViewMode('dashboard');
       } else if (e.key === 'Escape') {
         // 严格单层弹窗栈：每次 Esc 仅关闭最顶层一个浮窗，最后才关闭场景工作台/侧边详情
         if (branchMenuOpen) {
@@ -391,12 +397,13 @@ const WorkbenchShell: React.FC = () => {
 
         {/* Main workspace panel (flush in Obsidian; framed in standalone desktop) */}
         <div
-          className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${
+          className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
             isObsidian || isCompact ? 'p-0' : 'p-2 pl-0'
           }`}
         >
+          <ExternalSyncConflictBanner />
           <div
-            className={`h-full flex-1 min-w-0 min-h-0 flex overflow-hidden relative ${
+            className={`flex-1 min-w-0 min-h-0 flex overflow-hidden relative ${
               isObsidian || isCompact ? 'rounded-none border-0' : 'workspace-frame rounded-2xl'
             }`}
             style={{ background: 'var(--bg-surface)' }}
@@ -410,6 +417,18 @@ const WorkbenchShell: React.FC = () => {
               {viewMode === 'world' && <WorldView />}
               {viewMode === 'foreshadowing' && <ForeshadowingView />}
               {viewMode === 'branches' && <BranchesView />}
+              {viewMode === 'dashboard' && (
+                <React.Suspense
+                  fallback={
+                    <div className="h-full w-full flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <Feather className="w-4 h-4 animate-pulse" style={{ color: 'var(--accent-indigo)' }} />
+                      <span>{tr('正在加载全书统计看板…', 'Loading book analytics dashboard…')}</span>
+                    </div>
+                  }
+                >
+                  <DashboardView />
+                </React.Suspense>
+              )}
             </main>
 
             {viewMode !== 'branches' && <InspectorDrawer />}

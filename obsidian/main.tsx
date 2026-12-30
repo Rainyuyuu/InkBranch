@@ -23,12 +23,21 @@ import type { InspirationItem } from '../src/types/inspiration';
 import type {
   InkBranchHostAPI,
   InkBranchManuscriptBridge,
+  InkBranchWritingLogBridge,
+  ManuscriptRenameResult,
   ManuscriptVaultEvent,
   ObsidianHostBridge,
+  WritingDailyLogEntry,
 } from '../src/types/novel';
 import type { BookTrashRecord, InkBranchTrashBridge } from '../src/types/trash';
 import { VaultInspirations } from './vaultInspirations';
-import { VaultMiniGit, joinVaultPath, sanitizeFolderSegment } from './vaultMiniGit';
+import {
+  VaultMiniGit,
+  joinVaultPath,
+  sanitizeFolderSegment,
+  type ExternalSyncHostAPIExtension,
+  type SaveWorkingDataOptions,
+} from './vaultMiniGit';
 
 export const VIEW_TYPE_INKBRANCH = 'inkbranch-workbench';
 
@@ -42,7 +51,6 @@ interface InkBranchPluginSettings {
   materialsFolder: string;
   draftsFolder: string;
   followObsidianTheme: boolean;
-  manuscriptStatCache?: Record<string, ManuscriptStatCacheEntry>;
 }
 
 const DEFAULT_PLUGIN_SETTINGS: InkBranchPluginSettings = {
@@ -53,6 +61,7 @@ const DEFAULT_PLUGIN_SETTINGS: InkBranchPluginSettings = {
 };
 
 const SELF_WRITE_ECHO_WINDOW_MS = 1500;
+const MANUSCRIPT_STAT_CACHE_STORAGE_KEY = 'inkbranch_manuscript_stat_cache_v1';
 const MANUSCRIPT_STAT_CACHE_MAX_ENTRIES = 1500;
 const MANUSCRIPT_STAT_SAVE_DEBOUNCE_MS = 1500;
 const MANUSCRIPT_STAT_BATCH_SIZE = 16;
@@ -198,7 +207,9 @@ export default class InkBranchObsidianPlugin extends Plugin {
   private vaultInspirations!: VaultInspirations;
   private readonly bridgeOwner = Symbol('inkbranch-obsidian-plugin');
   private readonly manuscriptLocks = new Map<string, Promise<unknown>>();
+  private writingLogLock: Promise<unknown> = Promise.resolve();
   private readonly recentSelfWrites = new Map<string, { content: string; mtime: number; at: number }>();
+  private readonly recentSelfRenames = new Map<string, number>();
   private readonly manuscriptStatCache = new Map<string, ManuscriptStatCacheEntry>();
   private readonly vaultEventListeners = new Set<(ev: ManuscriptVaultEvent) => void>();
   private statCacheSaveTimer: number | null = null;
@@ -259,16 +270,46 @@ export default class InkBranchObsidianPlugin extends Plugin {
       window.clearTimeout(this.statCacheSaveTimer);
       this.statCacheSaveTimer = null;
     }
-    const flushStatPromise = this.statCacheDirty
-      ? this.flushPersistStatCache()
-      : Promise.resolve();
+    if (this.statCacheDirty) {
+      this.flushPersistStatCache();
+    }
     this.vaultEventListeners.clear();
     this.recentSelfWrites.clear();
+    this.recentSelfRenames.clear();
     this.manuscriptStatCache.clear();
     this.manuscriptLocks.clear();
-    void Promise.all([flushRegisteredHostHandlers(), flushStatPromise]).finally(() => {
+    void flushRegisteredHostHandlers().finally(() => {
       clearHostBridges(owner);
     });
+  }
+
+  private hydrateManuscriptStatCache(raw: unknown): number {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 0;
+    const entries = Object.entries(raw as Record<string, unknown>);
+    const start = Math.max(0, entries.length - MANUSCRIPT_STAT_CACHE_MAX_ENTRIES);
+    let count = 0;
+    for (let i = start; i < entries.length; i++) {
+      const [rawKey, rawEntry] = entries[i];
+      const normKey = toSafeVaultPath(rawKey);
+      const entry = rawEntry as Partial<ManuscriptStatCacheEntry> | null;
+      if (
+        normKey &&
+        entry &&
+        typeof entry === 'object' &&
+        typeof entry.mtime === 'number' &&
+        Number.isFinite(entry.mtime) &&
+        typeof entry.wordCount === 'number' &&
+        Number.isFinite(entry.wordCount) &&
+        entry.wordCount >= 0
+      ) {
+        this.manuscriptStatCache.set(normKey, {
+          mtime: entry.mtime,
+          wordCount: entry.wordCount,
+        });
+        count += 1;
+      }
+    }
+    return count;
   }
 
   private serializeManuscriptStatCache(): Record<string, ManuscriptStatCacheEntry> {
@@ -289,22 +330,24 @@ export default class InkBranchObsidianPlugin extends Plugin {
     }
     this.statCacheSaveTimer = window.setTimeout(() => {
       this.statCacheSaveTimer = null;
-      void this.flushPersistStatCache();
+      this.flushPersistStatCache();
     }, MANUSCRIPT_STAT_SAVE_DEBOUNCE_MS);
   }
 
-  private async flushPersistStatCache(): Promise<void> {
+  private flushPersistStatCache(): void {
     if (this.statCacheSaveTimer !== null) {
       window.clearTimeout(this.statCacheSaveTimer);
       this.statCacheSaveTimer = null;
     }
     if (!this.statCacheDirty) return;
     this.statCacheDirty = false;
-    this.settings.manuscriptStatCache = this.serializeManuscriptStatCache();
     try {
-      await this.saveData(this.settings);
+      this.app.saveLocalStorage(
+        MANUSCRIPT_STAT_CACHE_STORAGE_KEY,
+        JSON.stringify(this.serializeManuscriptStatCache())
+      );
     } catch {
-      // Best-effort persistence for manuscript stat cache
+      // Best-effort persistence for local manuscript stat cache
     }
   }
 
@@ -347,6 +390,32 @@ export default class InkBranchObsidianPlugin extends Plugin {
     const now = Date.now();
     this.pruneExpiredSelfWrites(now);
     this.recentSelfWrites.set(normPath, { content, mtime, at: now });
+  }
+
+  private pruneExpiredSelfRenames(now = Date.now()): void {
+    for (const [key, at] of this.recentSelfRenames.entries()) {
+      if (now - at > SELF_WRITE_ECHO_WINDOW_MS) {
+        this.recentSelfRenames.delete(key);
+      }
+    }
+  }
+
+  private recordSelfRename(normOld: string, normNew: string): void {
+    const now = Date.now();
+    this.pruneExpiredSelfRenames(now);
+    this.recentSelfRenames.set(`${normOld}\0${normNew}`, now);
+  }
+
+  private consumeSelfRename(normOld: string, normNew: string): boolean {
+    const now = Date.now();
+    this.pruneExpiredSelfRenames(now);
+    const key = `${normOld}\0${normNew}`;
+    const at = this.recentSelfRenames.get(key);
+    if (at !== undefined && now - at <= SELF_WRITE_ECHO_WINDOW_MS) {
+      this.recentSelfRenames.delete(key);
+      return true;
+    }
+    return false;
   }
 
   private emitVaultEvent(ev: ManuscriptVaultEvent): void {
@@ -411,6 +480,9 @@ export default class InkBranchObsidianPlugin extends Plugin {
         if (!(abstractFile instanceof TFile)) return;
         const normOld = toSafeVaultPath(oldPath);
         const normNew = toSafeVaultPath(abstractFile.path);
+        if (normOld && normNew && this.consumeSelfRename(normOld, normNew)) {
+          return;
+        }
         if (normOld) {
           this.deleteManuscriptStatCache(normOld);
           this.recentSelfWrites.delete(normOld);
@@ -453,43 +525,130 @@ export default class InkBranchObsidianPlugin extends Plugin {
     }
   }
 
+  private async withManuscriptLocks<T>(paths: string[], task: () => Promise<T>): Promise<T> {
+    const sorted = Array.from(new Set(paths.filter(Boolean))).sort();
+    const run = (idx: number): Promise<T> => {
+      if (idx >= sorted.length) return task();
+      return this.withManuscriptLock(sorted[idx], () => run(idx + 1));
+    };
+    return run(0);
+  }
+
+  private async withWritingLogLock<T>(task: () => Promise<T>): Promise<T> {
+    const prev = this.writingLogLock;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.writingLogLock = prev.then(() => gate);
+    await prev;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+
+  private sanitizeWritingLogEntries(raw: unknown): WritingDailyLogEntry[] {
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object' && Array.isArray((raw as { entries?: unknown }).entries)
+        ? (raw as { entries: unknown[] }).entries
+        : [];
+    const out: WritingDailyLogEntry[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<WritingDailyLogEntry>;
+      if (typeof obj.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.date)) continue;
+      const netWords =
+        typeof obj.netWords === 'number' && Number.isFinite(obj.netWords) && obj.netWords > 0
+          ? Math.floor(obj.netWords)
+          : 0;
+      const activeMs =
+        typeof obj.activeMs === 'number' && Number.isFinite(obj.activeMs) && obj.activeMs > 0
+          ? Math.floor(obj.activeMs)
+          : 0;
+      const peakSpeedPerHour =
+        typeof obj.peakSpeedPerHour === 'number' &&
+        Number.isFinite(obj.peakSpeedPerHour) &&
+        obj.peakSpeedPerHour > 0
+          ? Math.floor(obj.peakSpeedPerHour)
+          : 0;
+      const updatedAt =
+        typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+          ? obj.updatedAt.trim()
+          : undefined;
+      out.push(
+        updatedAt
+          ? { date: obj.date, netWords, activeMs, peakSpeedPerHour, updatedAt }
+          : { date: obj.date, netWords, activeMs, peakSpeedPerHour }
+      );
+    }
+    return out;
+  }
+
   async loadSettings(): Promise<void> {
-    const raw = (await this.loadData()) as Partial<InkBranchPluginSettings> | null;
-    this.settings = { ...DEFAULT_PLUGIN_SETTINGS, ...(raw ?? {}) };
+    const raw = (await this.loadData()) as
+      | (Partial<InkBranchPluginSettings> & {
+          manuscriptStatCache?: Record<string, ManuscriptStatCacheEntry>;
+        })
+      | null;
+    this.settings = {
+      rootFolder:
+        typeof raw?.rootFolder === 'string' && raw.rootFolder.trim()
+          ? raw.rootFolder
+          : DEFAULT_PLUGIN_SETTINGS.rootFolder,
+      materialsFolder:
+        typeof raw?.materialsFolder === 'string' && raw.materialsFolder.trim()
+          ? raw.materialsFolder
+          : DEFAULT_PLUGIN_SETTINGS.materialsFolder,
+      draftsFolder:
+        typeof raw?.draftsFolder === 'string' && raw.draftsFolder.trim()
+          ? raw.draftsFolder
+          : DEFAULT_PLUGIN_SETTINGS.draftsFolder,
+      followObsidianTheme:
+        typeof raw?.followObsidianTheme === 'boolean'
+          ? raw.followObsidianTheme
+          : DEFAULT_PLUGIN_SETTINGS.followObsidianTheme,
+    };
+
     this.manuscriptStatCache.clear();
-    const persisted = raw?.manuscriptStatCache;
-    if (persisted && typeof persisted === 'object') {
-      const entries = Object.entries(persisted);
-      const start = Math.max(0, entries.length - MANUSCRIPT_STAT_CACHE_MAX_ENTRIES);
-      for (let i = start; i < entries.length; i++) {
-        const [rawKey, entry] = entries[i];
-        const normKey = toSafeVaultPath(rawKey);
-        if (
-          normKey &&
-          entry &&
-          typeof entry === 'object' &&
-          typeof entry.mtime === 'number' &&
-          Number.isFinite(entry.mtime) &&
-          typeof entry.wordCount === 'number' &&
-          Number.isFinite(entry.wordCount) &&
-          entry.wordCount >= 0
-        ) {
-          this.manuscriptStatCache.set(normKey, {
-            mtime: entry.mtime,
-            wordCount: entry.wordCount,
-          });
+    let hydratedFromLocal = 0;
+    try {
+      const localRaw = this.app.loadLocalStorage(MANUSCRIPT_STAT_CACHE_STORAGE_KEY);
+      if (localRaw !== null && localRaw !== undefined) {
+        const parsed: unknown = typeof localRaw === 'string' ? JSON.parse(localRaw) : localRaw;
+        hydratedFromLocal = this.hydrateManuscriptStatCache(parsed);
+      }
+    } catch {
+      // Ignore malformed local cache and rebuild lazily
+    }
+
+    // 一次性平滑迁移：旧版若把本机 mtime 缓存写在了 data.json 中，迁出到本机 localStorage 并清理 data.json
+    const legacyPersisted = raw?.manuscriptStatCache;
+    if (legacyPersisted && typeof legacyPersisted === 'object') {
+      if (hydratedFromLocal === 0) {
+        const migrated = this.hydrateManuscriptStatCache(legacyPersisted);
+        if (migrated > 0) {
+          try {
+            this.app.saveLocalStorage(
+              MANUSCRIPT_STAT_CACHE_STORAGE_KEY,
+              JSON.stringify(this.serializeManuscriptStatCache())
+            );
+          } catch {
+            // Best-effort migration into localStorage
+          }
         }
+      }
+      try {
+        await this.saveData(this.settings);
+      } catch {
+        // Best-effort cleanup of legacy key from data.json
       }
     }
   }
 
   async saveSettings(): Promise<void> {
-    if (this.statCacheSaveTimer !== null) {
-      window.clearTimeout(this.statCacheSaveTimer);
-      this.statCacheSaveTimer = null;
-    }
-    this.statCacheDirty = false;
-    this.settings.manuscriptStatCache = this.serializeManuscriptStatCache();
     await this.saveData(this.settings);
     this.miniGit?.setRootFolder(this.settings.rootFolder);
     this.vaultInspirations?.setRootFolder(this.settings.rootFolder);
@@ -550,7 +709,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
     const miniGit = this.miniGit;
     const vaultInsp = this.vaultInspirations;
 
-    const api: InkBranchHostAPI = {
+    const api: Omit<InkBranchHostAPI, 'saveWorkingData'> & ExternalSyncHostAPIExtension = {
       hasHostBackend: true,
       isObsidian: true,
       getDefaultDemoPath: async () => miniGit.getDefaultDemoPath(),
@@ -574,7 +733,10 @@ export default class InkBranchObsidianPlugin extends Plugin {
         miniGit.createProjectInParent(parentDir || miniGit.getRootFolder(), folderName, initialData),
       renameProject: (dirPath, newTitle) => miniGit.renameProject(dirPath, newTitle),
       getRepoState: (dirPath) => miniGit.getRepoState(dirPath),
-      saveWorkingData: (dirPath, data) => miniGit.saveWorkingData(dirPath, data),
+      saveWorkingData: (dirPath, data, options?: SaveWorkingDataOptions) =>
+        miniGit.saveWorkingData(dirPath, data, options),
+      resolveExternalSyncConflict: (dirPath, strategy, localData) =>
+        miniGit.resolveExternalSyncConflict(dirPath, strategy, localData),
       saveEvaluations: (dirPath, evaluations) => miniGit.saveEvaluations(dirPath, evaluations),
       commit: (dirPath, message, data) => miniGit.commit(dirPath, message, data),
       createBranch: (dirPath, branchName, fromRef, dataToCommit) =>
@@ -773,6 +935,115 @@ export default class InkBranchObsidianPlugin extends Plugin {
           return finalTarget;
         });
       },
+      renameManuscript: async (
+        oldPath: string,
+        newPath: string,
+        options?: { allowAutoSuffix?: boolean }
+      ): Promise<ManuscriptRenameResult> => {
+        const normOld = toSafeVaultPath(oldPath);
+        const normNew = toSafeVaultPath(newPath);
+        if (!normOld || !normNew) {
+          return { ok: false, error: '无效的文件路径' };
+        }
+        if (normOld === normNew) {
+          return { ok: true, path: normNew };
+        }
+
+        const allowAutoSuffix = options?.allowAutoSuffix !== false;
+        const dotIdx = normNew.lastIndexOf('.');
+        const slashIdx = normNew.lastIndexOf('/');
+        const hasExt = dotIdx > slashIdx;
+        const stem = hasExt ? normNew.slice(0, dotIdx) : normNew;
+        const ext = hasExt ? normNew.slice(dotIdx) : '';
+
+        let candidate = normNew;
+        let counter = 2;
+
+        for (let attempt = 0; attempt < 1000; attempt += 1) {
+          const outcome = await this.withManuscriptLocks(
+            [normOld, candidate],
+            async (): Promise<
+              { retry: true } | { retry: false; result: ManuscriptRenameResult }
+            > => {
+              const file = this.app.vault.getAbstractFileByPath(normOld);
+              if (!(file instanceof TFile)) {
+                return { retry: false, result: { ok: false, error: 'NOT_FOUND' } };
+              }
+
+              const existingAbstract = this.app.vault.getAbstractFileByPath(candidate);
+              const targetExists =
+                existingAbstract !== null
+                  ? existingAbstract !== file
+                  : candidate.toLowerCase() !== normOld.toLowerCase() &&
+                    (await this.app.vault.adapter.exists(candidate));
+
+              if (targetExists) {
+                if (!allowAutoSuffix) {
+                  return {
+                    retry: false,
+                    result: { ok: false, conflict: true, error: '目标文件已存在' },
+                  };
+                }
+                return { retry: true };
+              }
+
+              const dirIdx = candidate.lastIndexOf('/');
+              if (dirIdx > 0) {
+                await this.ensureVaultFolder(candidate.slice(0, dirIdx));
+              }
+
+              const cachedStat = this.manuscriptStatCache.get(normOld);
+              const prevSelfWrite = this.recentSelfWrites.get(normOld);
+              this.recordSelfRename(normOld, candidate);
+              try {
+                await this.app.fileManager.renameFile(file, candidate);
+              } catch (err) {
+                this.recentSelfRenames.delete(`${normOld}\0${candidate}`);
+                return {
+                  retry: false,
+                  result: {
+                    ok: false,
+                    error: err instanceof Error ? err.message : '重命名文件失败',
+                  },
+                };
+              }
+
+              const finalPath = toSafeVaultPath(file.path) || candidate;
+              if (finalPath !== candidate) {
+                this.recordSelfRename(normOld, finalPath);
+              }
+              if (prevSelfWrite) {
+                this.recentSelfWrites.delete(normOld);
+                this.recentSelfWrites.set(finalPath, prevSelfWrite);
+              }
+              const hadOldStat = this.manuscriptStatCache.delete(normOld);
+              if (cachedStat) {
+                this.setManuscriptStatCache(
+                  finalPath,
+                  file.stat?.mtime ?? cachedStat.mtime,
+                  cachedStat.wordCount
+                );
+              } else if (hadOldStat) {
+                this.schedulePersistStatCache();
+              }
+
+              return { retry: false, result: { ok: true, path: finalPath } };
+            }
+          );
+
+          if (!outcome.retry) {
+            return outcome.result;
+          }
+
+          candidate = toSafeVaultPath(`${stem} (${counter})${ext}`);
+          counter += 1;
+          if (!candidate || candidate === normOld) {
+            return { ok: true, path: normOld };
+          }
+        }
+
+        return { ok: false, conflict: true, error: '目标文件名冲突次数过多' };
+      },
       statManuscripts: async (paths: string[]) => {
         const out: Record<string, { exists: boolean; mtime: number; wordCount: number }> = {};
         const missByNorm = new Map<
@@ -876,6 +1147,47 @@ export default class InkBranchObsidianPlugin extends Plugin {
       },
     };
 
+    const writingLogBridge: InkBranchWritingLogBridge = {
+      load: async () =>
+        this.withWritingLogLock(async () => {
+          const root = toSafeVaultPath(this.settings.rootFolder || 'InkBranch') || 'InkBranch';
+          const logPath = toSafeVaultPath(joinVaultPath(root, 'writing-log.json'));
+          if (!logPath) return [];
+          try {
+            if (!(await this.app.vault.adapter.exists(logPath))) {
+              return [];
+            }
+            const rawText = await this.app.vault.adapter.read(logPath);
+            if (!rawText || !rawText.trim()) return [];
+            const parsed: unknown = JSON.parse(rawText);
+            return this.sanitizeWritingLogEntries(parsed);
+          } catch {
+            return [];
+          }
+        }),
+      save: async (entries: WritingDailyLogEntry[]) =>
+        this.withWritingLogLock(async () => {
+          const root = toSafeVaultPath(this.settings.rootFolder || 'InkBranch') || 'InkBranch';
+          const logPath = toSafeVaultPath(joinVaultPath(root, 'writing-log.json'));
+          if (!logPath) return;
+          const sanitized = this.sanitizeWritingLogEntries(entries);
+          const slashIdx = logPath.lastIndexOf('/');
+          if (slashIdx > 0) {
+            await this.ensureVaultFolder(logPath.slice(0, slashIdx));
+          }
+          const payload = JSON.stringify(
+            {
+              schemaVersion: 1,
+              updatedAt: new Date().toISOString(),
+              entries: sanitized,
+            },
+            null,
+            2
+          );
+          await this.app.vault.adapter.write(logPath, payload);
+        }),
+    };
+
     setHostBridges(
       {
         api,
@@ -917,6 +1229,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
         manuscript: manuscriptBridge,
         manuscriptGit: this.manuscriptGit,
         trash: trashBridge,
+        writingLog: writingLogBridge,
       },
       this.bridgeOwner
     );

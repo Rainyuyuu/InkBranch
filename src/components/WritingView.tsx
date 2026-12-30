@@ -40,6 +40,7 @@ import {
 import {
   getManuscriptBridge,
   getManuscriptGit,
+  getTrashBridge,
   isObsidianViewActive,
   isRunningInObsidian,
   registerBeforeUnloadFlush,
@@ -54,10 +55,15 @@ import {
 import {
   analyzeManuscriptWords,
   countManuscriptWords,
+  resolveChapterActId,
   type ManuscriptWordStats,
 } from '../lib/storyAnalytics';
 import { formatBranchDisplayName } from '../lib/storyConstants';
-import { normalizeVaultPath, sanitizeFolderSegment } from '../lib/vaultMiniGit';
+import {
+  joinVaultPath,
+  normalizeVaultPath,
+  sanitizeFolderSegment,
+} from '../lib/vaultMiniGit';
 import {
   findAllMatches,
   formatForWebNovelCopy,
@@ -76,6 +82,7 @@ import {
   type SpeedSnapshot,
   type TodayWritingProgress,
   type TypingSpeedTracker,
+  type WritingChangeSource,
 } from '../lib/writingMetrics';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
@@ -89,6 +96,7 @@ import {
 import type { Chapter, Character, RepoSnapshot } from '../types/novel';
 import {
   ManuscriptEditorSurface,
+  type ManuscriptChangeMeta,
   type ManuscriptEditorHandle,
 } from './writing/ManuscriptEditorSurface';
 import {
@@ -260,6 +268,21 @@ function splitPathStem(normPath: string): { stem: string; ext: string } {
   return { stem: normPath, ext: '.md' };
 }
 
+function buildRenamedChapterPath(oldPath: string, newTitle: string): string {
+  const normOld = normalizeVaultPath(oldPath);
+  const slashIdx = normOld.lastIndexOf('/');
+  const parentDir = slashIdx >= 0 ? normOld.slice(0, slashIdx) : '';
+  const fileName = slashIdx >= 0 ? normOld.slice(slashIdx + 1) : normOld;
+  const { stem, ext } = splitPathStem(fileName);
+  const branchSuffixMatch = stem.match(/( \[[^[\]]+\])(?: \(\d+\))?$/);
+  const branchTag = branchSuffixMatch ? branchSuffixMatch[1] : '';
+  const safeTitle = sanitizeFolderSegment(newTitle.trim() || '未命名章节');
+  const nextFileName = `${safeTitle}${branchTag}${ext || '.md'}`;
+  return parentDir
+    ? joinVaultPath(parentDir, nextFileName)
+    : normalizeVaultPath(nextFileName);
+}
+
 function makeProjectKey(repo: RepoSnapshot | null): string {
   if (!repo) return '';
   return `${repo.projectPath ?? '__virtual__'}::${repo.currentBranch}`;
@@ -386,6 +409,7 @@ export const WritingView: React.FC = () => {
   const debounceTimerRef = useRef<number | null>(null);
   const maxWaitTimerRef = useRef<number | null>(null);
   const wordStatsTimerRef = useRef<number | null>(null);
+  const pendingChangeSourceRef = useRef<WritingChangeSource>('typing');
   const prevStatProjectKeyRef = useRef<string>('');
   const loadSeqRef = useRef(0);
   const selectSeqRef = useRef(0);
@@ -444,11 +468,16 @@ export const WritingView: React.FC = () => {
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
   const [aaMenuOpen, setAaMenuOpen] = useState(false);
   const [chapterDropdownOpen, setChapterDropdownOpen] = useState(false);
+  const [dropdownActFilter, setDropdownActFilter] = useState<'all' | 'unassigned' | string>(
+    'all'
+  );
   const [dropdownWindow, setDropdownWindow] = useState<{ start: number; end: number }>({
     start: 0,
     end: DROPDOWN_CHAPTER_PAGE_SIZE,
   });
   const [titleDraft, setTitleDraft] = useState('');
+  const titleInputCancelledRef = useRef(false);
+  const renamingChaptersRef = useRef<Set<string>>(new Set());
 
   // In-chapter Find & Replace state
   const [findOpen, setFindOpen] = useState(false);
@@ -501,7 +530,7 @@ export const WritingView: React.FC = () => {
     ? Math.max(320, containerWidth - leftWidth)
     : containerWidth;
   const isCompactToolbar = editorPaneWidth < 900;
-  const isTwoRowToolbar = editorPaneWidth < 620;
+  const isTwoRowToolbar = leftDocked ? editorPaneWidth < 460 : editorPaneWidth < 620;
   const isUltraCompactToolbar = editorPaneWidth < 460;
   const showSharedBranchInline = editorPaneWidth >= 1120;
   const showGitToolbarLabel = editorPaneWidth >= 740;
@@ -695,6 +724,7 @@ export const WritingView: React.FC = () => {
 
   const resetTypingBaseline = useCallback((chapterKey: string, wordCount: number) => {
     const nowMs = Date.now();
+    pendingChangeSourceRef.current = 'typing';
     if (todayProgressRef.current.date !== getLocalDateKey(nowMs)) {
       todayProgressRef.current = createEmptyTodayProgress(nowMs);
       todayDirtyRef.current = false;
@@ -712,7 +742,11 @@ export const WritingView: React.FC = () => {
   }, []);
 
   const recordTypingForDoc = useCallback(
-    (doc: LoadedDocState, wordCount: number) => {
+    (
+      doc: LoadedDocState,
+      wordCount: number,
+      source: WritingChangeSource = 'typing'
+    ) => {
       const chapterKey = `${doc.projectKey}::${doc.chapterId}`;
       if (trackerRef.current.lastChapterKey !== chapterKey) {
         resetTypingBaseline(chapterKey, wordCount);
@@ -722,7 +756,9 @@ export const WritingView: React.FC = () => {
         trackerRef.current,
         todayProgressRef.current,
         chapterKey,
-        wordCount
+        wordCount,
+        Date.now(),
+        source
       );
       trackerRef.current = res.tracker;
       todayProgressRef.current = res.today;
@@ -804,24 +840,35 @@ export const WritingView: React.FC = () => {
   }, []);
 
   // 120ms throttled word stats calculation so rapid typing never runs full-chapter regexes on every keystroke
-  const scheduleWordStatsUpdate = useCallback(() => {
-    if (wordStatsTimerRef.current !== null) return;
-    wordStatsTimerRef.current = window.setTimeout(() => {
-      wordStatsTimerRef.current = null;
-      const doc = docRef.current;
-      if (!doc) return;
-      const stats = analyzeManuscriptWords(doc.body);
-      setWordStats(stats);
-
-      const sessionKey = `${doc.projectKey}::${doc.chapterId}`;
-      if (!sessionBaselineRef.current.has(sessionKey)) {
-        sessionBaselineRef.current.set(sessionKey, stats.total);
+  const scheduleWordStatsUpdate = useCallback(
+    (source: WritingChangeSource = 'typing') => {
+      if (wordStatsTimerRef.current === null) {
+        pendingChangeSourceRef.current = source;
+      } else if (source !== 'typing') {
+        // 同一 120ms 节流窗口内只要包含撤销/重做/粘贴/程序化写入，优先按非打字来源处理，防止速度飙升
+        pendingChangeSourceRef.current = source;
       }
-      sessionCurrentRef.current.set(sessionKey, stats.total);
-      recomputeSessionNetWords(doc.projectKey);
-      recordTypingForDoc(doc, stats.total);
-    }, WORD_STATS_THROTTLE_MS);
-  }, [recomputeSessionNetWords, recordTypingForDoc]);
+      if (wordStatsTimerRef.current !== null) return;
+      wordStatsTimerRef.current = window.setTimeout(() => {
+        wordStatsTimerRef.current = null;
+        const changeSource = pendingChangeSourceRef.current;
+        pendingChangeSourceRef.current = 'typing';
+        const doc = docRef.current;
+        if (!doc) return;
+        const stats = analyzeManuscriptWords(doc.body);
+        setWordStats(stats);
+
+        const sessionKey = `${doc.projectKey}::${doc.chapterId}`;
+        if (!sessionBaselineRef.current.has(sessionKey)) {
+          sessionBaselineRef.current.set(sessionKey, stats.total);
+        }
+        sessionCurrentRef.current.set(sessionKey, stats.total);
+        recomputeSessionNetWords(doc.projectKey);
+        recordTypingForDoc(doc, stats.total, changeSource);
+      }, WORD_STATS_THROTTLE_MS);
+    },
+    [recomputeSessionNetWords, recordTypingForDoc]
+  );
 
   // Core serialized CAS flush engine
   const flushNow = useCallback(
@@ -940,9 +987,14 @@ export const WritingView: React.FC = () => {
           if (sameProject) {
             const flushedStats = analyzeManuscriptWords(doc.body);
             if (docRef.current === doc) {
+              const pendingSource =
+                wordStatsTimerRef.current !== null
+                  ? pendingChangeSourceRef.current
+                  : 'typing';
+              pendingChangeSourceRef.current = 'typing';
               clearWordStatsTimer();
               setWordStats(flushedStats);
-              recordTypingForDoc(doc, flushedStats.total);
+              recordTypingForDoc(doc, flushedStats.total, pendingSource);
             }
             const sessionKey = `${doc.projectKey}::${writeChapterId}`;
             if (!sessionBaselineRef.current.has(sessionKey)) {
@@ -1737,17 +1789,95 @@ export const WritingView: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleChangeSurfaceMode]);
 
-  // Reset undocked chapter dropdown progressive window whenever opened
+  // Act filter data for the undocked chapter switcher dropdown
+  const sortedActs = useMemo(
+    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
+    [data?.acts]
+  );
+
+  const chapterIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    chapters.forEach((ch, idx) => {
+      map.set(ch.id, idx);
+    });
+    return map;
+  }, [chapters]);
+
+  const chapterActIdMap = useMemo(() => {
+    const map = new Map<string, string | null>();
+    if (!data) return map;
+    for (const ch of chapters) {
+      map.set(ch.id, resolveChapterActId(ch, data));
+    }
+    return map;
+  }, [chapters, data]);
+
+  const { actChapterCounts, unassignedChapterCount } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let unassigned = 0;
+    for (const ch of chapters) {
+      const resolved = chapterActIdMap.get(ch.id) ?? null;
+      if (resolved) {
+        counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+      } else {
+        unassigned += 1;
+      }
+    }
+    return { actChapterCounts: counts, unassignedChapterCount: unassigned };
+  }, [chapterActIdMap, chapters]);
+
+  const effectiveDropdownActFilter = useMemo(() => {
+    if (dropdownActFilter === 'all' || dropdownActFilter === 'unassigned') {
+      return dropdownActFilter;
+    }
+    return sortedActs.some((a) => a.id === dropdownActFilter)
+      ? dropdownActFilter
+      : 'all';
+  }, [dropdownActFilter, sortedActs]);
+
+  const filteredDropdownChapters = useMemo(() => {
+    if (effectiveDropdownActFilter === 'all') return chapters;
+    if (effectiveDropdownActFilter === 'unassigned') {
+      return chapters.filter((ch) => (chapterActIdMap.get(ch.id) ?? null) === null);
+    }
+    return chapters.filter(
+      (ch) => chapterActIdMap.get(ch.id) === effectiveDropdownActFilter
+    );
+  }, [chapterActIdMap, chapters, effectiveDropdownActFilter]);
+
+  const filteredActiveDropdownIdx = useMemo(
+    () =>
+      activeChapterId
+        ? filteredDropdownChapters.findIndex((c) => c.id === activeChapterId)
+        : -1,
+    [activeChapterId, filteredDropdownChapters]
+  );
+
+  // Reset act filter when switching project/branch
+  useEffect(() => {
+    setDropdownActFilter('all');
+  }, [projectKey]);
+
+  // Reset undocked chapter dropdown progressive window whenever opened or act filter changes
   useEffect(() => {
     if (!chapterDropdownOpen) return;
     setDropdownWindow(
-      computeDropdownChapterWindow(chapters.length, activeChapterIdx, DROPDOWN_CHAPTER_PAGE_SIZE)
+      computeDropdownChapterWindow(
+        filteredDropdownChapters.length,
+        filteredActiveDropdownIdx,
+        DROPDOWN_CHAPTER_PAGE_SIZE
+      )
     );
-  }, [activeChapterIdx, chapterDropdownOpen, chapters.length]);
+  }, [
+    chapterDropdownOpen,
+    effectiveDropdownActFilter,
+    filteredActiveDropdownIdx,
+    filteredDropdownChapters.length,
+  ]);
 
   // Editor text change handler — 60fps hot path (no sync regex word count, no 600-key chapterStats clone)
   const handleBodyChange = useCallback(
-    (nextBody: string) => {
+    (nextBody: string, meta?: ManuscriptChangeMeta) => {
       setBody(nextBody);
       const doc = docRef.current;
       if (!doc) return;
@@ -1755,7 +1885,7 @@ export const WritingView: React.FC = () => {
       doc.body = nextBody;
       doc.dirty = true;
 
-      scheduleWordStatsUpdate();
+      scheduleWordStatsUpdate(meta?.source ?? 'typing');
 
       if (doc.conflict) {
         setSaveState('conflict');
@@ -1820,15 +1950,283 @@ export const WritingView: React.FC = () => {
     return () => window.removeEventListener('inkbranch:view-save', onViewSave);
   }, [handleManualSave]);
 
-  const handleTitleChange = useCallback(
-    (nextTitle: string) => {
-      setTitleDraft(nextTitle);
-      if (activeChapterId) {
-        updateChapter(activeChapterId, { title: nextTitle });
+  const findOtherBranchesUsingPath = useCallback(
+    async (
+      currentRepo: RepoSnapshot,
+      chapterId: string,
+      normTarget: string,
+      manuscriptGitId?: string
+    ): Promise<string[]> => {
+      if (!normTarget) return [];
+      const found = new Set<string>();
+
+      if (currentRepo.branches.length > 1) {
+        const otherBranches = currentRepo.branches.filter((b) => !b.isCurrent);
+        await Promise.all(
+          otherBranches.map(async (branch) => {
+            try {
+              const branchData = await readRefData(branch.name);
+              const usesSame = (branchData.chapters ?? []).some(
+                (ch) =>
+                  Boolean(ch.linkedNotePath?.trim()) &&
+                  normalizeVaultPath(ch.linkedNotePath!) === normTarget
+              );
+              if (usesSame) {
+                found.add(branch.name);
+              }
+            } catch {
+              // Ignore branch read errors
+            }
+          })
+        );
+      }
+
+      // Also check staged branch drafts in Obsidian Vault when available
+      if (currentRepo.projectPath) {
+        try {
+          const refs = await getTrashBridge().checkChapterAssetRefs(
+            currentRepo.projectPath,
+            chapterId,
+            normTarget,
+            manuscriptGitId
+          );
+          for (const branchName of refs.noteReferencedByBranches ?? []) {
+            if (branchName && branchName !== currentRepo.currentBranch) {
+              found.add(branchName);
+            }
+          }
+        } catch {
+          // Ignore host ref inspection errors
+        }
+      }
+
+      return Array.from(found).sort((a, b) => a.localeCompare(b));
+    },
+    [readRefData]
+  );
+
+  const handleUpdateChapterAct = useCallback(
+    (chapterId: string, actId: string | undefined) => {
+      updateChapter(chapterId, { actId });
+    },
+    [updateChapter]
+  );
+
+  const handleRenameChapter = useCallback(
+    async (chapterId: string, rawNewTitle: string): Promise<void> => {
+      const trimmed = rawNewTitle.trim();
+      const currentRepo = repoRef.current;
+      if (!trimmed || !currentRepo) return;
+
+      const targetChap = (currentRepo.data.chapters ?? []).find(
+        (c) => c.id === chapterId
+      );
+      if (!targetChap || trimmed === targetChap.title) return;
+
+      if (renamingChaptersRef.current.has(chapterId)) return;
+      renamingChaptersRef.current.add(chapterId);
+
+      try {
+        const isActiveChap = chapterId === activeChapterIdRef.current;
+
+        // 1. Immediately sync outline title across all views
+        updateChapter(chapterId, { title: trimmed });
+        if (isActiveChap) {
+          setTitleDraft(trimmed);
+        }
+
+        // Wait for any in-flight flush on the active chapter before inspecting disk binding
+        if (isActiveChap && inFlightFlushRef.current) {
+          try {
+            await inFlightFlushRef.current;
+          } catch {
+            // ignore prior flush error
+          }
+        }
+
+        const liveRepo = repoRef.current ?? currentRepo;
+        const liveChap =
+          (liveRepo.data.chapters ?? []).find((c) => c.id === chapterId) ?? targetChap;
+        const boundPathRaw =
+          liveChap.linkedNotePath?.trim() ||
+          (isActiveChap &&
+          docRef.current?.chapterId === chapterId &&
+          docRef.current.linkedNotePathBound
+            ? docRef.current.path
+            : '');
+
+        // 2. Unbound chapter: update planned path on active unwritten doc so first auto-save uses new chapter title
+        if (!boundPathRaw) {
+          const doc = docRef.current;
+          if (
+            isActiveChap &&
+            doc &&
+            doc.chapterId === chapterId &&
+            !doc.fileExistsOnDisk &&
+            !doc.linkedNotePathBound
+          ) {
+            const plannedPath = normalizeVaultPath(
+              bridgeRef.current.resolveDefaultChapterPath({
+                bookTitle: getBookTitle(liveRepo),
+                chapterTitle: trimmed,
+              })
+            );
+            doc.path = plannedPath;
+            setActivePathDisplay(plannedPath);
+          }
+          return;
+        }
+
+        let oldPath = normalizeVaultPath(boundPathRaw);
+        if (!oldPath) return;
+
+        // 3. Bound chapter: check cross-branch (and same-branch sibling) sharing to prevent broken links / wild chapters
+        const sharedBySameBranchSibling = (liveRepo.data.chapters ?? []).some(
+          (ch) =>
+            ch.id !== chapterId &&
+            Boolean(ch.linkedNotePath?.trim()) &&
+            normalizeVaultPath(ch.linkedNotePath!) === oldPath
+        );
+
+        let sharingOtherBranches: string[] = [];
+        if (
+          isActiveChap &&
+          docRef.current?.path === oldPath &&
+          sharedBranches.length > 0
+        ) {
+          sharingOtherBranches = sharedBranches;
+        } else {
+          sharingOtherBranches = await findOtherBranchesUsingPath(
+            liveRepo,
+            chapterId,
+            oldPath,
+            liveChap.manuscriptGitId
+          );
+        }
+
+        if (sharingOtherBranches.length > 0 || sharedBySameBranchSibling) {
+          notify(
+            tr(
+              '已更新章节名（该正文与其他分支共享，磁盘文件名保持原样以防断链）',
+              'Chapter title updated (manuscript is shared with other branches; disk filename kept unchanged to prevent broken links)'
+            ),
+            'info'
+          );
+          return;
+        }
+
+        // 4. Ensure pending edits on active chapter are flushed before renaming disk file
+        const activeDoc = docRef.current;
+        if (activeDoc && activeDoc.chapterId === chapterId) {
+          if (activeDoc.dirty && !activeDoc.conflict && !activeDoc.deletedExternally) {
+            const flushed = await flushNow();
+            if (!flushed) {
+              notify(
+                tr(
+                  '已更新章节名，但正文存在待处理冲突或未完成保存，磁盘文件名暂保持原样',
+                  'Chapter title updated; disk filename kept unchanged while pending save/conflict is unresolved'
+                ),
+                'info'
+              );
+              return;
+            }
+          }
+          if (
+            docRef.current &&
+            docRef.current.chapterId === chapterId &&
+            docRef.current.path
+          ) {
+            oldPath = normalizeVaultPath(docRef.current.path);
+          }
+        }
+
+        const newPath = buildRenamedChapterPath(oldPath, trimmed);
+        if (!newPath || newPath === oldPath) {
+          return;
+        }
+
+        const renameFn = bridgeRef.current.renameManuscript;
+        if (!renameFn) {
+          return;
+        }
+
+        const res = await renameFn(oldPath, newPath, { allowAutoSuffix: true });
+
+        if (res.ok && res.path) {
+          const normNewPath = normalizeVaultPath(res.path);
+          if (docRef.current && docRef.current.chapterId === chapterId) {
+            docRef.current.path = normNewPath;
+            docRef.current.linkedNotePathBound = true;
+            setActivePathDisplay(normNewPath);
+          }
+          updateChapter(chapterId, { title: trimmed, linkedNotePath: normNewPath });
+          setChapterStats((prev) => (prev[chapterId] ? { ...prev } : prev));
+          notify(
+            tr(
+              '章节名与正文文件已同步更新',
+              'Chapter title and manuscript file synced'
+            ),
+            'success'
+          );
+          return;
+        }
+
+        if (!res.ok && res.error === 'NOT_FOUND') {
+          if (docRef.current && docRef.current.chapterId === chapterId) {
+            docRef.current.path = newPath;
+            docRef.current.fileExistsOnDisk = false;
+            setActivePathDisplay(newPath);
+          }
+          updateChapter(chapterId, { title: trimmed, linkedNotePath: newPath });
+          notify(tr('章节名已更新', 'Chapter title updated'), 'success');
+          return;
+        }
+
+        notify(
+          tr(
+            `已更新章节名，但正文文件重命名失败：${res.error || '未知错误'}（原文件链接已保留）`,
+            `Chapter title updated, but failed to rename manuscript file: ${res.error || 'Unknown error'} (original link preserved)`
+          ),
+          'error'
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        notify(
+          tr(
+            `已更新章节名，但同步正文文件名失败：${msg}（原文件链接已保留）`,
+            `Chapter title updated, but syncing manuscript filename failed: ${msg} (original link preserved)`
+          ),
+          'error'
+        );
+      } finally {
+        renamingChaptersRef.current.delete(chapterId);
       }
     },
-    [activeChapterId, updateChapter]
+    [
+      findOtherBranchesUsingPath,
+      flushNow,
+      notify,
+      sharedBranches,
+      tr,
+      updateChapter,
+    ]
   );
+
+  const handleCommitHeaderTitle = useCallback(async () => {
+    if (titleInputCancelledRef.current) {
+      titleInputCancelledRef.current = false;
+      return;
+    }
+    if (!activeChapter) return;
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      setTitleDraft(activeChapter.title ?? '');
+      return;
+    }
+    if (trimmed !== activeChapter.title) {
+      await handleRenameChapter(activeChapter.id, trimmed);
+    }
+  }, [activeChapter, handleRenameChapter, titleDraft]);
 
   const handleToggleSpeedDashboard = useCallback(() => {
     setCopyMenuOpen(false);
@@ -1940,7 +2338,8 @@ export const WritingView: React.FC = () => {
       }
       sessionCurrentRef.current.set(sessionKey, newWc);
       recomputeSessionNetWords(doc.projectKey);
-      resetTypingBaseline(sessionKey, newWc);
+      pendingChangeSourceRef.current = 'typing';
+      recordTypingForDoc(doc, newWc, 'programmatic');
 
       setChapterStats((prev) => ({
         ...prev,
@@ -1964,7 +2363,7 @@ export const WritingView: React.FC = () => {
     } finally {
       setResolvingConflict(false);
     }
-  }, [clearSaveTimers, clearWordStatsTimer, conflictState, notify, recomputeSessionNetWords, resetTypingBaseline, resolvingConflict, tr]);
+  }, [clearSaveTimers, clearWordStatsTimer, conflictState, notify, recomputeSessionNetWords, recordTypingForDoc, resolvingConflict, tr]);
 
   const handleOpenExternalFile = useCallback(async () => {
     const openNative = bridgeRef.current.openInNativePane;
@@ -2147,7 +2546,8 @@ export const WritingView: React.FC = () => {
     }
     sessionCurrentRef.current.set(sessionKey, newWc);
     recomputeSessionNetWords(doc.projectKey);
-    resetTypingBaseline(sessionKey, newWc);
+    pendingChangeSourceRef.current = 'typing';
+    recordTypingForDoc(doc, newWc, 'programmatic');
 
     setDismissedDraftImportIds((prev) => {
       const next = new Set(prev);
@@ -2161,7 +2561,7 @@ export const WritingView: React.FC = () => {
         'success'
       );
     }
-  }, [activeChapter, clearSaveTimers, clearWordStatsTimer, flushNow, notify, recomputeSessionNetWords, resetTypingBaseline, tr]);
+  }, [activeChapter, clearSaveTimers, clearWordStatsTimer, flushNow, notify, recomputeSessionNetWords, recordTypingForDoc, tr]);
 
   const handleToggleBeatKey = useCallback(
     (beatKey: string) => {
@@ -2310,7 +2710,7 @@ export const WritingView: React.FC = () => {
       findCaseSensitive
     );
     if (count === 0) return;
-    handleBodyChange(nextText);
+    handleBodyChange(nextText, { source: 'programmatic' });
     setActiveMatchIdx(0);
     notify(tr(`已替换 ${count} 处`, `Replaced ${count} matches`), 'success');
   }, [body, findCaseSensitive, findQuery, handleBodyChange, notify, replaceText, tr]);
@@ -2432,7 +2832,8 @@ export const WritingView: React.FC = () => {
       }
       sessionCurrentRef.current.set(sessionKey, newWc);
       recomputeSessionNetWords(doc.projectKey);
-      resetTypingBaseline(sessionKey, newWc);
+      pendingChangeSourceRef.current = 'typing';
+      recordTypingForDoc(doc, newWc, 'programmatic');
 
       setChapterStats((prev) => ({
         ...prev,
@@ -2445,7 +2846,7 @@ export const WritingView: React.FC = () => {
 
       await flushNow({ forceOverwrite: true, explicitManual: true });
     },
-    [clearSaveTimers, clearWordStatsTimer, flushNow, recomputeSessionNetWords, resetTypingBaseline]
+    [clearSaveTimers, clearWordStatsTimer, flushNow, recomputeSessionNetWords, recordTypingForDoc]
   );
 
   const handleGitCommit = useCallback(
@@ -3012,7 +3413,12 @@ export const WritingView: React.FC = () => {
           <button
             ref={chapterDropdownBtnRef}
             type="button"
-            onClick={() => setChapterDropdownOpen((v) => !v)}
+            onClick={() => {
+              setCopyMenuOpen(false);
+              setAaMenuOpen(false);
+              setSpeedDashboardOpen(false);
+              setChapterDropdownOpen((v) => !v);
+            }}
             className="px-1.5 py-1 text-xs font-mono-code inline-flex items-center gap-0.5 hover:bg-[var(--bg-hover)] cursor-pointer transition border-x whitespace-nowrap"
             style={{
               borderColor: 'var(--border-ink)',
@@ -3047,98 +3453,172 @@ export const WritingView: React.FC = () => {
           {chapterDropdownOpen && (
             <div
               ref={chapterDropdownRef}
-              className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] max-h-80 overflow-y-auto rounded-xl border p-1.5 z-40 space-y-0.5"
+              className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] max-h-80 flex flex-col overflow-hidden rounded-xl border z-40"
               style={{
                 background: 'var(--bg-elevated)',
                 borderColor: 'var(--border-strong)',
                 boxShadow: 'var(--shadow-float)',
               }}
             >
-              {dropdownWindow.start > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDropdownWindow((prev) => ({
-                      start: Math.max(0, prev.start - DROPDOWN_CHAPTER_PAGE_SIZE),
-                      end: prev.end,
-                    }))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--accent-indigo)' }}
+              {/* Act filter pills */}
+              {sortedActs.length > 0 && (
+                <div
+                  className="shrink-0 p-1.5 border-b flex flex-wrap gap-1"
+                  style={{ borderColor: 'var(--border-ink)' }}
                 >
-                  {tr(
-                    `显示更早章节（上方还有 ${dropdownWindow.start} 章）`,
-                    `Show earlier chapters (${dropdownWindow.start} above)`
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setDropdownActFilter('all')}
+                    className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                    style={
+                      effectiveDropdownActFilter === 'all'
+                        ? {
+                            background: 'var(--accent-indigo-soft)',
+                            color: 'var(--accent-indigo)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    {tr('全部', 'All')} ({chapters.length})
+                  </button>
+                  {sortedActs.map((act) => {
+                    const active = effectiveDropdownActFilter === act.id;
+                    const count = actChapterCounts.get(act.id) ?? 0;
+                    return (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => setDropdownActFilter(act.id)}
+                        className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] max-w-[140px] truncate"
+                        style={
+                          active
+                            ? {
+                                background: 'var(--accent-indigo-soft)',
+                                color: 'var(--accent-indigo)',
+                              }
+                            : { color: 'var(--text-muted)' }
+                        }
+                        title={`${act.name} (${count})`}
+                      >
+                        {act.name} ({count})
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setDropdownActFilter('unassigned')}
+                    className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                    style={
+                      effectiveDropdownActFilter === 'unassigned'
+                        ? {
+                            background: 'var(--accent-indigo-soft)',
+                            color: 'var(--accent-indigo)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    {tr('未分卷', 'Unassigned')} ({unassignedChapterCount})
+                  </button>
+                </div>
               )}
-              {chapters
-                .slice(
-                  dropdownWindow.start,
-                  Math.min(chapters.length, dropdownWindow.end)
-                )
-                .map((ch, offset) => {
-                  const idx = dropdownWindow.start + offset;
-                  const isCur = ch.id === activeChapterId;
-                  const wc = isCur
-                    ? currentWordCount
-                    : (chapterStats[ch.id]?.wordCount ?? 0);
-                  return (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => {
-                        void handleSelectChapter(ch.id);
-                      }}
-                      className="w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-start justify-between gap-2 cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                      style={{
-                        background: isCur ? 'var(--accent-indigo-soft)' : undefined,
-                        color: 'var(--text-ink)',
-                      }}
-                    >
-                      <span className="font-serif-editorial font-medium leading-snug break-words flex-1 min-w-0">
-                        <span
-                          className="font-mono-code text-xs mr-1.5"
-                          style={{ color: 'var(--text-faint)' }}
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
+                {dropdownWindow.start > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDropdownWindow((prev) => ({
+                        start: Math.max(0, prev.start - DROPDOWN_CHAPTER_PAGE_SIZE),
+                        end: prev.end,
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    {tr(
+                      `显示更早章节（上方还有 ${dropdownWindow.start} 章）`,
+                      `Show earlier chapters (${dropdownWindow.start} above)`
+                    )}
+                  </button>
+                )}
+                {filteredDropdownChapters.length === 0 ? (
+                  <div
+                    className="px-3 py-5 text-center text-xs"
+                    style={{ color: 'var(--text-faint)' }}
+                  >
+                    {tr('该筛选下暂无章节', 'No chapters in this act')}
+                  </div>
+                ) : (
+                  filteredDropdownChapters
+                    .slice(
+                      dropdownWindow.start,
+                      Math.min(filteredDropdownChapters.length, dropdownWindow.end)
+                    )
+                    .map((ch) => {
+                      const idx = chapterIndexMap.get(ch.id) ?? 0;
+                      const isCur = ch.id === activeChapterId;
+                      const wc = isCur
+                        ? currentWordCount
+                        : (chapterStats[ch.id]?.wordCount ?? 0);
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            void handleSelectChapter(ch.id);
+                          }}
+                          className="w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-start justify-between gap-2 cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                          style={{
+                            background: isCur ? 'var(--accent-indigo-soft)' : undefined,
+                            color: 'var(--text-ink)',
+                          }}
                         >
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        {ch.title || tr('未命名章节', 'Untitled chapter')}
-                      </span>
-                      {wc > 0 && (
-                        <span
-                          className="font-mono-code text-xs shrink-0 mt-0.5"
-                          style={{ color: 'var(--text-faint)' }}
-                        >
-                          {wc.toLocaleString()}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              {dropdownWindow.end < chapters.length && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDropdownWindow((prev) => ({
-                      start: prev.start,
-                      end: Math.min(
-                        chapters.length,
-                        prev.end + DROPDOWN_CHAPTER_PAGE_SIZE
-                      ),
-                    }))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--accent-indigo)' }}
-                >
-                  {tr(
-                    `显示更多章节（剩余 ${chapters.length - dropdownWindow.end} 章）`,
-                    `Show more chapters (${chapters.length - dropdownWindow.end} remaining)`
-                  )}
-                </button>
-              )}
+                          <span className="font-serif-editorial font-medium leading-snug break-words flex-1 min-w-0">
+                            <span
+                              className="font-mono-code text-xs mr-1.5"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            {ch.title || tr('未命名章节', 'Untitled chapter')}
+                          </span>
+                          {wc > 0 && (
+                            <span
+                              className="font-mono-code text-xs shrink-0 mt-0.5"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {wc.toLocaleString()}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                )}
+                {dropdownWindow.end < filteredDropdownChapters.length && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDropdownWindow((prev) => ({
+                        start: prev.start,
+                        end: Math.min(
+                          filteredDropdownChapters.length,
+                          prev.end + DROPDOWN_CHAPTER_PAGE_SIZE
+                        ),
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    {tr(
+                      `显示更多章节（剩余 ${filteredDropdownChapters.length - dropdownWindow.end} 章）`,
+                      `Show more chapters (${filteredDropdownChapters.length - dropdownWindow.end} remaining)`
+                    )}
+                  </button>
+                )}
+              </div>
+
               <div
-                className="mt-1 pt-1 border-t"
+                className="shrink-0 p-1.5 border-t"
                 style={{ borderColor: 'var(--border-ink)' }}
               >
                 <button
@@ -3158,22 +3638,38 @@ export const WritingView: React.FC = () => {
         </div>
       )}
 
-      {/* Inline editable Chapter Title (strictly bounded min-w-0 overflow-hidden to prevent overlap) */}
-      <div className="flex-1 min-w-0 max-w-[340px] overflow-hidden">
-        <input
-          type="text"
-          value={titleDraft}
-          onChange={(e) => handleTitleChange(e.target.value)}
-          placeholder={tr('输入章节标题…', 'Chapter title…')}
-          className="w-full min-w-0 bg-transparent border border-transparent hover:border-[var(--border-ink)] focus:border-[var(--accent-indigo)] rounded-lg px-2 py-1 font-serif-editorial font-semibold text-sm outline-none transition truncate"
-          style={{ color: 'var(--text-ink)' }}
-          title={
-            activePathDisplay
-              ? tr(`关联路径：${activePathDisplay}`, `Path: ${activePathDisplay}`)
-              : titleDraft || undefined
-          }
-        />
-      </div>
+      {/* Inline editable Chapter Title only when left sidebar is NOT docked (left sidebar header owns title & rename when docked) */}
+      {!leftDocked && (
+        <div className="flex-1 min-w-0 max-w-[340px] overflow-hidden">
+          <input
+            type="text"
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={() => {
+              void handleCommitHeaderTitle();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                titleInputCancelledRef.current = true;
+                setTitleDraft(activeChapter.title ?? '');
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder={tr('输入章节标题…', 'Chapter title…')}
+            className="w-full min-w-0 bg-transparent border border-transparent hover:border-[var(--border-ink)] focus:border-[var(--accent-indigo)] rounded-lg px-2 py-1 font-serif-editorial font-semibold text-sm outline-none transition truncate"
+            style={{ color: 'var(--text-ink)' }}
+            title={
+              activePathDisplay
+                ? tr(`关联路径：${activePathDisplay}`, `Path: ${activePathDisplay}`)
+                : titleDraft || undefined
+            }
+          />
+        </div>
+      )}
 
       {/* Multi-branch shared capsule + Copy-on-Fork button (only inline when pane >= 1120px) */}
       {sharedBranches.length > 0 && showSharedBranchInline && (
@@ -3716,6 +4212,8 @@ export const WritingView: React.FC = () => {
             scannedEntities={scannedEntities}
             onSelectChapter={handleSelectChapterSync}
             onAddChapter={handleAddChapterSync}
+            onRenameChapter={handleRenameChapter}
+            onUpdateChapterAct={handleUpdateChapterAct}
             onToggleBeatKey={handleToggleBeatKey}
             onInsertText={handleInsertText}
             onSetInspector={setInspector}
@@ -3764,13 +4262,64 @@ export const WritingView: React.FC = () => {
         {/* Top Toolbar (Normal vs Zen Mode) */}
         {zenMode ? (
           <header
-            className="h-10 px-4 border-b flex items-center justify-between gap-2 shrink-0 select-none"
+            className="h-10 px-4 border-b flex items-center justify-between gap-2 shrink-0 select-none relative z-20"
             style={{
               borderColor: 'var(--border-ink)',
               background: 'var(--bg-surface)',
             }}
           >
             <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+              <div
+                className="inline-flex items-center rounded-md border shrink-0"
+                style={{
+                  borderColor: 'var(--border-ink)',
+                  background: 'var(--bg-canvas)',
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={!prevChapter}
+                  onClick={() => {
+                    if (prevChapter) void handleSelectChapter(prevChapter.id);
+                  }}
+                  className="p-1 rounded-l-md hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={
+                    prevChapter
+                      ? tr(`上一章：${prevChapter.title}`, `Previous: ${prevChapter.title}`)
+                      : tr('已是第一章', 'First chapter')
+                  }
+                  aria-label={tr('上一章', 'Previous chapter')}
+                >
+                  <ChevronLeft className="w-3 h-3" />
+                </button>
+                <span
+                  className="px-1.5 text-[11px] font-mono-code border-x whitespace-nowrap"
+                  style={{
+                    borderColor: 'var(--border-ink)',
+                    color: 'var(--text-faint)',
+                  }}
+                >
+                  {String(activeChapterIdx + 1).padStart(2, '0')}/{chapters.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={!nextChapter}
+                  onClick={() => {
+                    if (nextChapter) void handleSelectChapter(nextChapter.id);
+                  }}
+                  className="p-1 rounded-r-md hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={
+                    nextChapter
+                      ? tr(`下一章：${nextChapter.title}`, `Next: ${nextChapter.title}`)
+                      : tr('已是最后一章', 'Last chapter')
+                  }
+                  aria-label={tr('下一章', 'Next chapter')}
+                >
+                  <ChevronRight className="w-3 h-3" />
+                </button>
+              </div>
               <span
                 className="font-serif-editorial text-xs font-medium truncate"
                 style={{ color: 'var(--text-muted)' }}
@@ -3865,6 +4414,28 @@ export const WritingView: React.FC = () => {
               {toolbarActionButtons}
             </div>
           </header>
+        )}
+
+        {/* Top Word Count & Real-time Typing Speed Status Bar (right below toolbar, above prose & banners) */}
+        {settings.writingShowStatusBar && (
+          <WritingStatusBar
+            wordStats={wordStats}
+            targetWords={targetWords > 0 ? targetWords : DEFAULT_CHAPTER_TARGET_WORDS}
+            sessionNetWords={sessionNetWords}
+            todayNetWords={todayNetWords}
+            dailyGoal={settings.writingDailyGoal}
+            speedPerHour={speedSnapshot.speedPerHour}
+            peakSpeedPerHour={speedSnapshot.peakSpeedPerHour}
+            activeSeconds={speedSnapshot.activeSeconds}
+            isActivelyTyping={speedSnapshot.isActivelyTyping}
+            compact={editorPaneWidth < 540}
+            placement="top"
+            dashboardOpen={speedDashboardOpen}
+            onToggleDashboard={handleToggleSpeedDashboard}
+            onCloseDashboard={handleCloseSpeedDashboard}
+            onChangeTargetWords={handleChangeTargetWords}
+            onChangeDailyGoal={handleChangeDailyGoal}
+          />
         )}
 
         {/* Dedicated Multi-branch Shared Banner (shown whenever pane < 1120px so header never crowds) */}
@@ -4189,27 +4760,6 @@ export const WritingView: React.FC = () => {
             onInsertName={handleInsertText}
           />
         )}
-
-        {/* Bottom Word Count & Real-time Typing Speed Status Bar */}
-        {settings.writingShowStatusBar && (
-          <WritingStatusBar
-            wordStats={wordStats}
-            targetWords={targetWords > 0 ? targetWords : DEFAULT_CHAPTER_TARGET_WORDS}
-            sessionNetWords={sessionNetWords}
-            todayNetWords={todayNetWords}
-            dailyGoal={settings.writingDailyGoal}
-            speedPerHour={speedSnapshot.speedPerHour}
-            peakSpeedPerHour={speedSnapshot.peakSpeedPerHour}
-            activeSeconds={speedSnapshot.activeSeconds}
-            isActivelyTyping={speedSnapshot.isActivelyTyping}
-            compact={editorPaneWidth < 540}
-            dashboardOpen={speedDashboardOpen}
-            onToggleDashboard={handleToggleSpeedDashboard}
-            onCloseDashboard={handleCloseSpeedDashboard}
-            onChangeTargetWords={handleChangeTargetWords}
-            onChangeDailyGoal={handleChangeDailyGoal}
-          />
-        )}
       </div>
 
       {/* Unified Left Floating Drawer (< 900px & opened & not Zen) */}
@@ -4232,6 +4782,8 @@ export const WritingView: React.FC = () => {
               scannedEntities={scannedEntities}
               onSelectChapter={handleSelectChapterSync}
               onAddChapter={handleAddChapterSync}
+              onRenameChapter={handleRenameChapter}
+              onUpdateChapterAct={handleUpdateChapterAct}
               onToggleBeatKey={handleToggleBeatKey}
               onInsertText={handleInsertText}
               onSetInspector={setInspector}

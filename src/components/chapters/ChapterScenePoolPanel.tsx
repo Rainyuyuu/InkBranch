@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, GitCompare, GripVertical, Plus, Search } from 'lucide-react';
+import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type {
   Chapter,
@@ -9,6 +10,7 @@ import type {
   TimelineAct,
   TimelineTrack,
 } from '../../types/novel';
+import { SceneHoverPreviewTrigger } from '../scenes/SceneHoverPreviewCard';
 
 const POOL_PAGE_SIZE = 80;
 
@@ -62,7 +64,14 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
   onDragEnd,
 }) => {
   const { tr } = useI18n();
+  const { setInspector } = useNovel();
   const [visibleCount, setVisibleCount] = useState(POOL_PAGE_SIZE);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  const handleNavigateEntity = useCallback(
+    (target: { kind: 'character' | 'world'; id: string }) => setInspector(target),
+    [setInspector]
+  );
 
   useEffect(() => {
     setVisibleCount(POOL_PAGE_SIZE);
@@ -195,36 +204,51 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
             const isSelected = inspector?.kind === 'plot' && inspector.id === sc.id;
 
             return (
-              <div
+              <SceneHoverPreviewTrigger
                 key={sc.id}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.effectAllowed = 'copy';
-                  e.dataTransfer.setData('text/plain', sc.id);
-                  onDragStartPoolScene(sc.id);
-                }}
-                onDragEnd={onDragEnd}
-                onDoubleClick={() => onInspectScene(sc.id)}
-                className="rounded-lg p-2.5 cursor-grab active:cursor-grabbing transition group"
-                style={{
-                  background: 'var(--bg-elevated)',
-                  border: isSelected
-                    ? '1.5px solid var(--accent-indigo)'
-                    : '1px solid var(--border-ink)',
-                  borderLeft: `4px solid ${track?.color ?? '#2B4C7E'}`,
-                }}
-                title={tr(
-                  '拖拽到右侧任意章节的指定位置（可同时出现在多个章节）· 双击编辑详情',
-                  'Drag into any chapter position on the right (can appear in multiple chapters) · Double-click to edit'
-                )}
+                card={sc}
+                data={data}
+                disabled={draggingId === sc.id}
+                onOpenScene={onInspectScene}
+                onNavigateEntity={handleNavigateEntity}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-1 min-w-0">
-                    <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-40" />
-                    <span className="font-serif-editorial font-semibold text-xs truncate">
-                      {sc.title}
-                    </span>
-                  </div>
+                <div
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggingId(sc.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('text/plain', sc.id);
+                    onDragStartPoolScene(sc.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    onDragEnd();
+                  }}
+                  onDoubleClick={() => onInspectScene(sc.id)}
+                  className="rounded-lg p-2.5 cursor-grab active:cursor-grabbing transition group"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: isSelected
+                      ? '1.5px solid var(--accent-indigo)'
+                      : '1px solid var(--border-ink)',
+                    borderLeft: `4px solid ${track?.color ?? '#2B4C7E'}`,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span
+                        className="shrink-0 inline-flex"
+                        title={tr(
+                          '拖拽到右侧任意章节的指定位置（可同时出现在多个章节）· 双击编辑详情',
+                          'Drag into any chapter position on the right (can appear in multiple chapters) · Double-click to edit'
+                        )}
+                      >
+                        <GripVertical className="w-3.5 h-3.5 opacity-40" />
+                      </span>
+                      <span className="font-serif-editorial font-semibold text-xs truncate">
+                        {sc.title}
+                      </span>
+                    </div>
                   {targetChapter &&
                     (alreadyInTarget ? (
                       <span
@@ -319,7 +343,8 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                     ))}
                   </div>
                 )}
-              </div>
+                </div>
+              </SceneHoverPreviewTrigger>
             );
           })}
           {remainingCount > 0 && (

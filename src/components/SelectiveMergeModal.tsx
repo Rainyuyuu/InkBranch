@@ -2,16 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   CopyPlus,
+  FileText,
+  GitFork,
   GitMerge,
   MinusCircle,
   PlusCircle,
   RefreshCw,
   X,
 } from 'lucide-react';
-import { computeSemanticDiff } from '../lib/diffEngine';
+import {
+  computeSemanticDiff,
+  type ChapterManuscriptDiffMeta,
+  type FieldChange,
+} from '../lib/diffEngine';
 import { formatBranchDisplayName } from '../lib/storyConstants';
 import { useI18n } from '../store/SettingsContext';
-import type { NovelData } from '../types/novel';
+import type { Chapter, NovelData } from '../types/novel';
 
 type ChoiceAdded = 'take' | 'skip';
 type ChoiceRemoved = 'keep' | 'delete';
@@ -248,7 +254,8 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         id: string;
         before: T;
         after: T;
-        changes: { label: string; before: string; after: string }[];
+        changes: FieldChange[];
+        chapterManuscriptMeta?: ChapterManuscriptDiffMeta;
       }[];
     },
     getLabel: (item: T) => string,
@@ -256,6 +263,15 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
   ) => {
     const count = ed.added.length + ed.removed.length + ed.modified.length;
     if (count === 0) return null;
+
+    const getChapterPathHint = (item: T): string | null => {
+      if (secKey !== 'chap') return null;
+      const p = (item as unknown as Chapter).linkedNotePath?.trim();
+      return p || null;
+    };
+
+    const isMonoField = (field: string) =>
+      field === 'linkedNotePath' || field === 'manuscriptGitId';
 
     return (
       <div className="space-y-2.5">
@@ -273,13 +289,14 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         {ed.added.map((item) => {
           const k = `${secKey}:${item.id}`;
           const choice = getAdded(k);
+          const pathHint = getChapterPathHint(item);
           return (
             <div
               key={`add-${item.id}`}
               className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <PlusCircle className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sage)' }} />
                 <span className="font-semibold truncate">{getLabel(item)}</span>
                 <span
@@ -288,6 +305,16 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                 >
                   {tr(`${srcLabel} 新增`, `Added in ${srcLabel}`)}
                 </span>
+                {pathHint && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-mono-code px-1.5 py-0.5 rounded max-w-[260px] truncate"
+                    style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                    title={pathHint}
+                  >
+                    <FileText className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{pathHint}</span>
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -319,6 +346,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         {ed.modified.map((item) => {
           const k = `${secKey}:${item.id}`;
           const choice = getModified(k);
+          const msMeta = item.chapterManuscriptMeta;
           return (
             <div
               key={`mod-${item.id}`}
@@ -326,7 +354,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <RefreshCw className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
                   <span className="font-semibold">{getLabel(item.after)}</span>
                   <span
@@ -338,6 +366,30 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                   >
                     {tr('双方有改动', 'Modified in both')}
                   </span>
+                  {msMeta?.relation === 'diverged' && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded"
+                      style={{
+                        background: 'var(--accent-amber-soft)',
+                        color: 'var(--accent-amber)',
+                      }}
+                    >
+                      <GitFork className="w-3 h-3" />
+                      {tr('独立稿分叉', 'Diverged manuscript')}
+                    </span>
+                  )}
+                  {msMeta?.relation === 'shared' && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded"
+                      style={{
+                        background: 'var(--bg-subtle)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <FileText className="w-3 h-3" />
+                      {tr('共用正文', 'Shared manuscript')}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -366,7 +418,7 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                       onClick={() => setModifiedChoice((p) => ({ ...p, [k]: 'both' }))}
                       className="px-2.5 py-1 rounded-lg font-medium cursor-pointer transition flex items-center gap-1"
                       style={{
-                        background: choice === 'both' ? 'var(--accent-ochre)' : 'var(--bg-subtle)',
+                        background: choice === 'both' ? 'var(--accent-amber)' : 'var(--bg-subtle)',
                         color: choice === 'both' ? '#fff' : 'var(--text-muted)',
                       }}
                     >
@@ -377,42 +429,64 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                {item.changes.map((c, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-1 md:grid-cols-2 gap-2 p-2 rounded-lg text-[11px]"
-                    style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
-                  >
-                    <div>
-                      <div
-                        className="text-[10px] font-semibold mb-0.5"
-                        style={{ color: 'var(--accent-indigo)' }}
-                      >
-                        {tr(
-                          `当前（${curLabel}）· ${c.label}`,
-                          `Current (${curLabel}) · ${c.label}`
-                        )}
+                {item.changes.map((c, idx) => {
+                  const mono = isMonoField(c.field);
+                  return (
+                    <div
+                      key={`${c.field}-${idx}`}
+                      className="grid grid-cols-1 md:grid-cols-2 gap-2 p-2 rounded-lg text-[11px]"
+                      style={{
+                        background: 'var(--bg-surface)',
+                        border: '1px solid var(--border-ink)',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div
+                          className="text-[10px] font-semibold mb-0.5"
+                          style={{ color: 'var(--accent-indigo)' }}
+                        >
+                          {tr(
+                            `当前（${curLabel}）· ${c.label}`,
+                            `Current (${curLabel}) · ${c.label}`
+                          )}
+                        </div>
+                        <div
+                          className={
+                            mono
+                              ? 'font-mono-code text-[10.5px] break-all leading-relaxed'
+                              : 'line-clamp-3 leading-relaxed'
+                          }
+                          style={{ color: 'var(--text-muted)' }}
+                          title={c.before}
+                        >
+                          {c.before}
+                        </div>
                       </div>
-                      <div className="line-clamp-3" style={{ color: 'var(--text-muted)' }}>
-                        {c.before}
+                      <div className="min-w-0">
+                        <div
+                          className="text-[10px] font-semibold mb-0.5"
+                          style={{ color: 'var(--accent-vermilion)' }}
+                        >
+                          {tr(
+                            `对方（${srcLabel}）· ${c.label}`,
+                            `Incoming (${srcLabel}) · ${c.label}`
+                          )}
+                        </div>
+                        <div
+                          className={
+                            mono
+                              ? 'font-mono-code text-[10.5px] break-all leading-relaxed'
+                              : 'line-clamp-3 leading-relaxed'
+                          }
+                          style={{ color: 'var(--text-ink)' }}
+                          title={c.after}
+                        >
+                          {c.after}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div
-                        className="text-[10px] font-semibold mb-0.5"
-                        style={{ color: 'var(--accent-vermilion)' }}
-                      >
-                        {tr(
-                          `对方（${srcLabel}）· ${c.label}`,
-                          `Incoming (${srcLabel}) · ${c.label}`
-                        )}
-                      </div>
-                      <div className="line-clamp-3" style={{ color: 'var(--text-ink)' }}>
-                        {c.after}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );
@@ -422,13 +496,14 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
         {ed.removed.map((item) => {
           const k = `${secKey}:${item.id}`;
           const choice = getRemoved(k);
+          const pathHint = getChapterPathHint(item);
           return (
             <div
               key={`rem-${item.id}`}
               className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <MinusCircle
                   className="w-4 h-4 shrink-0"
                   style={{ color: 'var(--accent-vermilion)' }}
@@ -443,6 +518,16 @@ export const SelectiveMergeModal: React.FC<SelectiveMergeModalProps> = ({
                 >
                   {tr('仅当前线存在（对方已删）', 'Only in current (deleted in source)')}
                 </span>
+                {pathHint && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-mono-code px-1.5 py-0.5 rounded max-w-[260px] truncate"
+                    style={{ background: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                    title={pathHint}
+                  >
+                    <FileText className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{pathHint}</span>
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <button

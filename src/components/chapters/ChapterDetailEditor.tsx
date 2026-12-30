@@ -1,28 +1,34 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Copy,
   Download,
-  FilePenLine,
   Flag,
+  History,
   LayoutList,
   PenLine,
   PenTool,
   Plus,
+  Sparkles,
+  UserPlus,
 } from 'lucide-react';
-import { isRunningInObsidian } from '../../lib/hostBridge';
 import {
+  analyzeChapterContinuity,
   countManuscriptWords,
-  getCharacterStateUpToScene,
+  resolveChapterActId,
 } from '../../lib/storyAnalytics';
 import {
   FORESHADOWING_KIND_MAP,
   getForeshadowingKindLabel,
+  TRACK_COLORS,
 } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { ToastMessage } from '../../store/WorkbenchUIContext';
@@ -33,10 +39,11 @@ import type {
   InspectorTarget,
   NovelData,
   PlotCard,
+  TimelineAct,
   TimelineTrack,
   WorldEntry,
 } from '../../types/novel';
-import { MentionTextarea } from '../MentionField';
+import { MentionRichText, MentionTextarea } from '../MentionField';
 import { ChapterOutlineSceneCard } from './ChapterOutlineSceneCard';
 
 interface ChapterDetailEditorProps {
@@ -67,7 +74,6 @@ interface ChapterDetailEditorProps {
   onSetInspector: (target: InspectorTarget) => void;
   onCopyChapterBrief: (chap: Chapter) => Promise<void>;
   onOpenInWriter: (chapterId: string) => void;
-  onOpenObsidianDraft: (chap: Chapter) => Promise<void>;
   onExportChapterDraft: (chap: Chapter) => Promise<void>;
   notify: (text: string, tone?: ToastMessage['tone']) => void;
 }
@@ -94,7 +100,6 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
   onSetInspector,
   onCopyChapterBrief,
   onOpenInWriter,
-  onOpenObsidianDraft,
   onExportChapterDraft,
   notify,
 }) => {
@@ -104,14 +109,42 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
   const [excerptsOpen, setExcerptsOpen] = useState(() =>
     Boolean(targetChapter?.draft?.trim())
   );
-
-  const inObsidian = isRunningInObsidian();
+  const [expandedHistoryKeys, setExpandedHistoryKeys] = useState<Record<string, boolean>>({});
+  const [showOtherBeforeChars, setShowOtherBeforeChars] = useState(false);
+  const [nextLookaheadOpen, setNextLookaheadOpen] = useState(true);
 
   useEffect(() => {
     setExcerptsOpen(Boolean(targetChapter?.draft?.trim()));
+    setExpandedHistoryKeys({});
+    setShowOtherBeforeChars(false);
     // Only sync default collapsed/expanded state when switching chapters
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetChapter?.id]);
+
+  const toggleHistoryKey = useCallback((key: string) => {
+    setExpandedHistoryKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const sortedActs = useMemo(
+    () => [...data.acts].sort((a, b) => a.order - b.order),
+    [data.acts]
+  );
+
+  const actMetaMap = useMemo(() => {
+    const map = new Map<string, { act: TimelineAct; color: string }>();
+    sortedActs.forEach((act, idx) => {
+      map.set(act.id, {
+        act,
+        color: TRACK_COLORS[idx % TRACK_COLORS.length],
+      });
+    });
+    return map;
+  }, [sortedActs]);
+
+  const continuity = useMemo(
+    () => (targetChapter ? analyzeChapterContinuity(targetChapter.id, data) : null),
+    [data, targetChapter]
+  );
 
   if (!targetChapter) {
     return (
@@ -146,15 +179,22 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
     .filter((x): x is { slotIndex: number; scene: PlotCard } => Boolean(x));
 
   const chapScenes = chapSlots.map((s) => s.scene);
-  const lastSceneId = chapScenes[chapScenes.length - 1]?.id;
-
   const chapCharIds = Array.from(new Set(chapScenes.flatMap((s) => s.characterIds)));
   const chapWorldIds = Array.from(new Set(chapScenes.flatMap((s) => s.worldIds)));
-  const chapForeshadowings = (data.foreshadowings ?? []).flatMap((t) =>
-    t.milestones
-      .filter((m) => targetChapter.sceneIds.includes(m.sceneId))
-      .map((m) => ({ thread: t, milestone: m }))
-  );
+  const beforeCharStates = continuity?.before.characterStates ?? [];
+  const openForeshadowings = continuity?.before.openForeshadowings ?? [];
+  const currentStateChanges = continuity?.current.stateChanges ?? [];
+  const currentForeshadowings = continuity?.current.foreshadowingMilestones ?? [];
+  const nextLookahead = continuity?.next ?? null;
+
+  const resolvedActId = resolveChapterActId(targetChapter, data);
+  const inferredActId = targetChapter.actId
+    ? resolveChapterActId({ ...targetChapter, actId: undefined }, data)
+    : resolvedActId;
+  const resolvedActMeta = resolvedActId ? actMetaMap.get(resolvedActId) : undefined;
+  const inferredActMeta = inferredActId ? actMetaMap.get(inferredActId) : undefined;
+  const manualActValue =
+    targetChapter.actId && actMetaMap.has(targetChapter.actId) ? targetChapter.actId : '';
 
   const excerptWordCount = countManuscriptWords(targetChapter.draft || '');
 
@@ -288,7 +328,10 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
                 color: refTab === 'chars' ? 'var(--accent-indigo)' : 'var(--text-muted)',
               }}
             >
-              {tr(`人物状态 (${chapCharIds.length})`, `Cast (${chapCharIds.length})`)}
+              {tr(
+                `人物状态 (${Math.max(chapCharIds.length, beforeCharStates.length)})`,
+                `Cast (${Math.max(chapCharIds.length, beforeCharStates.length)})`
+              )}
             </button>
             <button
               type="button"
@@ -300,115 +343,395 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
               }}
             >
               {tr(
-                `设定/伏笔 (${chapWorldIds.length + chapForeshadowings.length})`,
-                `Lore / clues (${chapWorldIds.length + chapForeshadowings.length})`
+                `设定/伏笔 (${chapWorldIds.length + currentForeshadowings.length + openForeshadowings.length})`,
+                `Lore / clues (${chapWorldIds.length + currentForeshadowings.length + openForeshadowings.length})`
               )}
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs">
           {refTab === 'chars' && (
             <>
-              {chapCharIds.length === 0 ? (
-                <p className="text-center py-8" style={{ color: 'var(--text-faint)' }}>
-                  {tr('本章场景暂无标记出场人物。', 'No characters tagged in this chapter yet.')}
-                </p>
-              ) : (
-                chapCharIds.map((cid) => {
-                  const ch = charMap.get(cid);
-                  if (!ch) return null;
-                  const statesUpTo = lastSceneId
-                    ? getCharacterStateUpToScene(cid, lastSceneId, data)
-                    : [];
-                  return (
-                    <div
-                      key={cid}
-                      onClick={() => onSetInspector({ kind: 'character', id: cid })}
-                      className="p-3 rounded-xl border space-y-2 cursor-pointer hover:border-[var(--accent-indigo)] transition"
-                      style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ background: ch.color }}
-                        />
-                        <span className="font-semibold">{ch.name}</span>
-                        <span className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
-                          {ch.alias || ch.role}
-                        </span>
-                      </div>
-                      {ch.summary && (
-                        <p className="text-[11px] line-clamp-2" style={{ color: 'var(--text-muted)' }}>
-                          {ch.summary}
-                        </p>
-                      )}
-                      {statesUpTo.length > 0 && (
-                        <div
-                          className="pt-1.5 border-t space-y-1"
-                          style={{ borderColor: 'var(--border-ink)' }}
-                        >
+              {/* Before Chapter: Grouped Character States */}
+              {beforeCharStates.length > 0 && (
+                <div className="space-y-2">
+                  <div
+                    className="text-[11px] font-semibold flex items-center justify-between gap-1"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    <span className="flex items-center gap-1">
+                      <Activity className="w-3.5 h-3.5" />
+                      {tr('进入本章前 · 最新状态', 'Before chapter · Latest state')}
+                    </span>
+                    <span className="font-mono-code text-[10px]" style={{ color: 'var(--text-faint)' }}>
+                      {beforeCharStates.length}
+                    </span>
+                  </div>
+
+                  {(() => {
+                    const priorityChars = beforeCharStates.filter(
+                      (cs) => cs.inCurrentChapter || cs.inNextChapter
+                    );
+                    const otherChars = beforeCharStates.filter(
+                      (cs) => !cs.inCurrentChapter && !cs.inNextChapter
+                    );
+                    const visibleChars =
+                      priorityChars.length > 0
+                        ? showOtherBeforeChars
+                          ? beforeCharStates
+                          : priorityChars
+                        : beforeCharStates;
+
+                    return (
+                      <>
+                        {visibleChars.map((cs) => (
                           <div
-                            className="text-[10px] font-semibold flex items-center gap-1"
+                            key={cs.characterId}
+                            className="p-2.5 rounded-xl border space-y-1.5"
+                            style={{
+                              background: 'var(--bg-canvas)',
+                              borderColor: cs.inCurrentChapter
+                                ? 'color-mix(in srgb, var(--accent-indigo) 32%, var(--border-ink))'
+                                : 'var(--border-ink)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSetInspector({ kind: 'character', id: cs.characterId })
+                                }
+                                className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:underline text-left"
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ background: cs.characterColor }}
+                                />
+                                <span className="font-semibold truncate">{cs.characterName}</span>
+                              </button>
+                              {cs.inCurrentChapter ? (
+                                <span
+                                  className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold shrink-0"
+                                  style={{
+                                    background: 'var(--accent-indigo-soft)',
+                                    color: 'var(--accent-indigo)',
+                                  }}
+                                >
+                                  {tr('本章出场', 'In chapter')}
+                                </span>
+                              ) : cs.inNextChapter ? (
+                                <span
+                                  className="px-1.5 py-0.2 rounded-full text-[9.5px] font-medium shrink-0"
+                                  style={{
+                                    background: 'var(--accent-amber-soft)',
+                                    color: 'var(--accent-amber)',
+                                  }}
+                                >
+                                  {tr('下章出场', 'Next ch.')}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="space-y-1">
+                              {cs.categories.map((cat) => {
+                                const histKey = `${cs.characterId}::${cat.category}`;
+                                const isExpanded = Boolean(expandedHistoryKeys[histKey]);
+                                return (
+                                  <div key={histKey} className="space-y-1">
+                                    <div className="flex items-start gap-1 text-[11px] leading-relaxed">
+                                      <span
+                                        className="px-1.5 py-0.2 rounded text-[9.5px] font-medium shrink-0 mt-0.5"
+                                        style={{
+                                          background: 'var(--accent-indigo-soft)',
+                                          color: 'var(--accent-indigo)',
+                                        }}
+                                      >
+                                        {cat.category}
+                                      </span>
+                                      <span className="flex-1 min-w-0 break-words">
+                                        <MentionRichText text={cat.latestDetail} />
+                                      </span>
+                                      {cat.historyCount > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleHistoryKey(histKey)}
+                                          className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9.5px] shrink-0 cursor-pointer hover:opacity-80 mt-0.5"
+                                          style={{
+                                            background: 'var(--bg-subtle)',
+                                            color: 'var(--text-muted)',
+                                          }}
+                                          title={tr('展开/收起完整历史', 'Toggle history')}
+                                        >
+                                          <History className="w-2.5 h-2.5" />
+                                          <span>{tr(`共 ${cat.historyCount} 条`, `${cat.historyCount}`)}</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                    {isExpanded && cat.historyCount > 1 && (
+                                      <div
+                                        className="ml-2 pl-2 border-l space-y-1 py-0.5"
+                                        style={{ borderColor: 'var(--border-strong)' }}
+                                      >
+                                        {cat.history.map((h, hIdx) => (
+                                          <div key={`${h.changeId}-${hIdx}`} className="text-[10.5px]">
+                                            <div style={{ color: 'var(--text-faint)' }}>
+                                              {h.chapterTitle}
+                                              {h.sceneTitle ? ` · ${h.sceneTitle}` : ''}
+                                            </div>
+                                            <div style={{ color: 'var(--text-muted)' }}>
+                                              <MentionRichText text={h.detail} />
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+
+                        {priorityChars.length > 0 && otherChars.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowOtherBeforeChars((v) => !v)}
+                            className="w-full py-1 rounded-lg text-[10.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] text-center"
                             style={{ color: 'var(--accent-indigo)' }}
                           >
-                            <Activity className="w-3 h-3" />{' '}
-                            {tr('截至本章的累积状态', 'Cumulative state up to this chapter')}
-                          </div>
-                          {statesUpTo.slice(-4).map((st) => (
-                            <div key={st.change.id} className="text-[11px]">
-                              <span
-                                className="px-1 py-0.2 rounded text-[9.5px] mr-1"
-                                style={{
-                                  background: 'var(--accent-indigo-soft)',
-                                  color: 'var(--accent-indigo)',
-                                }}
-                              >
-                                {st.change.category}
-                              </span>
-                              <span>{st.change.detail}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                            {showOtherBeforeChars
+                              ? tr('收起其他前文角色', 'Hide other prior characters')
+                              : tr(
+                                  `展开其余 ${otherChars.length} 位前文角色`,
+                                  `Show ${otherChars.length} more prior characters`
+                                )}
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
               )}
+
+              {/* Current Chapter State Changes */}
+              {currentStateChanges.length > 0 && (
+                <div className="space-y-1.5">
+                  <div
+                    className="text-[11px] font-semibold flex items-center justify-between"
+                    style={{ color: 'var(--accent-vermilion)' }}
+                  >
+                    <span>{tr('本章内状态变动', 'Changes in this chapter')}</span>
+                    <span className="font-mono-code text-[10px]" style={{ color: 'var(--text-faint)' }}>
+                      {currentStateChanges.length}
+                    </span>
+                  </div>
+                  {currentStateChanges.map((sc) => (
+                    <div
+                      key={sc.changeId}
+                      className="p-2 rounded-xl border text-[11px] space-y-0.5"
+                      style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: sc.characterColor }}
+                        />
+                        <span className="font-semibold">{sc.characterName}</span>
+                        <span
+                          className="px-1 py-0.2 rounded text-[9.5px]"
+                          style={{
+                            background: 'var(--accent-indigo-soft)',
+                            color: 'var(--accent-indigo)',
+                          }}
+                        >
+                          {sc.category}
+                        </span>
+                        <span
+                          className="ml-auto text-[10px] truncate max-w-[110px]"
+                          style={{ color: 'var(--text-faint)' }}
+                        >
+                          {sc.sceneTitle}
+                        </span>
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        <MentionRichText text={sc.detail} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Characters Appearing in This Chapter */}
+              <div className="space-y-2">
+                {beforeCharStates.length > 0 && chapCharIds.length > 0 && (
+                  <div
+                    className="text-[11px] font-semibold"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {tr(`本章出场人物 (${chapCharIds.length})`, `In this chapter (${chapCharIds.length})`)}
+                  </div>
+                )}
+
+                {chapCharIds.length === 0 && beforeCharStates.length === 0 ? (
+                  <p className="text-center py-8" style={{ color: 'var(--text-faint)' }}>
+                    {tr('本章场景暂无标记出场人物。', 'No characters tagged in this chapter yet.')}
+                  </p>
+                ) : (
+                  chapCharIds.map((cid) => {
+                    const ch = charMap.get(cid);
+                    if (!ch) return null;
+                    return (
+                      <div
+                        key={cid}
+                        onClick={() => onSetInspector({ kind: 'character', id: cid })}
+                        className="p-2.5 rounded-xl border space-y-1.5 cursor-pointer hover:border-[var(--accent-indigo)] transition"
+                        style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ background: ch.color }}
+                          />
+                          <span className="font-semibold">{ch.name}</span>
+                          <span className="text-[10.5px] truncate" style={{ color: 'var(--text-faint)' }}>
+                            {ch.alias || ch.role}
+                          </span>
+                        </div>
+                        {ch.summary && (
+                          <p className="text-[11px] line-clamp-2" style={{ color: 'var(--text-muted)' }}>
+                            <MentionRichText text={ch.summary} />
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </>
           )}
 
           {refTab === 'world' && (
-            <div className="space-y-3">
-              {chapForeshadowings.length > 0 && (
+            <div className="space-y-3.5">
+              {/* Open Unresolved Foreshadowings (Cross-Chapter) */}
+              {openForeshadowings.length > 0 && (
+                <div className="space-y-2">
+                  <div
+                    className="text-[11px] font-semibold flex items-center justify-between gap-1"
+                    style={{ color: 'var(--accent-amber)' }}
+                  >
+                    <span className="flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      {tr('在途未回收伏笔', 'Open foreshadowings')}
+                    </span>
+                    <span className="font-mono-code text-[10px]">{openForeshadowings.length}</span>
+                  </div>
+                  {openForeshadowings.map((f) => {
+                    const isOverdue = f.chaptersElapsed >= 3;
+                    const clue = f.latestNote.trim() || f.summary.trim();
+                    return (
+                      <div
+                        key={f.threadId}
+                        className="p-2.5 rounded-xl border space-y-1"
+                        style={{
+                          background:
+                            'color-mix(in srgb, var(--accent-amber-soft) 28%, var(--bg-canvas))',
+                          borderColor:
+                            'color-mix(in srgb, var(--accent-amber) 32%, var(--border-ink))',
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ background: f.threadColor || 'var(--accent-vermilion)' }}
+                            />
+                            <span className="font-semibold break-words">{f.threadTitle}</span>
+                          </div>
+                          <span
+                            className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold shrink-0"
+                            style={{
+                              background: isOverdue
+                                ? 'var(--accent-vermilion-soft)'
+                                : 'var(--accent-amber-soft)',
+                              color: isOverdue
+                                ? 'var(--accent-vermilion)'
+                                : 'var(--accent-amber)',
+                            }}
+                          >
+                            {tr(`跨 ${f.chaptersElapsed} 章`, `${f.chaptersElapsed} ch.`)}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                          {tr('埋坑：', 'Planted: ')}
+                          {f.plantedChapterTitle}
+                          {f.plantedSceneTitle ? (
+                            <>
+                              {' · '}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSetInspector({ kind: 'plot', id: f.plantedSceneId })
+                                }
+                                className="hover:underline cursor-pointer"
+                                style={{ color: 'var(--accent-indigo)' }}
+                              >
+                                {f.plantedSceneTitle}
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                        {clue && (
+                          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            <MentionRichText text={clue} />
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Current Chapter Foreshadowing Milestones */}
+              {currentForeshadowings.length > 0 && (
                 <div className="space-y-2">
                   <div
                     className="text-[11px] font-semibold flex items-center gap-1"
                     style={{ color: 'var(--accent-vermilion)' }}
                   >
                     <Flag className="w-3.5 h-3.5" />{' '}
-                    {tr('本章伏笔提醒', 'Foreshadowing reminders')}
+                    {tr('本章伏笔节点', 'Chapter foreshadowings')}
                   </div>
-                  {chapForeshadowings.map(({ thread, milestone }) => {
-                    const kindMeta = FORESHADOWING_KIND_MAP[milestone.kind];
+                  {currentForeshadowings.map((m) => {
+                    const kindMeta = FORESHADOWING_KIND_MAP[m.kind];
                     return (
                       <div
-                        key={milestone.id}
+                        key={m.milestoneId}
                         className="p-2.5 rounded-xl border space-y-1"
                         style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-ink)' }}
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span
                             className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-white"
                             style={{ background: kindMeta?.color }}
                           >
-                            {getForeshadowingKindLabel(milestone.kind, locale)}
+                            {getForeshadowingKindLabel(m.kind, locale)}
                           </span>
-                          <span className="font-semibold">{thread.title}</span>
+                          <span className="font-semibold">{m.threadTitle}</span>
                         </div>
-                        {milestone.note && (
+                        {m.sceneTitle && (
+                          <button
+                            type="button"
+                            onClick={() => onSetInspector({ kind: 'plot', id: m.sceneId })}
+                            className="text-[10.5px] hover:underline cursor-pointer"
+                            style={{ color: 'var(--accent-indigo)' }}
+                          >
+                            {m.sceneTitle}
+                          </button>
+                        )}
+                        {m.note && (
                           <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {milestone.note}
+                            <MentionRichText text={m.note} />
                           </p>
                         )}
                       </div>
@@ -438,7 +761,7 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
                       >
                         <div className="font-semibold">{w.title}</div>
                         <p className="text-[11px] line-clamp-3" style={{ color: 'var(--text-muted)' }}>
-                          {w.summary || w.details}
+                          <MentionRichText text={w.summary || w.details} />
                         </p>
                       </div>
                     );
@@ -446,10 +769,271 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
                 </div>
               )}
 
-              {chapForeshadowings.length === 0 && chapWorldIds.length === 0 && (
-                <p className="text-center py-8" style={{ color: 'var(--text-faint)' }}>
-                  {tr('本章暂未关联设定或伏笔。', 'No linked worldbuilding or foreshadowing yet.')}
-                </p>
+              {openForeshadowings.length === 0 &&
+                currentForeshadowings.length === 0 &&
+                chapWorldIds.length === 0 && (
+                  <p className="text-center py-8" style={{ color: 'var(--text-faint)' }}>
+                    {tr('本章暂未关联设定或伏笔。', 'No linked worldbuilding or foreshadowing yet.')}
+                  </p>
+                )}
+            </div>
+          )}
+
+          {/* Compact Next Chapter Lookahead Card */}
+          {nextLookahead && (
+            <div
+              className="rounded-xl border overflow-hidden"
+              style={{
+                background:
+                  'color-mix(in srgb, var(--accent-indigo-soft) 32%, var(--bg-canvas))',
+                borderColor:
+                  'color-mix(in srgb, var(--accent-indigo) 28%, var(--border-ink))',
+              }}
+            >
+              <div className="px-2.5 py-2 flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSelectChapter(nextLookahead.chapterId)}
+                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer hover:underline"
+                  title={tr(
+                    `跳转到下一章细纲：${nextLookahead.chapterTitle}`,
+                    `Jump to next chapter: ${nextLookahead.chapterTitle}`
+                  )}
+                >
+                  <Compass
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  />
+                  <span
+                    className="text-[10.5px] font-semibold shrink-0"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    {tr('下章预告', 'Next')}
+                  </span>
+                  <span className="font-serif-editorial font-semibold truncate">
+                    {nextLookahead.chapterTitle || tr('未命名章节', 'Untitled')}
+                  </span>
+                  <ArrowRight
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNextLookaheadOpen((v) => !v)}
+                  className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={tr('展开/收起下章预告', 'Toggle next chapter lookahead')}
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      nextLookaheadOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {nextLookaheadOpen && (
+                <div
+                  className="px-2.5 pb-2.5 pt-2 border-t space-y-2 text-[11px]"
+                  style={{
+                    borderColor:
+                      'color-mix(in srgb, var(--accent-indigo) 16%, var(--border-ink))',
+                  }}
+                >
+                  {nextLookahead.transitionOut && (
+                    <div
+                      className="px-2 py-1.5 rounded-lg border border-dashed"
+                      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+                    >
+                      <span
+                        className="text-[10px] font-semibold mr-1"
+                        style={{ color: 'var(--accent-indigo)' }}
+                      >
+                        {tr('末场转场', 'Transition')}
+                      </span>
+                      <MentionRichText text={nextLookahead.transitionOut} />
+                    </div>
+                  )}
+
+                  {(nextLookahead.notes.trim() || nextLookahead.hook.trim()) && (
+                    <div
+                      className="px-2 py-1.5 rounded-lg space-y-0.5"
+                      style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)' }}
+                    >
+                      {nextLookahead.notes.trim() && (
+                        <div>
+                          <span className="font-semibold mr-1" style={{ color: 'var(--text-faint)' }}>
+                            {tr('备注', 'Notes')}
+                          </span>
+                          <MentionRichText text={nextLookahead.notes.trim()} />
+                        </div>
+                      )}
+                      {nextLookahead.hook.trim() && (
+                        <div>
+                          <span className="font-semibold mr-1" style={{ color: 'var(--text-faint)' }}>
+                            {tr('钩子', 'Hook')}
+                          </span>
+                          <MentionRichText text={nextLookahead.hook.trim()} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {nextLookahead.scenes[0] && (
+                    <div
+                      className="px-2 py-1.5 rounded-lg border space-y-0.5"
+                      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-ink)' }}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold truncate">
+                          {tr('首场：', 'Opening: ')}
+                          {nextLookahead.scenes[0].title}
+                        </span>
+                        {nextLookahead.scenes.length > 1 && (
+                          <span
+                            className="font-mono-code text-[10px] shrink-0"
+                            style={{ color: 'var(--text-faint)' }}
+                          >
+                            {tr(`共 ${nextLookahead.scenes.length} 场`, `${nextLookahead.scenes.length} sc.`)}
+                          </span>
+                        )}
+                      </div>
+                      {nextLookahead.scenes[0].summary.trim() && (
+                        <p className="line-clamp-2" style={{ color: 'var(--text-muted)' }}>
+                          <MentionRichText text={nextLookahead.scenes[0].summary.trim()} />
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {nextLookahead.upcomingStateChanges.length > 0 && (
+                    <div className="space-y-1">
+                      <div
+                        className="text-[10px] font-semibold flex items-center gap-1"
+                        style={{ color: 'var(--accent-indigo)' }}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        {tr('下章状态预告', 'Upcoming changes')}
+                      </div>
+                      {nextLookahead.upcomingStateChanges.slice(0, 4).map((sc) => (
+                        <div
+                          key={sc.changeId}
+                          className="px-2 py-1 rounded-lg border"
+                          style={{
+                            background: sc.isCurrentChapterChar
+                              ? 'color-mix(in srgb, var(--accent-amber-soft) 50%, var(--bg-surface))'
+                              : 'var(--bg-surface)',
+                            borderColor: 'var(--border-ink)',
+                          }}
+                        >
+                          <span className="font-semibold mr-1">{sc.characterName}</span>
+                          <span
+                            className="px-1 py-0.2 rounded text-[9.5px] mr-1"
+                            style={{
+                              background: 'var(--accent-indigo-soft)',
+                              color: 'var(--accent-indigo)',
+                            }}
+                          >
+                            {sc.category}
+                          </span>
+                          <MentionRichText text={sc.detail} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {nextLookahead.upcomingForeshadowings.length > 0 && (
+                    <div className="space-y-1">
+                      <div
+                        className="text-[10px] font-semibold flex items-center gap-1"
+                        style={{ color: 'var(--accent-vermilion)' }}
+                      >
+                        <Flag className="w-3 h-3" />
+                        {tr('下章伏笔预告', 'Upcoming clues')}
+                      </div>
+                      {nextLookahead.upcomingForeshadowings.slice(0, 4).map((m) => {
+                        const kindMeta = FORESHADOWING_KIND_MAP[m.kind];
+                        return (
+                          <div
+                            key={m.milestoneId}
+                            className="px-2 py-1 rounded-lg border flex items-center gap-1.5 flex-wrap"
+                            style={{
+                              background: 'var(--bg-surface)',
+                              borderColor: 'var(--border-ink)',
+                            }}
+                          >
+                            <span
+                              className="px-1 py-0.2 rounded text-[9.5px] font-semibold text-white shrink-0"
+                              style={{ background: kindMeta?.color }}
+                            >
+                              {m.kind === 'payoff'
+                                ? tr('即将回收', 'Payoff')
+                                : m.kind === 'hint'
+                                  ? tr('即将推进', 'Hint')
+                                  : tr('下章埋坑', 'Plant')}
+                            </span>
+                            <span className="font-medium truncate">{m.threadTitle}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {nextLookahead.characterMovements.length > 0 && (
+                    <div className="space-y-1">
+                      <div
+                        className="text-[10px] font-semibold flex items-center gap-1"
+                        style={{ color: 'var(--accent-sage)' }}
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        {tr('下章人物动向', 'Cast movements')}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {nextLookahead.characterMovements.slice(0, 6).map((mv) => (
+                          <span
+                            key={mv.characterId}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px]"
+                            style={{
+                              background: 'var(--bg-surface)',
+                              borderColor: 'var(--border-ink)',
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ background: mv.characterColor }}
+                            />
+                            <span className="font-medium">{mv.characterName}</span>
+                            <span
+                              style={{
+                                color:
+                                  mv.kind === 'debut'
+                                    ? 'var(--accent-sage)'
+                                    : 'var(--accent-amber)',
+                              }}
+                            >
+                              {mv.kind === 'debut'
+                                ? tr('新登场', 'Debut')
+                                : tr(`阔别${mv.gapChapters ?? 1}章`, `+${mv.gapChapters ?? 1}ch`)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!nextLookahead.transitionOut &&
+                    !nextLookahead.notes.trim() &&
+                    !nextLookahead.hook.trim() &&
+                    nextLookahead.scenes.length === 0 &&
+                    nextLookahead.upcomingStateChanges.length === 0 &&
+                    nextLookahead.upcomingForeshadowings.length === 0 &&
+                    nextLookahead.characterMovements.length === 0 && (
+                      <p style={{ color: 'var(--text-faint)' }}>
+                        {tr('下一章暂未编排细纲或备注。', 'No outline or notes in next chapter yet.')}
+                      </p>
+                    )}
+                </div>
               )}
             </div>
           )}
@@ -463,17 +1047,73 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
         } flex-1 flex-col overflow-hidden min-w-0`}
         style={{ background: 'var(--bg-canvas)' }}
       >
-        {/* Top Bar: Editable Chapter Title + Action Buttons */}
+        {/* Top Bar: Editable Chapter Title + Act Assignment + Action Buttons */}
         <div
           className="px-4 sm:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
         >
-          <input
-            value={targetChapter.title}
-            onChange={(e) => onUpdateChapter(targetChapter.id, { title: e.target.value })}
-            className="font-serif-editorial font-bold text-lg bg-transparent outline-none flex-1 min-w-[180px]"
-            style={{ color: 'var(--text-ink)' }}
-          />
+          <div className="flex items-center gap-2.5 flex-1 min-w-[200px] flex-wrap">
+            <input
+              value={targetChapter.title}
+              onChange={(e) => onUpdateChapter(targetChapter.id, { title: e.target.value })}
+              className="font-serif-editorial font-bold text-lg bg-transparent outline-none flex-1 min-w-[160px]"
+              style={{ color: 'var(--text-ink)' }}
+            />
+
+            {sortedActs.length > 0 && (
+              <label
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs shrink-0"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+                title={
+                  manualActValue
+                    ? tr(
+                        `已手动指定归属卷：${resolvedActMeta?.act.name ?? ''}`,
+                        `Manually assigned act: ${resolvedActMeta?.act.name ?? ''}`
+                      )
+                    : tr(
+                        `自动跟随章内场景归属：${inferredActMeta?.act.name ?? '未分卷'}`,
+                        `Auto-inferred from scenes: ${inferredActMeta?.act.name ?? 'Unassigned'}`
+                      )
+                }
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: resolvedActMeta?.color ?? 'var(--text-faint)' }}
+                />
+                <span className="text-[11px] shrink-0" style={{ color: 'var(--text-faint)' }}>
+                  {tr('归属卷', 'Act')}
+                </span>
+                <select
+                  value={manualActValue}
+                  onChange={(e) =>
+                    onUpdateChapter(targetChapter.id, {
+                      actId: e.target.value || undefined,
+                    })
+                  }
+                  className="bg-transparent text-xs font-medium outline-none cursor-pointer max-w-[160px]"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <option value="">
+                    {inferredActMeta
+                      ? tr(
+                          `自动跟随场景（${inferredActMeta.act.name}）`,
+                          `Auto from scenes (${inferredActMeta.act.name})`
+                        )
+                      : tr('自动跟随场景（未分卷）', 'Auto from scenes (Unassigned)')}
+                  </option>
+                  {sortedActs.map((act) => (
+                    <option key={act.id} value={act.id}>
+                      {act.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           <div className="flex items-center gap-2 text-xs flex-wrap">
             <button
               type="button"
@@ -481,12 +1121,14 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer transition hover:opacity-90 shadow-xs"
               style={{ background: 'var(--accent-indigo)' }}
               title={tr(
-                '直达原生写作版块撰写本章正文，边看提词边码字',
-                'Open this chapter in the native Manuscript studio to write prose'
+                '在插件内置写作工作台打开本章正文，边看提词边码字',
+                'Open this chapter in the built-in Manuscript studio to write prose'
               )}
             >
               <PenLine className="w-3.5 h-3.5" />
-              {tr('去写正文', 'Write prose')}
+              {targetChapter.linkedNotePath
+                ? tr('打开正文', 'Open prose')
+                : tr('写正文', 'Write prose')}
             </button>
 
             <button
@@ -519,36 +1161,6 @@ export const ChapterDetailEditor: React.FC<ChapterDetailEditorProps> = ({
                 ? tr('已复制细纲', 'Brief copied')
                 : tr('复制整章细纲', 'Copy brief')}
             </button>
-
-            {inObsidian && (
-              <button
-                type="button"
-                onClick={() => {
-                  void onOpenObsidianDraft(targetChapter);
-                }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition"
-                style={{
-                  background: 'var(--accent-sage-soft)',
-                  color: 'var(--accent-sage)',
-                }}
-                title={
-                  targetChapter.linkedNotePath
-                    ? tr(
-                        `在 Obsidian 右侧分屏打开：${targetChapter.linkedNotePath}`,
-                        `Open in Obsidian split pane: ${targetChapter.linkedNotePath}`
-                      )
-                    : tr(
-                        '在 Obsidian 右侧分屏新建或打开本章 Markdown 正文',
-                        'Open or create chapter Markdown manuscript in Obsidian split pane'
-                      )
-                }
-              >
-                <FilePenLine className="w-3.5 h-3.5" />
-                {targetChapter.linkedNotePath
-                  ? tr('打开正文', 'Open draft')
-                  : tr('分屏写正文', 'Split-pane draft')}
-              </button>
-            )}
 
             <button
               type="button"

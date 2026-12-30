@@ -7,6 +7,8 @@ import type {
 import type { InspirationTrashRecord } from '../src/types/trash';
 import { VaultTrashStore } from '../src/lib/vaultTrash';
 import {
+  computeContentFingerprint,
+  formatBackupStamp,
   joinVaultPath,
   normalizeVaultPath,
   type VaultAdapterLike,
@@ -38,6 +40,8 @@ export class VaultInspirations {
   private rootFolder: string;
   private materialsFolder: string;
   private lastBackupAt = 0;
+  private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly knownFingerprintByDir = new Map<string, string>();
 
   constructor(
     adapter: VaultAdapterLike,
@@ -72,6 +76,36 @@ export class VaultInspirations {
     return this.materialsFolder || joinVaultPath(this.rootFolder, 'materials');
   }
 
+  private withDirLock<T>(dirKey: string, task: () => Promise<T>): Promise<T> {
+    const key = normalizeVaultPath(dirKey).toLowerCase();
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(task);
+    const tail = next
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .finally(() => {
+        if (this.locks.get(key) === tail) {
+          this.locks.delete(key);
+        }
+      });
+    this.locks.set(key, tail);
+    return next;
+  }
+
+  private async buildUniqueExternalBackupPath(dir: string): Promise<string> {
+    const normDir = normalizeVaultPath(dir);
+    const stamp = formatBackupStamp();
+    let candidate = joinVaultPath(normDir, `inspirations.external-backup-${stamp}.json`);
+    let seq = 2;
+    while (await this.adapter.exists(candidate)) {
+      candidate = joinVaultPath(normDir, `inspirations.external-backup-${stamp}-${seq}.json`);
+      seq += 1;
+    }
+    return candidate;
+  }
+
   private async ensureDir(dirPath: string): Promise<void> {
     const norm = normalizeVaultPath(dirPath);
     if (!norm) return;
@@ -94,102 +128,138 @@ export class VaultInspirations {
     throw new Error('灵感库文件结构无效');
   }
 
-  async load(): Promise<InspirationPayload> {
+  load(): Promise<InspirationPayload> {
     const dir = this.getStorageDir();
-    const materialsDir = this.getMaterialsDir();
-    const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
-    const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
+    return this.withDirLock(dir, async () => {
+      const dirKey = normalizeVaultPath(dir).toLowerCase();
+      const materialsDir = this.getMaterialsDir();
+      const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
+      const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
 
-    if (await this.adapter.exists(filePath)) {
-      let raw = '';
-      try {
-        raw = await this.adapter.read(filePath);
-        const items = this.parseItemsJson(raw);
-        return { storageDir: dir, materialsDir, items };
-      } catch (primaryErr) {
-        if (raw.trim()) {
-          try {
-            await this.adapter.write(
-              joinVaultPath(dir, `inspirations.corrupt-${Date.now()}.json`),
-              raw
-            );
-          } catch {
-            // best-effort backup of corrupt file
+      if (await this.adapter.exists(filePath)) {
+        let raw = '';
+        try {
+          raw = await this.adapter.read(filePath);
+          const items = this.parseItemsJson(raw);
+          this.knownFingerprintByDir.set(dirKey, computeContentFingerprint(raw));
+          return { storageDir: dir, materialsDir, items };
+        } catch (primaryErr) {
+          if (raw.trim()) {
+            try {
+              await this.adapter.write(
+                joinVaultPath(dir, `inspirations.corrupt-${Date.now()}.json`),
+                raw
+              );
+            } catch {
+              // best-effort backup of corrupt file
+            }
           }
-        }
-        if (await this.adapter.exists(backupPath)) {
-          try {
-            const bakRaw = await this.adapter.read(backupPath);
-            const items = this.parseItemsJson(bakRaw);
-            await this.adapter.write(filePath, bakRaw);
-            return { storageDir: dir, materialsDir, items };
-          } catch {
-            // fall through to throw
+          if (await this.adapter.exists(backupPath)) {
+            try {
+              const bakRaw = await this.adapter.read(backupPath);
+              const items = this.parseItemsJson(bakRaw);
+              await this.adapter.write(filePath, bakRaw);
+              this.knownFingerprintByDir.set(dirKey, computeContentFingerprint(bakRaw));
+              return { storageDir: dir, materialsDir, items };
+            } catch {
+              // fall through to throw
+            }
           }
+          throw new Error(
+            `灵感库文件读取或解析失败，已阻止空数据覆盖：${
+              primaryErr instanceof Error ? primaryErr.message : String(primaryErr)
+            }`
+          );
         }
-        throw new Error(
-          `灵感库文件读取或解析失败，已阻止空数据覆盖：${
-            primaryErr instanceof Error ? primaryErr.message : String(primaryErr)
-          }`
-        );
       }
-    }
 
-    if (await this.adapter.exists(backupPath)) {
-      try {
-        const bakRaw = await this.adapter.read(backupPath);
-        const items = this.parseItemsJson(bakRaw);
-        await this.ensureDir(dir);
-        await this.adapter.write(filePath, bakRaw);
-        return { storageDir: dir, materialsDir, items };
-      } catch {
-        // ignore invalid orphan backup
+      if (await this.adapter.exists(backupPath)) {
+        try {
+          const bakRaw = await this.adapter.read(backupPath);
+          const items = this.parseItemsJson(bakRaw);
+          await this.ensureDir(dir);
+          await this.adapter.write(filePath, bakRaw);
+          this.knownFingerprintByDir.set(dirKey, computeContentFingerprint(bakRaw));
+          return { storageDir: dir, materialsDir, items };
+        } catch {
+          // ignore invalid orphan backup
+        }
       }
-    }
 
-    return { storageDir: dir, materialsDir, items: [] };
+      this.knownFingerprintByDir.delete(dirKey);
+      return { storageDir: dir, materialsDir, items: [] };
+    });
   }
 
-  async save(items: InspirationItem[]): Promise<string> {
+  save(items: InspirationItem[]): Promise<string> {
     const dir = this.getStorageDir();
-    await this.ensureDir(dir);
-    const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
-    const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
-    const nextRaw = JSON.stringify(
-      { schemaVersion: 1, updatedAt: new Date().toISOString(), items },
-      null,
-      2
+    return this.withDirLock(dir, async () => {
+      const dirKey = normalizeVaultPath(dir).toLowerCase();
+      await this.ensureDir(dir);
+      const filePath = joinVaultPath(dir, INSPIRATIONS_FILE);
+      const backupPath = joinVaultPath(dir, INSPIRATIONS_BACKUP_FILE);
+      const nextRaw = JSON.stringify(
+        { schemaVersion: 1, updatedAt: new Date().toISOString(), items },
+        null,
+        2
+      );
+
+      if (await this.adapter.exists(filePath)) {
+        let prevRaw = '';
+        try {
+          prevRaw = await this.adapter.read(filePath);
+        } catch {
+          prevRaw = '';
+        }
+
+        if (prevRaw) {
+          const knownFp = this.knownFingerprintByDir.get(dirKey);
+          const diskFp = computeContentFingerprint(prevRaw);
+          if (knownFp !== undefined && diskFp !== knownFp && prevRaw !== nextRaw) {
+            try {
+              const extBackupPath = await this.buildUniqueExternalBackupPath(dir);
+              await this.adapter.write(extBackupPath, prevRaw);
+            } catch {
+              // Best-effort preservation of externally modified inspirations.json
+            }
+          }
+
+          try {
+            const prevItems = this.parseItemsJson(prevRaw);
+            const now = Date.now();
+            const shouldBackup =
+              prevItems.length > 0 &&
+              (items.length < prevItems.length ||
+                now - this.lastBackupAt >= BACKUP_INTERVAL_MS ||
+                !(await this.adapter.exists(backupPath)));
+            if (shouldBackup && prevRaw !== nextRaw) {
+              await this.adapter.write(backupPath, prevRaw);
+              this.lastBackupAt = now;
+            }
+          } catch {
+            // Never overwrite valid backup with corrupt primary file
+          }
+        }
+      }
+
+      await this.adapter.write(filePath, nextRaw);
+      this.knownFingerprintByDir.set(dirKey, computeContentFingerprint(nextRaw));
+      return dir;
+    });
+  }
+
+  loadTrash(): Promise<InspirationTrashRecord[]> {
+    const dir = this.getStorageDir();
+    return this.withDirLock(`${dir}::trash`, () =>
+      this.trashStore.loadRecords<InspirationTrashRecord>(dir)
     );
-
-    if (await this.adapter.exists(filePath)) {
-      try {
-        const prevRaw = await this.adapter.read(filePath);
-        const prevItems = this.parseItemsJson(prevRaw);
-        const now = Date.now();
-        const shouldBackup =
-          prevItems.length > 0 &&
-          (items.length < prevItems.length ||
-            now - this.lastBackupAt >= BACKUP_INTERVAL_MS ||
-            !(await this.adapter.exists(backupPath)));
-        if (shouldBackup && prevRaw !== nextRaw) {
-          await this.adapter.write(backupPath, prevRaw);
-          this.lastBackupAt = now;
-        }
-      } catch {
-        // Never overwrite valid backup with corrupt primary file
-      }
-    }
-
-    await this.adapter.write(filePath, nextRaw);
-    return dir;
   }
 
-  async loadTrash(): Promise<InspirationTrashRecord[]> {
-    return this.trashStore.loadRecords<InspirationTrashRecord>(this.getStorageDir());
-  }
-
-  async saveTrash(records: InspirationTrashRecord[]): Promise<void> {
-    await this.trashStore.saveRecords<InspirationTrashRecord>(this.getStorageDir(), records);
+  saveTrash(records: InspirationTrashRecord[]): Promise<void> {
+    const dir = this.getStorageDir();
+    return this.withDirLock(`${dir}::trash`, () =>
+      this.trashStore.saveRecords<InspirationTrashRecord>(dir, records)
+    );
   }
 
   private async collectTrashMediaRefs(): Promise<string[]> {

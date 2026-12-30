@@ -2,6 +2,7 @@ import type {
   InkBranchHostAPI,
   InkBranchInspirationBridge,
   InkBranchManuscriptBridge,
+  InkBranchWritingLogBridge,
   ObsidianHostBridge,
 } from '../types/novel';
 import type {
@@ -23,6 +24,7 @@ interface RegisteredHostBridges {
   manuscript?: InkBranchManuscriptBridge;
   manuscriptGit?: ManuscriptMiniGit;
   trash?: InkBranchTrashBridge;
+  writingLog?: InkBranchWritingLogBridge;
 }
 
 type FlushHandler = () => Promise<void> | void;
@@ -152,6 +154,10 @@ export function getTrashBridge(): InkBranchTrashBridge {
     browserTrashBridge = createBrowserTrashBridge();
   }
   return browserTrashBridge;
+}
+
+export function getWritingLogBridge(): InkBranchWritingLogBridge | undefined {
+  return registered.writingLog;
 }
 
 export function resolveBookTrashDir(

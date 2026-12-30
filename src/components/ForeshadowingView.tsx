@@ -442,7 +442,7 @@ export const ForeshadowingView: React.FC = () => {
                     setSelectedId(t.id);
                     setMobilePane('detail');
                   }}
-                  className="w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1.5 relative overflow-hidden"
+                  className="block w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1.5 relative overflow-hidden"
                   style={{
                     background: isSelected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                     borderColor: isSelected ? t.color : 'var(--border-ink)',
@@ -454,7 +454,7 @@ export const ForeshadowingView: React.FC = () => {
                     style={{ background: t.color }}
                   />
                   <div className="flex items-start justify-between gap-2 pl-1.5">
-                    <span className="font-serif-editorial font-semibold text-xs leading-snug">
+                    <span className="font-serif-editorial font-semibold text-xs leading-snug min-w-0 break-words">
                       {t.title}
                     </span>
                     <span

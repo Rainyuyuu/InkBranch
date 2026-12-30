@@ -1,6 +1,7 @@
 import type {
   InkBranchManuscriptBridge,
   ManuscriptFileSnapshot,
+  ManuscriptRenameResult,
   ManuscriptWriteResult,
 } from '../types/novel';
 import { countBodyWords } from './frontmatter';
@@ -126,6 +127,26 @@ export function createBrowserManuscriptBridge(options?: {
     });
   };
 
+  const deleteRecord = async (normPath: string): Promise<void> => {
+    memoryStore.delete(normPath);
+    const db = await openDb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        store.delete(normPath);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        idbDisabled = true;
+        dbPromise = null;
+        resolve();
+      }
+    });
+  };
+
   const withFileLock = async <T>(normPath: string, task: () => Promise<T>): Promise<T> => {
     const prev = fileLocks.get(normPath) ?? Promise.resolve();
     let release!: () => void;
@@ -143,6 +164,15 @@ export function createBrowserManuscriptBridge(options?: {
         fileLocks.delete(normPath);
       }
     }
+  };
+
+  const withFileLocks = async <T>(paths: string[], task: () => Promise<T>): Promise<T> => {
+    const sorted = Array.from(new Set(paths.filter(Boolean))).sort();
+    const run = (idx: number): Promise<T> => {
+      if (idx >= sorted.length) return task();
+      return withFileLock(sorted[idx], () => run(idx + 1));
+    };
+    return run(0);
   };
 
   const resolveDefaultChapterPath: InkBranchManuscriptBridge['resolveDefaultChapterPath'] = ({
@@ -232,6 +262,66 @@ export function createBrowserManuscriptBridge(options?: {
     return finalTarget;
   };
 
+  const renameManuscript: NonNullable<InkBranchManuscriptBridge['renameManuscript']> = async (
+    oldPath,
+    newPath,
+    options
+  ): Promise<ManuscriptRenameResult> => {
+    const normOld = normalizeVaultPath(oldPath);
+    const normNew = normalizeVaultPath(newPath);
+    if (!normOld || !normNew) {
+      return { ok: false, error: '无效的文件路径' };
+    }
+    if (normOld === normNew) {
+      return { ok: true, path: normNew };
+    }
+
+    const allowAutoSuffix = options?.allowAutoSuffix !== false;
+    const { stem, ext } = splitStemAndExt(normNew);
+    let candidate = normNew;
+    let counter = 2;
+
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+      const outcome = await withFileLocks([normOld, candidate], async (): Promise<
+        { retry: true } | { retry: false; result: ManuscriptRenameResult }
+      > => {
+        const srcRec = await getRecord(normOld);
+        if (!srcRec) {
+          return { retry: false, result: { ok: false, error: 'NOT_FOUND' } };
+        }
+        const existingTarget = await getRecord(candidate);
+        if (existingTarget) {
+          if (!allowAutoSuffix) {
+            return {
+              retry: false,
+              result: { ok: false, conflict: true, error: '目标文件已存在' },
+            };
+          }
+          return { retry: true };
+        }
+        await putRecord({
+          path: candidate,
+          content: srcRec.content,
+          mtime: srcRec.mtime,
+        });
+        await deleteRecord(normOld);
+        return { retry: false, result: { ok: true, path: candidate } };
+      });
+
+      if (!outcome.retry) {
+        return outcome.result;
+      }
+
+      candidate = normalizeVaultPath(`${stem} (${counter})${ext}`);
+      counter += 1;
+      if (candidate === normOld) {
+        return { ok: true, path: normOld };
+      }
+    }
+
+    return { ok: false, conflict: true, error: '目标文件名冲突次数过多' };
+  };
+
   const statManuscripts: InkBranchManuscriptBridge['statManuscripts'] = async (paths) => {
     const result: Record<string, { exists: boolean; mtime: number; wordCount: number }> = {};
     for (const rawPath of paths) {
@@ -260,6 +350,7 @@ export function createBrowserManuscriptBridge(options?: {
     readManuscript,
     writeManuscript,
     copyManuscript,
+    renameManuscript,
     statManuscripts,
   };
 }

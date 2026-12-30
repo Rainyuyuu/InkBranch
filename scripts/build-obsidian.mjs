@@ -219,6 +219,10 @@ ${scope} *::after {
 }
 
 ${scope} button {
+  display: inline-block;
+  align-items: normal;
+  justify-content: normal;
+  white-space: normal;
   box-shadow: none;
   height: auto;
   min-height: 0;
@@ -227,7 +231,11 @@ ${scope} button {
   margin: 0;
   letter-spacing: normal;
   font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
   border: 0 solid transparent;
+  border-radius: 0;
   background-color: transparent;
   color: inherit;
 }

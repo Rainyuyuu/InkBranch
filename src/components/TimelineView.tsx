@@ -1,19 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Inbox, Pencil, Plus } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  Filter,
+  Flag,
+  Inbox,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Users,
+} from 'lucide-react';
 import { isSceneUnassigned } from '../lib/storyAnalytics';
-import { suggestWhatIfBranchName } from '../lib/storyConstants';
+import { PLOT_STATUS_LIST, suggestWhatIfBranchName } from '../lib/storyConstants';
 import { useNovel } from '../store/NovelContext';
 import { useI18n, useSettings } from '../store/SettingsContext';
-import type { PlotCard, TimelineAct, TimelineTrack } from '../types/novel';
+import type { PlotCard, PlotStatus, TimelineAct, TimelineTrack } from '../types/novel';
 import { useContextMenu, useSceneContextMenu } from './ContextMenu';
 import { AxisConfigModal } from './timeline/AxisConfigModal';
 import { TimelineColumnHeader } from './timeline/TimelineColumnHeader';
 import { TimelineMatrixCell } from './timeline/TimelineMatrixCell';
 import { TimelineRowHeader } from './timeline/TimelineRowHeader';
-import { TimelineToolbar } from './timeline/TimelineToolbar';
+import { TimelineDimContext } from './timeline/TimelineSceneCard';
 import { TimelineUnassignedDrawer } from './timeline/TimelineUnassignedDrawer';
 import {
   INITIAL_TIMELINE_FILTERS,
+  type ChapterFilterState,
   type DensityMode,
   type SceneForeInfo,
   type TimelineFilterState,
@@ -61,7 +72,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     setDensity(settings.defaultTimelineDensity);
   }, [settings.defaultTimelineDensity]);
 
-  const [hideLocked, setHideLocked] = useState(false);
+  const [dimLocked, setDimLocked] = useState(false);
+  const [dimmedTrackIds, setDimmedTrackIds] = useState<Set<string>>(new Set());
   const [collapsedCols, setCollapsedCols] = useState<Set<string>>(new Set());
   const [collapsedRows, setCollapsedRows] = useState<Set<string>>(new Set());
 
@@ -142,7 +154,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       if (c.trackId) trackCounts.set(c.trackId, (trackCounts.get(c.trackId) ?? 0) + 1);
 
       if (!c.actId || !c.trackId) continue;
-      if (hideLocked && c.status === 'locked') continue;
       if (filters.charId !== 'all' && !c.characterIds.includes(filters.charId)) continue;
       if (filters.worldId !== 'all' && !c.worldIds.includes(filters.worldId)) continue;
       if (filters.status !== 'all' && c.status !== filters.status) continue;
@@ -166,7 +177,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       trackSceneCounts: trackCounts,
       cellCardsMap: cells,
     };
-  }, [data?.plotCards, hideLocked, filters, sceneChapterMap, sceneForeMap]);
+  }, [data?.plotCards, filters, sceneChapterMap, sceneForeMap]);
 
   const unassignedScenes = useMemo(() => {
     if (!data) return [];
@@ -206,6 +217,37 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       return next;
     });
   }, []);
+
+  const toggleDimTrack = useCallback((trackId: string) => {
+    setDimmedTrackIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackId)) next.delete(trackId);
+      else next.add(trackId);
+      return next;
+    });
+  }, []);
+
+  const soloTrack = useCallback(
+    (trackId: string) => {
+      setDimmedTrackIds((prev) => {
+        const otherIds = sortedTracks.filter((t) => t.id !== trackId).map((t) => t.id);
+        const alreadySolo =
+          !prev.has(trackId) && otherIds.length > 0 && otherIds.every((id) => prev.has(id));
+        if (alreadySolo) {
+          return new Set();
+        }
+        return new Set(otherIds);
+      });
+    },
+    [sortedTracks]
+  );
+
+  const restoreAllDimmed = useCallback(() => {
+    setDimmedTrackIds(new Set());
+    setDimLocked(false);
+  }, []);
+
+  const dimContextValue = useMemo(() => ({ dimLocked }), [dimLocked]);
 
   const handleExpandCollapsed = useCallback(
     (actId: string, trackId: string, colCollapsed: boolean, rowCollapsed: boolean) => {
@@ -340,32 +382,374 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const colTemplate = sortedActs
     .map((a) => (collapsedCols.has(a.id) ? '56px' : 'minmax(255px, 1fr)'))
     .join(' ');
+  const activeDimmedTrackCount = sortedTracks.reduce(
+    (acc, t) => acc + (dimmedTrackIds.has(t.id) ? 1 : 0),
+    0
+  );
+  const densityModes: readonly { id: DensityMode; label: string }[] = [
+    { id: 'line', label: tr('极简行', 'Line') },
+    { id: 'compact', label: tr('紧凑', 'Compact') },
+    { id: 'full', label: tr('完整', 'Full') },
+  ];
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <TimelineToolbar
-        embedded={embedded}
-        colLabel={colLabel}
-        rowLabel={rowLabel}
-        density={density}
-        hideLocked={hideLocked}
-        filterOpen={filterOpen}
-        activeFilterCount={activeFilterCount}
-        filters={filters}
-        characters={data.characters}
-        worldEntries={data.worldEntries}
-        allTags={allTags}
-        onChangeDensity={setDensity}
-        onToggleHideLocked={() => setHideLocked((v) => !v)}
-        onToggleFilterOpen={() => setFilterOpen((v) => !v)}
-        onUpdateFilters={updateFilters}
-        onResetFilters={resetFilters}
-        onAddTrack={() => addTrack()}
-        onAddAct={() => addAct()}
-        onAddScene={() => addPlotCard()}
-      />
+      {/* Sub-header toolbar */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 px-6 ${
+          embedded ? 'py-2' : 'py-3'
+        } border-b shrink-0`}
+        style={{
+          borderColor: 'var(--border-ink)',
+          background: embedded ? 'var(--bg-canvas)' : 'var(--bg-surface)',
+        }}
+      >
+        {!embedded ? (
+          <div>
+            <h2 className="font-serif-editorial text-lg font-semibold tracking-wide">
+              {tr('场景时间线', 'Scene timeline')}
+            </h2>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {tr(
+                '按场景排布故事（章节在「章节编排」页由场景组合而成）· 支持聚焦淡化、折叠列/行与悬浮预览',
+                'Arrange scenes across the matrix · Supports focus/dim mode, collapsible rows/columns, and hover preview'
+              )}
+            </p>
+          </div>
+        ) : (
+          <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {tr(
+              `按「${colLabel} × ${rowLabel}」排布 · 支持拖拽归位、聚焦淡化与悬浮预览`,
+              `Matrix: ${colLabel} × ${rowLabel} · Drag to assign, dim/focus tracks, or hover cards to preview`
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Density switcher */}
+          <div
+            className="flex rounded-lg p-0.5 text-xs shrink-0"
+            style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
+            title={tr(
+              '切换场景显示密度，解决长篇卡片过长问题',
+              'Switch card density for long-form outlines'
+            )}
+          >
+            {densityModes.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setDensity(m.id)}
+                className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition whitespace-nowrap"
+                style={{
+                  background: density === m.id ? 'var(--bg-elevated)' : 'transparent',
+                  color: density === m.id ? 'var(--text-ink)' : 'var(--text-muted)',
+                  boxShadow: density === m.id ? 'var(--shadow-card)' : 'none',
+                }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDimLocked((v) => !v)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs cursor-pointer transition whitespace-nowrap shrink-0"
+            style={{
+              background: dimLocked ? 'var(--accent-sage-soft)' : 'var(--bg-canvas)',
+              border: `1px solid ${dimLocked ? 'var(--accent-sage)' : 'var(--border-ink)'}`,
+              color: dimLocked ? 'var(--accent-sage)' : 'var(--text-muted)',
+            }}
+            title={tr(
+              '淡化状态为「已写完」的场景（保留在原格位对照节奏，悬浮仍可预览详情）',
+              'Dim scenes marked as Written in place (still hoverable for full preview)'
+            )}
+          >
+            {dimLocked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            {dimLocked ? tr('已淡化写完', 'Written dimmed') : tr('淡化已写完', 'Dim written')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterOpen((v) => !v)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs cursor-pointer transition whitespace-nowrap shrink-0"
+            style={{
+              background:
+                filterOpen || activeFilterCount > 0
+                  ? 'var(--accent-indigo-soft)'
+                  : 'var(--bg-canvas)',
+              border: `1px solid ${
+                filterOpen || activeFilterCount > 0 ? 'var(--accent-indigo)' : 'var(--border-ink)'
+              }`,
+              color:
+                filterOpen || activeFilterCount > 0
+                  ? 'var(--accent-indigo)'
+                  : 'var(--text-muted)',
+            }}
+            title={tr('展开多条件组合筛选', 'Toggle multi-criteria filters')}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            {tr('多维筛选', 'Filters')}
+            {activeFilterCount > 0 && (
+              <span
+                className="px-1.5 py-0.2 rounded-full text-[10px] font-bold text-white"
+                style={{ background: 'var(--accent-indigo)' }}
+              >
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => addTrack()}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              background: 'var(--bg-subtle)',
+              color: 'var(--text-ink)',
+              border: '1px solid var(--border-ink)',
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {tr(`新增${rowLabel}`, `Add ${rowLabel}`)}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => addAct()}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              background: 'var(--bg-subtle)',
+              color: 'var(--text-ink)',
+              border: '1px solid var(--border-ink)',
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {tr(`新增${colLabel}`, `Add ${colLabel}`)}
+          </button>
+
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => addPlotCard()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-white transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+              style={{ background: 'var(--accent-indigo)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {tr('新建场景', 'New scene')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Track Focus / Dim Pills Strip */}
+      {sortedTracks.length > 0 && (
+        <div
+          className="px-6 py-1.5 border-b flex flex-wrap items-center gap-1.5 text-xs shrink-0"
+          style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+        >
+          <span
+            className="text-[11px] font-medium mr-0.5 shrink-0"
+            style={{ color: 'var(--text-faint)' }}
+            title={tr(
+              '点击某条场景线可淡化/恢复，Shift+点击可仅聚焦该线',
+              'Click a track to dim/restore; Shift+click to solo/focus'
+            )}
+          >
+            {tr(`${rowLabel}聚焦：`, `${rowLabel} focus:`)}
+          </span>
+          {sortedTracks.map((track) => {
+            const isDimmed = dimmedTrackIds.has(track.id);
+            return (
+              <button
+                key={track.id}
+                type="button"
+                onClick={(e) => {
+                  if (e.shiftKey) {
+                    soloTrack(track.id);
+                  } else {
+                    toggleDimTrack(track.id);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] cursor-pointer transition ${
+                  isDimmed ? 'opacity-45 hover:opacity-85 line-through' : 'hover:opacity-90'
+                }`}
+                style={{
+                  background: isDimmed ? 'var(--bg-subtle)' : 'var(--bg-canvas)',
+                  border: `1px solid ${isDimmed ? 'var(--border-ink)' : 'var(--border-strong)'}`,
+                  color: isDimmed ? 'var(--text-faint)' : 'var(--text-ink)',
+                }}
+                title={
+                  isDimmed
+                    ? tr(
+                        `「${track.name}」已淡化 · 点击恢复正常显示，Shift+点击仅聚焦此线`,
+                        `"${track.name}" is dimmed · Click to restore, Shift+click to focus only this track`
+                      )
+                    : tr(
+                        `点击淡化「${track.name}」（保留原位对照）· Shift+点击仅聚焦此线`,
+                        `Click to dim "${track.name}" in place · Shift+click to focus only this track`
+                      )
+                }
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: track.color }}
+                />
+                <span className="max-w-[120px] truncate">{track.name}</span>
+                {isDimmed ? (
+                  <EyeOff className="w-2.5 h-2.5 shrink-0" />
+                ) : (
+                  <Eye className="w-2.5 h-2.5 shrink-0 opacity-45" />
+                )}
+              </button>
+            );
+          })}
+
+          {(activeDimmedTrackCount > 0 || dimLocked) && (
+            <div className="ml-auto flex items-center gap-2 shrink-0">
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {[
+                  activeDimmedTrackCount > 0
+                    ? tr(`已淡化 ${activeDimmedTrackCount} 条`, `${activeDimmedTrackCount} dimmed`)
+                    : '',
+                  dimLocked ? tr('已淡化写完', 'Written dimmed') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+              <button
+                type="button"
+                onClick={restoreAllDimmed}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:opacity-85"
+                style={{
+                  background: 'var(--accent-indigo-soft)',
+                  color: 'var(--accent-indigo)',
+                }}
+              >
+                <RotateCcw className="w-3 h-3" />
+                {tr('恢复全部', 'Restore all')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Condition Filter Bar */}
+      {(filterOpen || activeFilterCount > 0) && (
+        <div
+          className="px-6 py-2.5 border-b flex flex-wrap items-center gap-2 text-xs shrink-0"
+          style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
+        >
+          <span
+            className="flex items-center gap-1 font-medium mr-1"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <Users className="w-3.5 h-3.5" /> {tr('筛选：', 'Filter:')}
+          </span>
+          <select
+            value={filters.charId}
+            onChange={(e) => updateFilters({ charId: e.target.value })}
+            className="px-2 py-1 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+          >
+            <option value="all">{tr('全部人物', 'All characters')}</option>
+            {data.characters.map((ch) => (
+              <option key={ch.id} value={ch.id}>
+                {tr(`人物：${ch.name}`, `Character: ${ch.name}`)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filters.worldId}
+            onChange={(e) => updateFilters({ worldId: e.target.value })}
+            className="px-2 py-1 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+          >
+            <option value="all">{tr('全部设定', 'All world entries')}</option>
+            {data.worldEntries.map((w) => (
+              <option key={w.id} value={w.id}>
+                {tr(`设定：${w.title}`, `World: ${w.title}`)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filters.status}
+            onChange={(e) => updateFilters({ status: e.target.value as 'all' | PlotStatus })}
+            className="px-2 py-1 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+          >
+            <option value="all">{tr('全部状态', 'All statuses')}</option>
+            {PLOT_STATUS_LIST.map((st) => (
+              <option key={st.id} value={st.id}>
+                {locale === 'en' ? st.en : st.zh}
+              </option>
+            ))}
+          </select>
+
+          {allTags.length > 0 && (
+            <select
+              value={filters.tag}
+              onChange={(e) => updateFilters({ tag: e.target.value })}
+              className="px-2 py-1 rounded-lg outline-none cursor-pointer"
+              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+            >
+              <option value="all">{tr('全部标签', 'All tags')}</option>
+              {allTags.map((tg) => (
+                <option key={tg} value={tg}>
+                  #{tg}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={filters.chapState}
+            onChange={(e) =>
+              updateFilters({ chapState: e.target.value as ChapterFilterState })
+            }
+            className="px-2 py-1 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-ink)' }}
+          >
+            <option value="all">{tr('编章不限', 'Any chapter')}</option>
+            <option value="assigned">{tr('已编入章节', 'In a chapter')}</option>
+            <option value="unassigned">{tr('尚未编章', 'Not in chapter')}</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => updateFilters({ foreOnly: !filters.foreOnly })}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition"
+            style={{
+              background: filters.foreOnly
+                ? 'var(--accent-vermilion-soft)'
+                : 'var(--bg-surface)',
+              border: `1px solid ${
+                filters.foreOnly ? 'var(--accent-vermilion)' : 'var(--border-ink)'
+              }`,
+              color: filters.foreOnly ? 'var(--accent-vermilion)' : 'var(--text-muted)',
+            }}
+          >
+            <Flag className="w-3 h-3" /> {tr('仅看含伏笔', 'Foreshadowing only')}
+          </button>
+
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg cursor-pointer ml-auto hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--accent-vermilion)' }}
+            >
+              <RotateCcw className="w-3 h-3" /> {tr('重置筛选', 'Reset filters')}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main Customizable 2D Matrix + Optional Unassigned Scene Pool Sidebar */}
+      <TimelineDimContext.Provider value={dimContextValue}>
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div className="flex-1 overflow-auto p-5">
           <div
@@ -436,25 +820,87 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             {/* Vertical rows */}
             {sortedTracks.map((track, rowIdx) => {
               const isRowCollapsed = collapsedRows.has(track.id);
+              const isTrackDimmed = dimmedTrackIds.has(track.id);
 
               return (
                 <React.Fragment key={track.id}>
-                  <TimelineRowHeader
-                    track={track}
-                    rowIdx={rowIdx}
-                    totalRows={sortedTracks.length}
-                    rowLabel={rowLabel}
-                    sceneCount={trackSceneCounts.get(track.id) ?? 0}
-                    density={density}
-                    isCollapsed={isRowCollapsed}
-                    isEditing={editingTrackId === track.id}
-                    onToggleCollapse={toggleRow}
-                    onStartEdit={setEditingTrackId}
-                    onStopEdit={handleStopEditTrack}
-                    onUpdateTrack={updateTrack}
-                    onMoveTrack={moveTrack}
-                    onDeleteTrack={deleteTrack}
-                  />
+                  <div
+                    className="sticky left-0 z-10 relative flex flex-col group/rowhead"
+                    style={{ background: 'var(--bg-surface)' }}
+                  >
+                    <div
+                      className={`flex-1 flex flex-col [&>div]:flex-1 [&>div]:static transition-opacity ${
+                        isTrackDimmed ? 'opacity-45 saturate-50 hover:opacity-95' : ''
+                      }`}
+                    >
+                      <TimelineRowHeader
+                        track={track}
+                        rowIdx={rowIdx}
+                        totalRows={sortedTracks.length}
+                        rowLabel={rowLabel}
+                        sceneCount={trackSceneCounts.get(track.id) ?? 0}
+                        density={density}
+                        isCollapsed={isRowCollapsed}
+                        isEditing={editingTrackId === track.id}
+                        onToggleCollapse={toggleRow}
+                        onStartEdit={setEditingTrackId}
+                        onStopEdit={handleStopEditTrack}
+                        onUpdateTrack={updateTrack}
+                        onMoveTrack={moveTrack}
+                        onDeleteTrack={deleteTrack}
+                      />
+                    </div>
+                    {editingTrackId !== track.id && !isRowCollapsed && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (e.shiftKey) {
+                            soloTrack(track.id);
+                          } else {
+                            toggleDimTrack(track.id);
+                          }
+                        }}
+                        className={`absolute right-2.5 bottom-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] cursor-pointer transition ${
+                          isTrackDimmed
+                            ? 'opacity-100'
+                            : 'opacity-55 group-hover/rowhead:opacity-100 hover:bg-[var(--bg-hover)]'
+                        }`}
+                        style={{
+                          background: isTrackDimmed
+                            ? 'var(--accent-indigo-soft)'
+                            : 'var(--bg-surface)',
+                          color: isTrackDimmed ? 'var(--accent-indigo)' : 'var(--text-muted)',
+                          border: isTrackDimmed
+                            ? '1px solid var(--accent-indigo)'
+                            : '1px solid transparent',
+                        }}
+                        title={
+                          isTrackDimmed
+                            ? tr(
+                                '恢复此场景线正常显示（Shift+点击仅聚焦此线）',
+                                'Restore this track (Shift+click to focus only this track)'
+                              )
+                            : tr(
+                                '淡化此场景线，保留在原位对照（Shift+点击仅聚焦此线）',
+                                'Dim this track in place (Shift+click to focus only this track)'
+                              )
+                        }
+                      >
+                        {isTrackDimmed ? (
+                          <>
+                            <EyeOff className="w-3 h-3" />
+                            <span>{tr('已淡化', 'Dimmed')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3" />
+                            <span>{tr('淡化', 'Dim')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
 
                   {/* Matrix cells */}
                   {sortedActs.map((act) => {
@@ -462,33 +908,39 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     const cards = cellCardsMap.get(cellKey) ?? EMPTY_CARDS;
 
                     return (
-                      <TimelineMatrixCell
+                      <div
                         key={cellKey}
-                        act={act}
-                        track={track}
-                        cards={cards}
-                        density={density}
-                        isColCollapsed={collapsedCols.has(act.id)}
-                        isRowCollapsed={isRowCollapsed}
-                        isDropTarget={dragOverCell === cellKey}
-                        selectedPlotId={selectedPlotId}
-                        sceneChapterMap={sceneChapterMap}
-                        sceneForeMap={sceneForeMap}
-                        charMap={charMap}
-                        worldMap={worldMap}
-                        onExpandCollapsed={handleExpandCollapsed}
-                        onCellContextMenu={handleCellContextMenu}
-                        onDragOverCell={handleDragOverCell}
-                        onDragLeaveCell={handleDragLeaveCell}
-                        onDropToCell={handleDropToCell}
-                        onAddSceneInCell={handleAddSceneInCell}
-                        onDragStartCard={handleDragStartCard}
-                        onDragEndCard={handleDragEndCard}
-                        onSelectCard={handleSelectCard}
-                        onCardContextMenu={openSceneMenu}
-                        onForkWhatIf={handleForkWhatIf}
-                        onMoveCardInCell={handleMoveCardInCell}
-                      />
+                        className={`flex flex-col [&>*]:flex-1 transition-opacity ${
+                          isTrackDimmed ? 'opacity-25 saturate-50 hover:opacity-80' : ''
+                        }`}
+                      >
+                        <TimelineMatrixCell
+                          act={act}
+                          track={track}
+                          cards={cards}
+                          density={density}
+                          isColCollapsed={collapsedCols.has(act.id)}
+                          isRowCollapsed={isRowCollapsed}
+                          isDropTarget={dragOverCell === cellKey}
+                          selectedPlotId={selectedPlotId}
+                          sceneChapterMap={sceneChapterMap}
+                          sceneForeMap={sceneForeMap}
+                          charMap={charMap}
+                          worldMap={worldMap}
+                          onExpandCollapsed={handleExpandCollapsed}
+                          onCellContextMenu={handleCellContextMenu}
+                          onDragOverCell={handleDragOverCell}
+                          onDragLeaveCell={handleDragLeaveCell}
+                          onDropToCell={handleDropToCell}
+                          onAddSceneInCell={handleAddSceneInCell}
+                          onDragStartCard={handleDragStartCard}
+                          onDragEndCard={handleDragEndCard}
+                          onSelectCard={handleSelectCard}
+                          onCardContextMenu={openSceneMenu}
+                          onForkWhatIf={handleForkWhatIf}
+                          onMoveCardInCell={handleMoveCardInCell}
+                        />
+                      </div>
                     );
                   })}
                 </React.Fragment>
@@ -517,6 +969,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           />
         )}
       </div>
+      </TimelineDimContext.Provider>
 
       {/* Axis Label Customization Modal */}
       <AxisConfigModal

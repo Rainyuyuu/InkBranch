@@ -49,6 +49,12 @@ function normalizeChapters(list: unknown[]): Chapter[] {
       notes: typeof rec.notes === 'string' ? rec.notes : '',
     };
 
+    if (typeof rec.actId === 'string' && rec.actId.trim()) {
+      normalized.actId = rec.actId.trim();
+    } else {
+      delete normalized.actId;
+    }
+
     if (typeof rec.hook === 'string') {
       normalized.hook = rec.hook;
     } else {

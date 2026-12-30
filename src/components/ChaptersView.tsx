@@ -398,7 +398,6 @@ export const ChaptersView: React.FC = () => {
           onSetInspector={setInspector}
           onCopyChapterBrief={copyChapterBrief}
           onOpenInWriter={openChapterInWriter}
-          onOpenObsidianDraft={openObsidianDraft}
           onExportChapterDraft={exportChapterDraft}
           notify={notify}
         />

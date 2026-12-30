@@ -1,12 +1,24 @@
 import type {
   Chapter,
+  Character,
   CharacterStateChange,
+  ForeshadowingKind,
   ForeshadowingMilestone,
+  ForeshadowingStatus,
   ForeshadowingThread,
   NovelData,
   PlotCard,
+  PlotStatus,
   TimelineAct,
 } from '../types/novel';
+import { TRACK_COLORS } from './storyConstants';
+import {
+  buildDailyTrendSeries,
+  computeWritingStreak,
+  getLocalDateKey,
+  type DailyTrendPoint,
+  type WritingDailyLogEntry,
+} from './writingMetrics';
 
 export interface ForeshadowingHealth {
   missingSceneIds: string[];
@@ -406,10 +418,12 @@ export function getCharacterStateUpToScene(
   sceneId: string,
   data: NovelData
 ): CharacterTimelineStateItem[] {
+  if (!sceneId) return EMPTY_STATE_TIMELINE;
   const index = getStoryAnalyticsIndex(data);
+  const limit = index.chronoIndexMap.get(sceneId);
+  if (limit === undefined) return EMPTY_STATE_TIMELINE;
   const timeline = index.charStateTimelineMap.get(characterId);
   if (!timeline || timeline.length === 0) return EMPTY_STATE_TIMELINE;
-  const limit = index.chronoIndexMap.get(sceneId) ?? Infinity;
   return timeline.filter((item) => item.chronoIndex <= limit);
 }
 
@@ -597,15 +611,18 @@ export function formatSceneOutlineForWriting(scene: PlotCard, data: NovelData): 
   // Characters & their cumulative states BEFORE this scene
   if (scene.characterIds.length > 0) {
     const chronoMap = getSceneChronoIndexMap(data);
-    const curIdx = chronoMap.get(scene.id) ?? Infinity;
+    const curIdx = chronoMap.get(scene.id);
     lines.push('');
     lines.push('【出场人物与本场前状态】');
     for (const cid of scene.characterIds) {
       const ch = data.characters.find((c) => c.id === cid);
       if (!ch) continue;
-      const priorStates = getCharacterStateTimeline(cid, data).filter(
-        (item) => item.chronoIndex < curIdx
-      );
+      const priorStates =
+        curIdx === undefined
+          ? EMPTY_STATE_TIMELINE
+          : getCharacterStateTimeline(cid, data).filter(
+              (item) => item.chronoIndex < curIdx
+            );
       const latestByCat = new Map<string, string>();
       for (const st of priorStates) {
         latestByCat.set(st.change.category, st.change.detail);
@@ -722,4 +739,1175 @@ export function formatChapterOutlineForWriting(chapter: Chapter, data: NovelData
   }
 
   return lines.join('\n');
+}
+
+/**
+ * 解析章节归属卷 ID：
+ * 1. 若 chapter.actId 存在且在 data.acts 中有效，直接返回；
+ * 2. 否则遍历 chapter.sceneIds 对应场景的 actId 统计频次（仅计存在于 data.acts 的卷），
+ *    返回占比最高的卷（并列时取首个出现的场景卷）；
+ * 3. 若该章无场景或未归卷，返回 null（UI 归入「未分卷」）。
+ */
+export function resolveChapterActId(chapter: Chapter, data: NovelData): string | null {
+  const index = getStoryAnalyticsIndex(data);
+  if (chapter.actId && index.actIdSet.has(chapter.actId)) {
+    return chapter.actId;
+  }
+
+  const counts = new Map<string, number>();
+  for (const sid of chapter.sceneIds) {
+    const scene = index.sceneMap.get(sid);
+    if (!scene || !scene.actId || !index.actIdSet.has(scene.actId)) continue;
+    counts.set(scene.actId, (counts.get(scene.actId) ?? 0) + 1);
+  }
+
+  let bestActId: string | null = null;
+  let bestCount = 0;
+  for (const [actId, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestActId = actId;
+      bestCount = count;
+    }
+  }
+  return bestActId;
+}
+
+export interface ChapterContinuityStateHistoryEntry {
+  changeId: string;
+  sceneId: string;
+  sceneTitle: string;
+  chapterId: string;
+  chapterTitle: string;
+  detail: string;
+}
+
+export interface ChapterContinuityCharacterCategoryState {
+  category: string;
+  latestDetail: string;
+  latestSceneId: string;
+  latestSceneTitle: string;
+  latestChapterId: string;
+  latestChapterTitle: string;
+  historyCount: number;
+  history: ChapterContinuityStateHistoryEntry[];
+}
+
+export interface ChapterContinuityCharacterState {
+  characterId: string;
+  characterName: string;
+  characterColor: string;
+  characterRole: string;
+  inCurrentChapter: boolean;
+  inNextChapter: boolean;
+  categories: ChapterContinuityCharacterCategoryState[];
+}
+
+export interface ChapterContinuityOpenForeshadowing {
+  threadId: string;
+  threadTitle: string;
+  threadColor: string;
+  threadStatus: ForeshadowingStatus;
+  summary: string;
+  plantedChapterId: string;
+  plantedChapterTitle: string;
+  plantedSceneId: string;
+  plantedSceneTitle: string;
+  chaptersElapsed: number;
+  latestKind: 'plant' | 'hint';
+  latestNote: string;
+  latestChapterTitle: string;
+}
+
+export interface ChapterContinuityStateChangeItem {
+  changeId: string;
+  sceneId: string;
+  sceneTitle: string;
+  characterId: string;
+  characterName: string;
+  characterColor: string;
+  category: string;
+  detail: string;
+}
+
+export interface ChapterContinuityForeshadowingMilestone {
+  milestoneId: string;
+  threadId: string;
+  threadTitle: string;
+  threadColor: string;
+  threadStatus: ForeshadowingStatus;
+  kind: ForeshadowingKind;
+  sceneId: string;
+  sceneTitle: string;
+  note: string;
+}
+
+export interface ChapterContinuityBeatProgress {
+  checked: number;
+  total: number;
+  percent: number;
+}
+
+export interface ChapterContinuityNextSceneSummary {
+  id: string;
+  title: string;
+  timeLabel: string;
+  summary: string;
+  firstBeat: string;
+  beatCount: number;
+  characterIds: string[];
+}
+
+export interface ChapterContinuityUpcomingStateChange extends ChapterContinuityStateChangeItem {
+  isCurrentChapterChar: boolean;
+}
+
+export interface ChapterContinuityCharacterMovement {
+  characterId: string;
+  characterName: string;
+  characterColor: string;
+  characterRole: string;
+  kind: 'debut' | 'return';
+  gapChapters?: number;
+  lastSeenChapterTitle?: string;
+}
+
+export interface ChapterContinuityBefore {
+  characterStates: ChapterContinuityCharacterState[];
+  openForeshadowings: ChapterContinuityOpenForeshadowing[];
+}
+
+export interface ChapterContinuityCurrent {
+  stateChanges: ChapterContinuityStateChangeItem[];
+  foreshadowingMilestones: ChapterContinuityForeshadowingMilestone[];
+  beatProgress: ChapterContinuityBeatProgress;
+  appearingCharacterIds: string[];
+}
+
+export interface ChapterContinuityNext {
+  chapterId: string;
+  chapterTitle: string;
+  notes: string;
+  hook: string;
+  transitionOut: string;
+  scenes: ChapterContinuityNextSceneSummary[];
+  upcomingStateChanges: ChapterContinuityUpcomingStateChange[];
+  upcomingForeshadowings: ChapterContinuityForeshadowingMilestone[];
+  characterMovements: ChapterContinuityCharacterMovement[];
+}
+
+export interface ChapterContinuityAnalysis {
+  chapterId: string;
+  chapterIndex: number;
+  totalChapters: number;
+  prevSceneIds: string[];
+  currentSceneIds: string[];
+  nextSceneIds: string[];
+  before: ChapterContinuityBefore;
+  current: ChapterContinuityCurrent;
+  next: ChapterContinuityNext | null;
+}
+
+const UPCOMING_FORE_PRIORITY: Record<ForeshadowingKind, number> = {
+  payoff: 0,
+  hint: 1,
+  plant: 2,
+};
+
+function dedupeExistingSceneIds(sceneIds: string[], sceneMap: Map<string, PlotCard>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const sid of sceneIds) {
+    if (seen.has(sid) || !sceneMap.has(sid)) continue;
+    seen.add(sid);
+    out.push(sid);
+  }
+  return out;
+}
+
+/**
+ * 三段式章节连续性与下一阶段前瞻引擎：
+ * - before：进入本章前的人物状态累积归并 & 在途未回收伏笔（严格不剧透本章及之后）
+ * - current：本章内的人物状态变动、命中伏笔、桥段打勾进度、出场人物
+ * - next：下一章前瞻（章节备注/钩子/场间转场、场景摘要、人物状态变动、伏笔节点、角色新登场/回归）
+ */
+export function analyzeChapterContinuity(
+  chapterId: string,
+  data: NovelData
+): ChapterContinuityAnalysis | null {
+  const sortedChapters = [...(data.chapters ?? [])].sort((a, b) => a.order - b.order);
+  const idx = sortedChapters.findIndex((ch) => ch.id === chapterId);
+  if (idx === -1) return null;
+
+  const index = getStoryAnalyticsIndex(data);
+  const { sceneMap } = index;
+
+  const charMap = new Map<string, Character>();
+  for (const ch of data.characters) {
+    charMap.set(ch.id, ch);
+  }
+  const getCharMeta = (cid: string) => {
+    const ch = charMap.get(cid);
+    return {
+      name: ch?.name || '未知角色',
+      color: ch?.color || '#94a3b8',
+      role: ch?.role || '',
+    };
+  };
+
+  const prevChapters = sortedChapters.slice(0, idx);
+  const currentChapter = sortedChapters[idx];
+  const nextChapter = sortedChapters[idx + 1] ?? null;
+
+  // 构建 sceneFirstChapterIdxMap：记录每个场景最早出现在哪一章
+  const sceneFirstChapterIdxMap = new Map<string, number>();
+  sortedChapters.forEach((ch, cIdx) => {
+    for (const sid of ch.sceneIds) {
+      if (!sceneFirstChapterIdxMap.has(sid)) {
+        sceneFirstChapterIdxMap.set(sid, cIdx);
+      }
+    }
+  });
+
+  // 收集三阶段去重有序场景 ID
+  const prevSceneIds: string[] = [];
+  const prevSceneIdSet = new Set<string>();
+  const prevSceneOrderMap = new Map<string, number>();
+  const prevSceneChapterMap = new Map<string, Chapter>();
+  for (const ch of prevChapters) {
+    for (const sid of ch.sceneIds) {
+      if (prevSceneIdSet.has(sid) || !sceneMap.has(sid)) continue;
+      prevSceneIdSet.add(sid);
+      prevSceneOrderMap.set(sid, prevSceneIds.length);
+      prevSceneChapterMap.set(sid, ch);
+      prevSceneIds.push(sid);
+    }
+  }
+
+  const currentSceneIds = dedupeExistingSceneIds(currentChapter.sceneIds, sceneMap);
+  const currentSceneIdSet = new Set<string>(currentSceneIds);
+  const currentSceneOrderMap = new Map<string, number>();
+  currentSceneIds.forEach((sid, i) => currentSceneOrderMap.set(sid, i));
+
+  const nextSceneIds = nextChapter ? dedupeExistingSceneIds(nextChapter.sceneIds, sceneMap) : [];
+  const nextSceneIdSet = new Set<string>(nextSceneIds);
+  const nextSceneOrderMap = new Map<string, number>();
+  nextSceneIds.forEach((sid, i) => nextSceneOrderMap.set(sid, i));
+
+  // 本章 & 下一章出场人物集合
+  const currentAppearingIds: string[] = [];
+  const currentAppearingSet = new Set<string>();
+  const currentInvolvedCharSet = new Set<string>();
+  for (const sid of currentSceneIds) {
+    const scene = sceneMap.get(sid);
+    if (!scene) continue;
+    for (const cid of scene.characterIds) {
+      if (!currentAppearingSet.has(cid)) {
+        currentAppearingSet.add(cid);
+        currentAppearingIds.push(cid);
+      }
+      currentInvolvedCharSet.add(cid);
+    }
+    for (const sc of scene.stateChanges ?? []) {
+      currentInvolvedCharSet.add(sc.characterId);
+    }
+  }
+
+  const nextAppearingIds: string[] = [];
+  const nextAppearingSet = new Set<string>();
+  const nextInvolvedCharSet = new Set<string>();
+  for (const sid of nextSceneIds) {
+    const scene = sceneMap.get(sid);
+    if (!scene) continue;
+    for (const cid of scene.characterIds) {
+      if (!nextAppearingSet.has(cid)) {
+        nextAppearingSet.add(cid);
+        nextAppearingIds.push(cid);
+      }
+      nextInvolvedCharSet.add(cid);
+    }
+    for (const sc of scene.stateChanges ?? []) {
+      nextInvolvedCharSet.add(sc.characterId);
+    }
+  }
+
+  // ========== 1. 进入本章前（before）==========
+  const charCatHistoryMap = new Map<string, Map<string, ChapterContinuityStateHistoryEntry[]>>();
+  for (const sid of prevSceneIds) {
+    const scene = sceneMap.get(sid);
+    if (!scene || !scene.stateChanges || scene.stateChanges.length === 0) continue;
+    const ch = prevSceneChapterMap.get(sid);
+    for (const sc of scene.stateChanges) {
+      const cat = sc.category.trim() || '状态';
+      let catMap = charCatHistoryMap.get(sc.characterId);
+      if (!catMap) {
+        catMap = new Map<string, ChapterContinuityStateHistoryEntry[]>();
+        charCatHistoryMap.set(sc.characterId, catMap);
+      }
+      let hist = catMap.get(cat);
+      if (!hist) {
+        hist = [];
+        catMap.set(cat, hist);
+      }
+      hist.push({
+        changeId: sc.id,
+        sceneId: scene.id,
+        sceneTitle: scene.title,
+        chapterId: ch?.id ?? '',
+        chapterTitle: ch?.title ?? '',
+        detail: sc.detail,
+      });
+    }
+  }
+
+  const currentCharOrderMap = new Map<string, number>();
+  currentAppearingIds.forEach((cid, i) => currentCharOrderMap.set(cid, i));
+  const nextCharOrderMap = new Map<string, number>();
+  nextAppearingIds.forEach((cid, i) => nextCharOrderMap.set(cid, i));
+
+  const beforeCharacterStates: ChapterContinuityCharacterState[] = [];
+  for (const [cid, catMap] of charCatHistoryMap.entries()) {
+    const meta = getCharMeta(cid);
+    const categories: ChapterContinuityCharacterCategoryState[] = [];
+    for (const [category, history] of catMap.entries()) {
+      const latest = history[history.length - 1];
+      categories.push({
+        category,
+        latestDetail: latest.detail,
+        latestSceneId: latest.sceneId,
+        latestSceneTitle: latest.sceneTitle,
+        latestChapterId: latest.chapterId,
+        latestChapterTitle: latest.chapterTitle,
+        historyCount: history.length,
+        history,
+      });
+    }
+    beforeCharacterStates.push({
+      characterId: cid,
+      characterName: meta.name,
+      characterColor: meta.color,
+      characterRole: meta.role,
+      inCurrentChapter: currentInvolvedCharSet.has(cid),
+      inNextChapter: nextInvolvedCharSet.has(cid),
+      categories,
+    });
+  }
+
+  beforeCharacterStates.sort((a, b) => {
+    const rankA = a.inCurrentChapter ? 0 : a.inNextChapter ? 1 : 2;
+    const rankB = b.inCurrentChapter ? 0 : b.inNextChapter ? 1 : 2;
+    if (rankA !== rankB) return rankA - rankB;
+    if (rankA === 0) {
+      return (
+        (currentCharOrderMap.get(a.characterId) ?? 9999) -
+        (currentCharOrderMap.get(b.characterId) ?? 9999)
+      );
+    }
+    if (rankA === 1) {
+      return (
+        (nextCharOrderMap.get(a.characterId) ?? 9999) -
+        (nextCharOrderMap.get(b.characterId) ?? 9999)
+      );
+    }
+    return 0;
+  });
+
+  // 在途未回收伏笔
+  const openForeshadowings: ChapterContinuityOpenForeshadowing[] = [];
+  for (const thread of data.foreshadowings ?? []) {
+    if (thread.status === 'dropped') continue;
+
+    let hasAnyPayoffMilestone = false;
+    let paidOffInPrevOrCurrent = false;
+    const prevActiveMilestones: {
+      milestone: ForeshadowingMilestone;
+      order: number;
+      chapterIdx: number;
+    }[] = [];
+
+    for (const m of thread.milestones) {
+      if (m.kind === 'payoff') {
+        hasAnyPayoffMilestone = true;
+        if (prevSceneIdSet.has(m.sceneId) || currentSceneIdSet.has(m.sceneId)) {
+          paidOffInPrevOrCurrent = true;
+        }
+      } else if (
+        (m.kind === 'plant' || m.kind === 'hint') &&
+        prevSceneIdSet.has(m.sceneId)
+      ) {
+        const cIdx = sceneFirstChapterIdxMap.get(m.sceneId);
+        if (cIdx !== undefined && cIdx < idx) {
+          prevActiveMilestones.push({
+            milestone: m,
+            order: prevSceneOrderMap.get(m.sceneId) ?? 99999,
+            chapterIdx: cIdx,
+          });
+        }
+      }
+    }
+
+    if (prevActiveMilestones.length === 0) continue;
+    if (paidOffInPrevOrCurrent) continue;
+    // 若作者已标 resolved 且全书未绑定任何 payoff 节点，则视为已回收完毕，不计为在途未回收
+    if (thread.status === 'resolved' && !hasAnyPayoffMilestone) continue;
+
+    prevActiveMilestones.sort((a, b) => a.order - b.order);
+    const earliestPlant =
+      prevActiveMilestones.find((item) => item.milestone.kind === 'plant') ??
+      prevActiveMilestones[0];
+    const latestPrev = prevActiveMilestones[prevActiveMilestones.length - 1];
+
+    const plantedChapter = sortedChapters[earliestPlant.chapterIdx];
+    const plantedScene = sceneMap.get(earliestPlant.milestone.sceneId);
+    const latestChapter = sortedChapters[latestPrev.chapterIdx];
+
+    openForeshadowings.push({
+      threadId: thread.id,
+      threadTitle: thread.title,
+      threadColor: thread.color,
+      threadStatus: thread.status,
+      summary: thread.summary,
+      plantedChapterId: plantedChapter?.id ?? '',
+      plantedChapterTitle: plantedChapter?.title ?? '',
+      plantedSceneId: earliestPlant.milestone.sceneId,
+      plantedSceneTitle: plantedScene?.title ?? '',
+      chaptersElapsed: Math.max(0, idx - earliestPlant.chapterIdx),
+      latestKind: latestPrev.milestone.kind === 'plant' ? 'plant' : 'hint',
+      latestNote: latestPrev.milestone.note,
+      latestChapterTitle: latestChapter?.title ?? '',
+    });
+  }
+
+  openForeshadowings.sort((a, b) => b.chaptersElapsed - a.chaptersElapsed);
+
+  // ========== 2. 本章内（current）==========
+  const currentStateChanges: ChapterContinuityStateChangeItem[] = [];
+  for (const sid of currentSceneIds) {
+    const scene = sceneMap.get(sid);
+    if (!scene) continue;
+    for (const sc of scene.stateChanges ?? []) {
+      const meta = getCharMeta(sc.characterId);
+      currentStateChanges.push({
+        changeId: sc.id,
+        sceneId: scene.id,
+        sceneTitle: scene.title,
+        characterId: sc.characterId,
+        characterName: meta.name,
+        characterColor: meta.color,
+        category: sc.category.trim() || '状态',
+        detail: sc.detail,
+      });
+    }
+  }
+
+  const currentForeshadowingMilestones: ChapterContinuityForeshadowingMilestone[] = [];
+  for (const thread of data.foreshadowings ?? []) {
+    for (const m of thread.milestones) {
+      if (!currentSceneIdSet.has(m.sceneId)) continue;
+      const scene = sceneMap.get(m.sceneId);
+      currentForeshadowingMilestones.push({
+        milestoneId: m.id,
+        threadId: thread.id,
+        threadTitle: thread.title,
+        threadColor: thread.color,
+        threadStatus: thread.status,
+        kind: m.kind,
+        sceneId: m.sceneId,
+        sceneTitle: scene?.title ?? '',
+        note: m.note,
+      });
+    }
+  }
+  currentForeshadowingMilestones.sort(
+    (a, b) =>
+      (currentSceneOrderMap.get(a.sceneId) ?? 9999) -
+      (currentSceneOrderMap.get(b.sceneId) ?? 9999)
+  );
+
+  const checkedBeatSet = new Set(currentChapter.checkedBeatKeys ?? []);
+  let totalBeats = 0;
+  let checkedBeats = 0;
+  for (const sid of currentSceneIds) {
+    const scene = sceneMap.get(sid);
+    if (!scene) continue;
+    for (let bIdx = 0; bIdx < scene.beats.length; bIdx += 1) {
+      totalBeats += 1;
+      if (checkedBeatSet.has(`${sid}::${bIdx}`)) {
+        checkedBeats += 1;
+      }
+    }
+  }
+  const beatProgress: ChapterContinuityBeatProgress = {
+    checked: checkedBeats,
+    total: totalBeats,
+    percent: totalBeats > 0 ? Math.round((checkedBeats / totalBeats) * 100) : 0,
+  };
+
+  // ========== 3. 下一阶段预告（next）==========
+  let next: ChapterContinuityNext | null = null;
+  if (nextChapter) {
+    const lastCurrentSceneId = currentSceneIds[currentSceneIds.length - 1];
+    const transitionOut =
+      (lastCurrentSceneId
+        ? currentChapter.sceneDirectives?.[lastCurrentSceneId]?.transitionOut?.trim()
+        : '') || '';
+
+    const nextScenes: ChapterContinuityNextSceneSummary[] = [];
+    const upcomingStateChanges: ChapterContinuityUpcomingStateChange[] = [];
+
+    for (const sid of nextSceneIds) {
+      const scene = sceneMap.get(sid);
+      if (!scene) continue;
+      nextScenes.push({
+        id: scene.id,
+        title: scene.title,
+        timeLabel: scene.timeLabel,
+        summary: scene.summary,
+        firstBeat: scene.beats.find((b) => b.trim().length > 0)?.trim() ?? '',
+        beatCount: scene.beats.length,
+        characterIds: [...scene.characterIds],
+      });
+
+      for (const sc of scene.stateChanges ?? []) {
+        const meta = getCharMeta(sc.characterId);
+        upcomingStateChanges.push({
+          changeId: sc.id,
+          sceneId: scene.id,
+          sceneTitle: scene.title,
+          characterId: sc.characterId,
+          characterName: meta.name,
+          characterColor: meta.color,
+          category: sc.category.trim() || '状态',
+          detail: sc.detail,
+          isCurrentChapterChar: currentInvolvedCharSet.has(sc.characterId),
+        });
+      }
+    }
+
+    // 优先展示本章出场人物在下一章的状态变动，组内维持场景顺序
+    upcomingStateChanges.sort((a, b) => {
+      if (a.isCurrentChapterChar !== b.isCurrentChapterChar) {
+        return a.isCurrentChapterChar ? -1 : 1;
+      }
+      return (
+        (nextSceneOrderMap.get(a.sceneId) ?? 9999) -
+        (nextSceneOrderMap.get(b.sceneId) ?? 9999)
+      );
+    });
+
+    const upcomingForeshadowings: ChapterContinuityForeshadowingMilestone[] = [];
+    for (const thread of data.foreshadowings ?? []) {
+      if (thread.status === 'dropped') continue;
+      for (const m of thread.milestones) {
+        if (!nextSceneIdSet.has(m.sceneId)) continue;
+        const scene = sceneMap.get(m.sceneId);
+        upcomingForeshadowings.push({
+          milestoneId: m.id,
+          threadId: thread.id,
+          threadTitle: thread.title,
+          threadColor: thread.color,
+          threadStatus: thread.status,
+          kind: m.kind,
+          sceneId: m.sceneId,
+          sceneTitle: scene?.title ?? '',
+          note: m.note,
+        });
+      }
+    }
+    upcomingForeshadowings.sort((a, b) => {
+      const pDiff = UPCOMING_FORE_PRIORITY[a.kind] - UPCOMING_FORE_PRIORITY[b.kind];
+      if (pDiff !== 0) return pDiff;
+      return (
+        (nextSceneOrderMap.get(a.sceneId) ?? 9999) -
+        (nextSceneOrderMap.get(b.sceneId) ?? 9999)
+      );
+    });
+
+    // 计算角色新登场（debut）与久别回归（return）
+    const lastSeenChapterIdxMap = new Map<string, number>();
+    for (let cIdx = 0; cIdx <= idx; cIdx += 1) {
+      const ch = sortedChapters[cIdx];
+      for (const sid of ch.sceneIds) {
+        const scene = sceneMap.get(sid);
+        if (!scene) continue;
+        for (const cid of scene.characterIds) {
+          lastSeenChapterIdxMap.set(cid, cIdx);
+        }
+      }
+    }
+
+    const characterMovements: ChapterContinuityCharacterMovement[] = [];
+    for (const cid of nextAppearingIds) {
+      const lastSeenIdx = lastSeenChapterIdxMap.get(cid);
+      const meta = getCharMeta(cid);
+      if (lastSeenIdx === undefined) {
+        characterMovements.push({
+          characterId: cid,
+          characterName: meta.name,
+          characterColor: meta.color,
+          characterRole: meta.role,
+          kind: 'debut',
+        });
+      } else if (lastSeenIdx < idx) {
+        characterMovements.push({
+          characterId: cid,
+          characterName: meta.name,
+          characterColor: meta.color,
+          characterRole: meta.role,
+          kind: 'return',
+          gapChapters: idx - lastSeenIdx,
+          lastSeenChapterTitle: sortedChapters[lastSeenIdx]?.title ?? '',
+        });
+      }
+    }
+
+    next = {
+      chapterId: nextChapter.id,
+      chapterTitle: nextChapter.title,
+      notes: nextChapter.notes,
+      hook: nextChapter.hook ?? '',
+      transitionOut,
+      scenes: nextScenes,
+      upcomingStateChanges,
+      upcomingForeshadowings,
+      characterMovements,
+    };
+  }
+
+  return {
+    chapterId: currentChapter.id,
+    chapterIndex: idx,
+    totalChapters: sortedChapters.length,
+    prevSceneIds,
+    currentSceneIds,
+    nextSceneIds,
+    before: {
+      characterStates: beforeCharacterStates,
+      openForeshadowings,
+    },
+    current: {
+      stateChanges: currentStateChanges,
+      foreshadowingMilestones: currentForeshadowingMilestones,
+      beatProgress,
+      appearingCharacterIds: currentAppearingIds,
+    },
+    next,
+  };
+}
+
+// ============================================================================
+// 全书统计看板纯聚合引擎（Book Dashboard Stats）
+// ============================================================================
+
+const DEFAULT_DASHBOARD_CHAPTER_TARGET = 3000;
+const UNASSIGNED_ACT_COLOR = '#64748b';
+
+export interface DashboardActChapterItem {
+  chapterId: string;
+  title: string;
+  order: number;
+  actId: string | null;
+  actName: string;
+  status: PlotStatus;
+  wordCount: number;
+  targetWords: number;
+  targetPercent: number;
+  sceneCount: number;
+  checkedBeats: number;
+  totalBeats: number;
+  hasLinkedNote: boolean;
+}
+
+export interface DashboardActProgress {
+  actId: string | null; // null 表示「未分卷」
+  actName: string;
+  timeframe: string;
+  color: string;
+  chapterCount: number;
+  writtenChaptersCount: number;
+  totalWords: number;
+  totalTargetWords: number;
+  targetPercent: number;
+  sceneCount: number;
+  lockedSceneCount: number;
+  sceneCompletionPercent: number;
+  checkedBeats: number;
+  totalBeats: number;
+  beatPercent: number;
+  chapters: DashboardActChapterItem[];
+}
+
+export interface DashboardCharacterRankItem {
+  characterId: string;
+  name: string;
+  role: string;
+  color: string;
+  appearances: number;
+  trailingGapActs: number;
+  isMissingLong: boolean;
+}
+
+export interface DashboardForeshadowingAlertItem {
+  threadId: string;
+  title: string;
+  color: string;
+  status: ForeshadowingStatus;
+  warnings: string[];
+  isUnresolved: boolean;
+}
+
+export interface DashboardAttentionChapterItem {
+  chapterId: string;
+  title: string;
+  order: number;
+  actName: string;
+  status: PlotStatus;
+  wordCount: number;
+  targetWords: number;
+  targetPercent: number;
+  reason: 'in-progress' | 'empty' | 'below-target';
+}
+
+export interface BookDashboardStats {
+  // 1. 全书字数与目标进度
+  totalWords: number;
+  totalTargetWords: number;
+  writtenChaptersCount: number;
+  totalChaptersCount: number;
+  overallTargetPercent: number;
+  avgWordsPerWrittenChapter: number;
+  chaptersStatusCounts: Record<PlotStatus, number>;
+
+  // 2. 各卷进度分布（复用 resolveChapterActId，含「未分卷」若存在）
+  actsProgress: DashboardActProgress[];
+
+  // 3. 大纲与结构健康度
+  sceneStatusCounts: Record<PlotStatus, number>;
+  totalScenesCount: number;
+  lockedScenesCount: number;
+  unchapteredScenesCount: number;
+  unplacedMatrixScenesCount: number;
+  checkedBeats: number;
+  totalBeats: number;
+  beatCompletionPercent: number;
+  topCharacters: DashboardCharacterRankItem[];
+  missingLongCharacters: DashboardCharacterRankItem[];
+  foreshadowingStats: ForeshadowingStats;
+  foreshadowingAlerts: DashboardForeshadowingAlertItem[];
+  attentionChapters: DashboardAttentionChapterItem[];
+  allChaptersProgress: DashboardActChapterItem[];
+
+  // 4. 码字趋势与打卡
+  todayKey: string;
+  dailyGoal: number;
+  todayNetWords: number;
+  todayActiveMs: number;
+  todayPeakSpeedPerHour: number;
+  todayGoalPercent: number;
+  last7DaysTotalWords: number;
+  last7DaysAvgWords: number;
+  last30DaysTotalWords: number;
+  last30DaysAvgWords: number;
+  currentStreak: number;
+  longestStreak: number;
+  trend14Days: DailyTrendPoint[];
+  trend30Days: DailyTrendPoint[];
+
+  // 5. 全局资产数量
+  assetCounts: {
+    characters: number;
+    relations: number;
+    worldEntries: number;
+    foreshadowings: number;
+    scenes: number;
+    chapters: number;
+  };
+}
+
+function readChapterWordCount(
+  chapterWordMap: ReadonlyMap<string, number> | Record<string, number> | null | undefined,
+  chapterId: string
+): number {
+  if (!chapterWordMap) return 0;
+  const raw =
+    chapterWordMap instanceof Map
+      ? chapterWordMap.get(chapterId)
+      : (chapterWordMap as Record<string, number>)[chapterId];
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.floor(raw);
+}
+
+/**
+ * 一次性纯聚合全书统计看板所需的全部结构化数据（字数、各卷进度、大纲健康度、伏笔与角色预警、码字趋势与打卡）。
+ */
+export function computeBookDashboardStats(
+  data: NovelData,
+  chapterWordMap: ReadonlyMap<string, number> | Record<string, number>,
+  writingHistory: readonly WritingDailyLogEntry[],
+  dailyGoal: number,
+  todayKey?: string
+): BookDashboardStats {
+  const index = getStoryAnalyticsIndex(data);
+  const { sortedActs, actIdSet, actNameMap, sceneMap } = index;
+  const sortedChapters = [...(data.chapters ?? [])].sort((a, b) => a.order - b.order);
+
+  // 收集全书已勾选桥段键（任一包含该场景的章节勾选即视为完成，避免重复计数）
+  const globalCheckedBeatKeys = new Set<string>();
+  const chapterAssignedSceneIds = new Set<string>();
+
+  const chaptersStatusCounts: Record<PlotStatus, number> = {
+    idea: 0,
+    draft: 0,
+    locked: 0,
+    cut: 0,
+  };
+
+  let totalWords = 0;
+  let totalTargetWords = 0;
+  let writtenChaptersCount = 0;
+
+  const chaptersByActKey = new Map<string, DashboardActChapterItem[]>();
+  const allChaptersProgress: DashboardActChapterItem[] = [];
+
+  for (const ch of sortedChapters) {
+    const status: PlotStatus =
+      ch.status === 'idea' || ch.status === 'draft' || ch.status === 'locked' || ch.status === 'cut'
+        ? ch.status
+        : 'draft';
+    chaptersStatusCounts[status] += 1;
+
+    const wordCount = readChapterWordCount(chapterWordMap, ch.id);
+    const targetWords =
+      typeof ch.targetWords === 'number' && Number.isFinite(ch.targetWords) && ch.targetWords > 0
+        ? Math.floor(ch.targetWords)
+        : DEFAULT_DASHBOARD_CHAPTER_TARGET;
+    const targetPercent = targetWords > 0 ? Math.round((wordCount / targetWords) * 100) : 0;
+
+    totalWords += wordCount;
+    totalTargetWords += targetWords;
+    if (wordCount > 0) writtenChaptersCount += 1;
+
+    const checkedSet = new Set(ch.checkedBeatKeys ?? []);
+    const uniqueSceneIds = dedupeExistingSceneIds(ch.sceneIds, sceneMap);
+    let chTotalBeats = 0;
+    let chCheckedBeats = 0;
+    for (const sid of uniqueSceneIds) {
+      chapterAssignedSceneIds.add(sid);
+      const scene = sceneMap.get(sid);
+      if (!scene) continue;
+      for (let bIdx = 0; bIdx < scene.beats.length; bIdx += 1) {
+        chTotalBeats += 1;
+        const beatKey = `${sid}::${bIdx}`;
+        if (checkedSet.has(beatKey)) {
+          chCheckedBeats += 1;
+          globalCheckedBeatKeys.add(beatKey);
+        }
+      }
+    }
+
+    const resolvedActId = resolveChapterActId(ch, data);
+    const actName = resolvedActId ? (actNameMap.get(resolvedActId) ?? '未分卷') : '未分卷';
+
+    const item: DashboardActChapterItem = {
+      chapterId: ch.id,
+      title: ch.title,
+      order: ch.order,
+      actId: resolvedActId,
+      actName,
+      status,
+      wordCount,
+      targetWords,
+      targetPercent,
+      sceneCount: uniqueSceneIds.length,
+      checkedBeats: chCheckedBeats,
+      totalBeats: chTotalBeats,
+      hasLinkedNote: Boolean(ch.linkedNotePath?.trim()),
+    };
+
+    allChaptersProgress.push(item);
+    const actBucketKey = resolvedActId ?? '__unassigned__';
+    let list = chaptersByActKey.get(actBucketKey);
+    if (!list) {
+      list = [];
+      chaptersByActKey.set(actBucketKey, list);
+    }
+    list.push(item);
+  }
+
+  // 场景状态与全局桥段统计
+  const sceneStatusCounts: Record<PlotStatus, number> = {
+    idea: 0,
+    draft: 0,
+    locked: 0,
+    cut: 0,
+  };
+  let unchapteredScenesCount = 0;
+  let unplacedMatrixScenesCount = 0;
+  let globalTotalBeats = 0;
+  let globalCheckedBeats = 0;
+
+  const scenesByActKey = new Map<string, PlotCard[]>();
+  for (const scene of data.plotCards) {
+    const status: PlotStatus =
+      scene.status === 'idea' ||
+      scene.status === 'draft' ||
+      scene.status === 'locked' ||
+      scene.status === 'cut'
+        ? scene.status
+        : 'idea';
+    sceneStatusCounts[status] += 1;
+
+    if (!chapterAssignedSceneIds.has(scene.id)) {
+      unchapteredScenesCount += 1;
+    }
+    if (isSceneUnassigned(scene, data)) {
+      unplacedMatrixScenesCount += 1;
+    }
+
+    for (let bIdx = 0; bIdx < scene.beats.length; bIdx += 1) {
+      globalTotalBeats += 1;
+      if (globalCheckedBeatKeys.has(`${scene.id}::${bIdx}`)) {
+        globalCheckedBeats += 1;
+      }
+    }
+
+    const actBucketKey = scene.actId && actIdSet.has(scene.actId) ? scene.actId : '__unassigned__';
+    let scList = scenesByActKey.get(actBucketKey);
+    if (!scList) {
+      scList = [];
+      scenesByActKey.set(actBucketKey, scList);
+    }
+    scList.push(scene);
+  }
+
+  // 聚合各卷进度分布
+  const buildActProgress = (
+    actId: string | null,
+    actName: string,
+    timeframe: string,
+    color: string
+  ): DashboardActProgress => {
+    const key = actId ?? '__unassigned__';
+    const actChapters = chaptersByActKey.get(key) ?? [];
+    const actScenes = scenesByActKey.get(key) ?? [];
+
+    let actWords = 0;
+    let actTargetWords = 0;
+    let actWrittenChapters = 0;
+    for (const ch of actChapters) {
+      actWords += ch.wordCount;
+      actTargetWords += ch.targetWords;
+      if (ch.wordCount > 0) actWrittenChapters += 1;
+    }
+
+    let lockedSceneCount = 0;
+    let actTotalBeats = 0;
+    let actCheckedBeats = 0;
+    for (const sc of actScenes) {
+      if (sc.status === 'locked') lockedSceneCount += 1;
+      for (let bIdx = 0; bIdx < sc.beats.length; bIdx += 1) {
+        actTotalBeats += 1;
+        if (globalCheckedBeatKeys.has(`${sc.id}::${bIdx}`)) {
+          actCheckedBeats += 1;
+        }
+      }
+    }
+
+    return {
+      actId,
+      actName,
+      timeframe,
+      color,
+      chapterCount: actChapters.length,
+      writtenChaptersCount: actWrittenChapters,
+      totalWords: actWords,
+      totalTargetWords: actTargetWords,
+      targetPercent: actTargetWords > 0 ? Math.round((actWords / actTargetWords) * 100) : 0,
+      sceneCount: actScenes.length,
+      lockedSceneCount,
+      sceneCompletionPercent:
+        actScenes.length > 0 ? Math.round((lockedSceneCount / actScenes.length) * 100) : 0,
+      checkedBeats: actCheckedBeats,
+      totalBeats: actTotalBeats,
+      beatPercent: actTotalBeats > 0 ? Math.round((actCheckedBeats / actTotalBeats) * 100) : 0,
+      chapters: actChapters,
+    };
+  };
+
+  const actsProgress: DashboardActProgress[] = sortedActs.map((act, idx) =>
+    buildActProgress(
+      act.id,
+      act.name,
+      act.timeframe,
+      TRACK_COLORS[idx % TRACK_COLORS.length]
+    )
+  );
+
+  const hasUnassignedChapters = (chaptersByActKey.get('__unassigned__')?.length ?? 0) > 0;
+  const hasUnassignedScenes = (scenesByActKey.get('__unassigned__')?.length ?? 0) > 0;
+  if (hasUnassignedChapters || hasUnassignedScenes) {
+    actsProgress.push(buildActProgress(null, '未分卷', '', UNASSIGNED_ACT_COLOR));
+  }
+
+  // 角色出场 TOP 与长期掉线预警（复用 charPresenceSummaryMap）
+  const characterItems: DashboardCharacterRankItem[] = data.characters.map((ch) => {
+    const summary = index.charPresenceSummaryMap.get(ch.id) ?? index.emptyPresenceSummary;
+    const appearances = index.charAppearanceCountMap.get(ch.id) ?? summary.totalAppearances;
+    return {
+      characterId: ch.id,
+      name: ch.name,
+      role: ch.role,
+      color: ch.color || '#64748b',
+      appearances,
+      trailingGapActs: summary.trailingGapActs,
+      isMissingLong: summary.isMissingLong,
+    };
+  });
+
+  const topCharacters = [...characterItems]
+    .sort((a, b) => {
+      if (b.appearances !== a.appearances) return b.appearances - a.appearances;
+      return a.name.localeCompare(b.name, 'zh-CN');
+    })
+    .slice(0, 8);
+
+  const missingLongCharacters = characterItems
+    .filter((c) => c.isMissingLong)
+    .sort((a, b) => {
+      if (b.trailingGapActs !== a.trailingGapActs) {
+        return b.trailingGapActs - a.trailingGapActs;
+      }
+      return b.appearances - a.appearances;
+    });
+
+  // 伏笔统计与异常清单（复用 computeForeshadowingStats 与 foreshadowingAnalysisMap）
+  const foreshadowingStats = computeForeshadowingStats(data);
+  const foreshadowingAlerts: DashboardForeshadowingAlertItem[] = [];
+  for (const thread of data.foreshadowings ?? []) {
+    const health = index.foreshadowingAnalysisMap.get(thread.id);
+    if (!health || health.warnings.length === 0) continue;
+    foreshadowingAlerts.push({
+      threadId: thread.id,
+      title: thread.title,
+      color: thread.color || '#B84333',
+      status: thread.status,
+      warnings: health.warnings,
+      isUnresolved: health.isUnresolved,
+    });
+  }
+
+  // 待推进 / 低字数 / 空正文重点章节清单
+  const attentionPriority: Record<DashboardAttentionChapterItem['reason'], number> = {
+    'in-progress': 0,
+    empty: 1,
+    'below-target': 2,
+  };
+  const attentionChapters: DashboardAttentionChapterItem[] = [];
+  for (const ch of allChaptersProgress) {
+    if (ch.status === 'cut') continue;
+    let reason: DashboardAttentionChapterItem['reason'] | null = null;
+    if (ch.wordCount > 0 && ch.wordCount < ch.targetWords && ch.status !== 'locked') {
+      reason = 'in-progress';
+    } else if (ch.wordCount === 0 && ch.status !== 'locked') {
+      reason = 'empty';
+    } else if (ch.wordCount < ch.targetWords && ch.status === 'locked') {
+      reason = 'below-target';
+    }
+    if (reason) {
+      attentionChapters.push({
+        chapterId: ch.chapterId,
+        title: ch.title,
+        order: ch.order,
+        actName: ch.actName,
+        status: ch.status,
+        wordCount: ch.wordCount,
+        targetWords: ch.targetWords,
+        targetPercent: ch.targetPercent,
+        reason,
+      });
+    }
+  }
+  attentionChapters.sort((a, b) => {
+    const pDiff = attentionPriority[a.reason] - attentionPriority[b.reason];
+    if (pDiff !== 0) return pDiff;
+    return a.order - b.order;
+  });
+
+  // 码字趋势与连续打卡
+  const effectiveTodayKey = todayKey || getLocalDateKey();
+  const effectiveDailyGoal =
+    typeof dailyGoal === 'number' && Number.isFinite(dailyGoal) && dailyGoal > 0
+      ? Math.floor(dailyGoal)
+      : 4000;
+  const trend30Days = buildDailyTrendSeries(
+    writingHistory,
+    30,
+    effectiveTodayKey,
+    effectiveDailyGoal
+  );
+  const trend14Days = trend30Days.slice(-14);
+  const last7Days = trend30Days.slice(-7);
+  const todayPoint = trend30Days[trend30Days.length - 1];
+
+  const last7DaysTotalWords = last7Days.reduce((sum, p) => sum + p.netWords, 0);
+  const last30DaysTotalWords = trend30Days.reduce((sum, p) => sum + p.netWords, 0);
+  const streak = computeWritingStreak(writingHistory, effectiveTodayKey, 1);
+
+  const todayNetWords = todayPoint?.netWords ?? 0;
+  const todayActiveMs = todayPoint?.activeMs ?? 0;
+  const todayPeakSpeedPerHour = todayPoint?.peakSpeedPerHour ?? 0;
+
+  return {
+    totalWords,
+    totalTargetWords,
+    writtenChaptersCount,
+    totalChaptersCount: sortedChapters.length,
+    overallTargetPercent:
+      totalTargetWords > 0 ? Math.round((totalWords / totalTargetWords) * 100) : 0,
+    avgWordsPerWrittenChapter:
+      writtenChaptersCount > 0 ? Math.round(totalWords / writtenChaptersCount) : 0,
+    chaptersStatusCounts,
+
+    actsProgress,
+
+    sceneStatusCounts,
+    totalScenesCount: data.plotCards.length,
+    lockedScenesCount: sceneStatusCounts.locked,
+    unchapteredScenesCount,
+    unplacedMatrixScenesCount,
+    checkedBeats: globalCheckedBeats,
+    totalBeats: globalTotalBeats,
+    beatCompletionPercent:
+      globalTotalBeats > 0 ? Math.round((globalCheckedBeats / globalTotalBeats) * 100) : 0,
+    topCharacters,
+    missingLongCharacters,
+    foreshadowingStats,
+    foreshadowingAlerts,
+    attentionChapters,
+    allChaptersProgress,
+
+    todayKey: effectiveTodayKey,
+    dailyGoal: effectiveDailyGoal,
+    todayNetWords,
+    todayActiveMs,
+    todayPeakSpeedPerHour,
+    todayGoalPercent:
+      effectiveDailyGoal > 0 ? Math.round((todayNetWords / effectiveDailyGoal) * 100) : 0,
+    last7DaysTotalWords,
+    last7DaysAvgWords: Math.round(last7DaysTotalWords / 7),
+    last30DaysTotalWords,
+    last30DaysAvgWords: Math.round(last30DaysTotalWords / 30),
+    currentStreak: streak.currentStreak,
+    longestStreak: streak.longestStreak,
+    trend14Days,
+    trend30Days,
+
+    assetCounts: {
+      characters: data.characters.length,
+      relations: data.relations.length,
+      worldEntries: data.worldEntries.length,
+      foreshadowings: (data.foreshadowings ?? []).length,
+      scenes: data.plotCards.length,
+      chapters: sortedChapters.length,
+    },
+  };
 }

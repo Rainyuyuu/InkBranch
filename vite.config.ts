@@ -25,6 +25,12 @@ export default defineConfig({
             return 'views-writing';
           }
           if (
+            id.includes('/src/components/chapters/') ||
+            id.includes('/src/components/ChaptersView.tsx')
+          ) {
+            return 'views-chapters';
+          }
+          if (
             id.includes('/src/components/canvas/') ||
             id.includes('/src/components/characters/') ||
             id.includes('/src/components/scene-workbench/') ||

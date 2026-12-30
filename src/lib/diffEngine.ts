@@ -18,25 +18,97 @@ export interface FieldChange {
   after: string;
 }
 
+export type ChapterManuscriptRelation =
+  | 'shared'        // 两分支绑定同一 linkedNotePath
+  | 'diverged'      // 两分支绑定不同的 linkedNotePath（已派生独立稿）
+  | 'added-only'    // 仅目标/新侧绑定了正文
+  | 'removed-only'  // 仅基准/旧侧绑定了正文
+  | 'unbound';      // 两侧均未绑定外部正文
+
+export interface ChapterManuscriptDiffMeta {
+  relation: ChapterManuscriptRelation;
+  fromPath?: string;
+  toPath?: string;
+  fromGitId?: string;
+  toGitId?: string;
+}
+
+export interface EntityModifiedItem<T> {
+  id: string;
+  before: T;
+  after: T;
+  changes: FieldChange[];
+}
+
+export interface ChapterModifiedItem extends EntityModifiedItem<Chapter> {
+  chapterManuscriptMeta: ChapterManuscriptDiffMeta;
+}
+
 export interface EntityDiff<T> {
   added: T[];
   removed: T[];
-  modified: {
-    id: string;
-    before: T;
-    after: T;
-    changes: FieldChange[];
-  }[];
+  modified: EntityModifiedItem<T>[];
+}
+
+export interface ChapterEntityDiff {
+  added: Chapter[];
+  removed: Chapter[];
+  modified: ChapterModifiedItem[];
+  manuscriptMetaById: Record<string, ChapterManuscriptDiffMeta>;
 }
 
 export interface SemanticNovelDiff {
   plotCards: EntityDiff<PlotCard>;
-  chapters: EntityDiff<Chapter>;
+  chapters: ChapterEntityDiff;
   characters: EntityDiff<Character>;
   relations: EntityDiff<CharacterRelation>;
   worldEntries: EntityDiff<WorldEntry>;
   foreshadowings: EntityDiff<ForeshadowingThread>;
   totalChanges: number;
+}
+
+function normalizeManuscriptPath(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  return trimmed ? trimmed : undefined;
+}
+
+function resolveEffectiveGitId(ch: Chapter | null | undefined, hasPath: boolean): string | undefined {
+  if (!ch) return undefined;
+  const explicit = typeof ch.manuscriptGitId === 'string' ? ch.manuscriptGitId.trim() : '';
+  if (explicit) return explicit;
+  return hasPath ? ch.id : undefined;
+}
+
+export function computeChapterManuscriptMeta(
+  before: Chapter | null | undefined,
+  after: Chapter | null | undefined
+): ChapterManuscriptDiffMeta {
+  const fromPath = normalizeManuscriptPath(before?.linkedNotePath);
+  const toPath = normalizeManuscriptPath(after?.linkedNotePath);
+  const fromGitId = resolveEffectiveGitId(before, Boolean(fromPath));
+  const toGitId = resolveEffectiveGitId(after, Boolean(toPath));
+
+  let relation: ChapterManuscriptRelation;
+  if (!fromPath && !toPath) {
+    relation = 'unbound';
+  } else if (!fromPath && toPath) {
+    relation = 'added-only';
+  } else if (fromPath && !toPath) {
+    relation = 'removed-only';
+  } else if (fromPath === toPath) {
+    relation = 'shared';
+  } else {
+    relation = 'diverged';
+  }
+
+  return {
+    relation,
+    ...(fromPath ? { fromPath } : {}),
+    ...(toPath ? { toPath } : {}),
+    ...(fromGitId ? { fromGitId } : {}),
+    ...(toGitId ? { toGitId } : {}),
+  };
 }
 
 function diffFields<T extends object>(
@@ -268,13 +340,86 @@ export function computeSemanticDiff(
     return isEn ? `${snippet} (${count} chars)` : `${snippet}（共 ${count} 字）`;
   };
 
-  const chapDiff: EntityDiff<Chapter> = { added: [], removed: [], modified: [] };
+  const normalizeTargetWords = (raw: unknown): number | null => {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return Math.round(raw);
+    }
+    return null;
+  };
+
+  const resolveSceneTitle = (sid: string, preferred: Map<string, PlotCard>): string =>
+    preferred.get(sid)?.title ?? compPlotMap.get(sid)?.title ?? basePlotMap.get(sid)?.title ?? sid;
+
+  const formatSceneIdsDiff = (
+    beforeIds: string[],
+    afterIds: string[]
+  ): FieldChange | null => {
+    const sameOrder =
+      beforeIds.length === afterIds.length &&
+      beforeIds.every((id, idx) => id === afterIds[idx]);
+    if (sameOrder) return null;
+
+    const beforeSet = new Set(beforeIds);
+    const afterSet = new Set(afterIds);
+    const addedIds = afterIds.filter((id) => !beforeSet.has(id));
+    const removedIds = beforeIds.filter((id) => !afterSet.has(id));
+
+    const commonBefore = beforeIds.filter((id) => afterSet.has(id));
+    const commonAfter = afterIds.filter((id) => beforeSet.has(id));
+    const reordered =
+      commonBefore.length === commonAfter.length &&
+      commonBefore.some((id, idx) => id !== commonAfter[idx]);
+
+    const formatSequence = (ids: string[], preferred: Map<string, PlotCard>): string => {
+      if (ids.length === 0) return isEn ? '0 scenes (Empty)' : '0 场（空）';
+      const names = ids.map((id) => resolveSceneTitle(id, preferred)).join(' → ');
+      return isEn ? `${ids.length} scene(s): ${names}` : `${ids.length} 场：${names}`;
+    };
+
+    const beforeParts = [formatSequence(beforeIds, basePlotMap)];
+    if (removedIds.length > 0) {
+      const removedNames = removedIds
+        .map((id) => resolveSceneTitle(id, basePlotMap))
+        .join(isEn ? ', ' : '、');
+      beforeParts.push(isEn ? `Removed: ${removedNames}` : `移除：${removedNames}`);
+    }
+
+    const afterParts = [formatSequence(afterIds, compPlotMap)];
+    const afterDeltas: string[] = [];
+    if (addedIds.length > 0) {
+      const addedNames = addedIds
+        .map((id) => resolveSceneTitle(id, compPlotMap))
+        .join(isEn ? ', ' : '、');
+      afterDeltas.push(isEn ? `Added: ${addedNames}` : `新增：${addedNames}`);
+    }
+    if (reordered) {
+      afterDeltas.push(isEn ? 'Reordered' : '顺序重排');
+    }
+    if (afterDeltas.length > 0) {
+      afterParts.push(afterDeltas.join(listSep));
+    }
+
+    return {
+      field: 'sceneIds',
+      label: t('包含场景编排', 'Chapter scenes'),
+      before: beforeParts.join(isEn ? ' | ' : '｜'),
+      after: afterParts.join(isEn ? ' | ' : '｜'),
+    };
+  };
+
+  const chapDiff: ChapterEntityDiff = {
+    added: [],
+    removed: [],
+    modified: [],
+    manuscriptMetaById: {},
+  };
   const baseChapMap = new Map((base.chapters ?? []).map((c) => [c.id, c]));
   const compChapMap = new Map((compare.chapters ?? []).map((c) => [c.id, c]));
   for (const ch of compare.chapters ?? []) {
     const bch = baseChapMap.get(ch.id);
     if (!bch) {
       chapDiff.added.push(ch);
+      chapDiff.manuscriptMetaById[ch.id] = computeChapterManuscriptMeta(null, ch);
     } else {
       const changes = diffFields(
         bch,
@@ -286,20 +431,77 @@ export function computeSemanticDiff(
             label: t('状态', 'Status'),
             format: (v) => getPlotStatusLabel(String(v), locale),
           },
-          {
-            key: 'sceneIds',
-            label: t('包含场景数', 'Scene count'),
-            format: (v) => {
-              const count = Array.isArray(v) ? v.length : 0;
-              return isEn ? `${count} scene(s)` : `${count} 场`;
-            },
-          },
           { key: 'notes', label: t('备注', 'Notes') },
           { key: 'hook', label: t('补充备注', 'Additional notes') },
         ],
         emptyLabel,
         listSep
       );
+
+      const beforeActId = bch.actId?.trim() || '';
+      const afterActId = ch.actId?.trim() || '';
+      if (beforeActId !== afterActId) {
+        changes.push({
+          field: 'actId',
+          label: t('所属卷', 'Act'),
+          before: beforeActId
+            ? baseActName.get(beforeActId) ?? compActName.get(beforeActId) ?? beforeActId
+            : emptyLabel,
+          after: afterActId
+            ? compActName.get(afterActId) ?? baseActName.get(afterActId) ?? afterActId
+            : emptyLabel,
+        });
+      }
+
+      const beforeTarget = normalizeTargetWords(bch.targetWords);
+      const afterTarget = normalizeTargetWords(ch.targetWords);
+      if (beforeTarget !== afterTarget) {
+        changes.push({
+          field: 'targetWords',
+          label: t('目标字数', 'Target word count'),
+          before:
+            beforeTarget !== null
+              ? isEn
+                ? `${beforeTarget.toLocaleString()} words`
+                : `${beforeTarget.toLocaleString()} 字`
+              : emptyLabel,
+          after:
+            afterTarget !== null
+              ? isEn
+                ? `${afterTarget.toLocaleString()} words`
+                : `${afterTarget.toLocaleString()} 字`
+              : emptyLabel,
+        });
+      }
+
+      const sceneChange = formatSceneIdsDiff(bch.sceneIds ?? [], ch.sceneIds ?? []);
+      if (sceneChange) {
+        changes.push(sceneChange);
+      }
+
+      const beforePath = normalizeManuscriptPath(bch.linkedNotePath);
+      const afterPath = normalizeManuscriptPath(ch.linkedNotePath);
+      if (beforePath !== afterPath) {
+        changes.push({
+          field: 'linkedNotePath',
+          label: t('绑定正文路径', 'Linked manuscript path'),
+          before: beforePath ?? t('未绑定正文', 'Unbound'),
+          after: afterPath ?? t('未绑定正文', 'Unbound'),
+        });
+      }
+
+      const beforeExplicitGit = bch.manuscriptGitId?.trim() || '';
+      const afterExplicitGit = ch.manuscriptGitId?.trim() || '';
+      const beforeEffGit = beforeExplicitGit || bch.id;
+      const afterEffGit = afterExplicitGit || ch.id;
+      if (beforeEffGit !== afterEffGit) {
+        changes.push({
+          field: 'manuscriptGitId',
+          label: t('单章版本库', 'Chapter mini-Git repo'),
+          before: beforeExplicitGit || t(`默认（${bch.id}）`, `Default (${bch.id})`),
+          after: afterExplicitGit || t(`默认（${ch.id}）`, `Default (${ch.id})`),
+        });
+      }
 
       const beforeDirStr = formatDirectives(bch.sceneDirectives, basePlotMap);
       const afterDirStr = formatDirectives(ch.sceneDirectives, compPlotMap);
@@ -329,12 +531,23 @@ export function computeSemanticDiff(
       }
 
       if (changes.length > 0) {
-        chapDiff.modified.push({ id: ch.id, before: bch, after: ch, changes });
+        const chapterManuscriptMeta = computeChapterManuscriptMeta(bch, ch);
+        chapDiff.manuscriptMetaById[ch.id] = chapterManuscriptMeta;
+        chapDiff.modified.push({
+          id: ch.id,
+          before: bch,
+          after: ch,
+          changes,
+          chapterManuscriptMeta,
+        });
       }
     }
   }
   for (const bch of base.chapters ?? []) {
-    if (!compChapMap.has(bch.id)) chapDiff.removed.push(bch);
+    if (!compChapMap.has(bch.id)) {
+      chapDiff.removed.push(bch);
+      chapDiff.manuscriptMetaById[bch.id] = computeChapterManuscriptMeta(bch, null);
+    }
   }
 
   // Foreshadowings diff

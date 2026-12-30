@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { GripVertical, Inbox, Plus, X } from 'lucide-react';
+import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, PlotCard } from '../../types/novel';
+import { SceneHoverPreviewTrigger } from '../scenes/SceneHoverPreviewCard';
 
 export interface TimelineUnassignedDrawerProps {
   unassignedScenes: PlotCard[];
@@ -30,6 +32,14 @@ export const TimelineUnassignedDrawer: React.FC<TimelineUnassignedDrawerProps> =
   onCardContextMenu,
 }) => {
   const { tr } = useI18n();
+  const { repo, setInspector } = useNovel();
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const data = repo?.data;
+
+  const handleNavigateEntity = useCallback(
+    (target: { kind: 'character' | 'world'; id: string }) => setInspector(target),
+    [setInspector]
+  );
 
   return (
     <aside
@@ -93,52 +103,76 @@ export const TimelineUnassignedDrawer: React.FC<TimelineUnassignedDrawerProps> =
                 'Drag cards onto the grid to schedule · Click to open scene workbench'
               )}
             </div>
-            {unassignedScenes.map((sc) => (
-              <div
-                key={sc.id}
-                draggable
-                onDragStart={() => onDragStartCard(sc.id)}
-                onDragEnd={onDragEndCard}
-                onClick={() => onSelectCard(sc.id)}
-                onContextMenu={(e) => onCardContextMenu(e, sc)}
-                className="p-2.5 rounded-xl cursor-grab active:cursor-grabbing transition hover:border-[var(--accent-indigo)]"
-                style={{
-                  background: 'var(--bg-elevated)',
-                  border: '1px dashed var(--accent-amber)',
-                  boxShadow: 'var(--shadow-card)',
-                }}
-              >
-                <div className="flex items-center gap-1.5">
-                  <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-45" />
-                  <span className="text-xs font-semibold truncate">{sc.title}</span>
-                </div>
-                {sc.summary && (
-                  <p
-                    className="text-[11px] mt-1 line-clamp-2 leading-relaxed"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    {sc.summary}
-                  </p>
-                )}
-                {sc.characterIds.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {sc.characterIds.slice(0, 3).map((cid) => {
-                      const ch = charMap.get(cid);
-                      if (!ch) return null;
-                      return (
-                        <span key={cid} className="ink-dot-chip" style={COMPACT_CHIP_STYLE}>
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ background: ch.color }}
-                          />
-                          {ch.name}
-                        </span>
-                      );
-                    })}
+            {unassignedScenes.map((sc) => {
+              const cardNode = (
+                <div
+                  draggable
+                  onDragStart={() => {
+                    setDraggingId(sc.id);
+                    onDragStartCard(sc.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    onDragEndCard();
+                  }}
+                  onClick={() => onSelectCard(sc.id)}
+                  onContextMenu={(e) => onCardContextMenu(e, sc)}
+                  className="p-2.5 rounded-xl cursor-grab active:cursor-grabbing transition hover:border-[var(--accent-indigo)]"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: '1px dashed var(--accent-amber)',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-45" />
+                    <span className="text-xs font-semibold truncate">{sc.title}</span>
                   </div>
-                )}
-              </div>
-            ))}
+                  {sc.summary && (
+                    <p
+                      className="text-[11px] mt-1 line-clamp-2 leading-relaxed"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {sc.summary}
+                    </p>
+                  )}
+                  {sc.characterIds.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {sc.characterIds.slice(0, 3).map((cid) => {
+                        const ch = charMap.get(cid);
+                        if (!ch) return null;
+                        return (
+                          <span key={cid} className="ink-dot-chip" style={COMPACT_CHIP_STYLE}>
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ background: ch.color }}
+                            />
+                            {ch.name}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+
+              if (!data) {
+                return <React.Fragment key={sc.id}>{cardNode}</React.Fragment>;
+              }
+
+              return (
+                <SceneHoverPreviewTrigger
+                  key={sc.id}
+                  card={sc}
+                  data={data}
+                  disabled={draggingId === sc.id}
+                  onOpenScene={onSelectCard}
+                  onNavigateEntity={handleNavigateEntity}
+                >
+                  {cardNode}
+                </SceneHoverPreviewTrigger>
+              );
+            })}
           </>
         )}
       </div>

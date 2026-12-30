@@ -1,14 +1,38 @@
 import React from 'react';
 import { Link2, Trash2, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
-import type { PlotCard, PlotEdge, Point2D } from '../../types/novel';
+import type { PlotEdge, Point2D } from '../../types/novel';
 import { useContextMenu } from '../ContextMenu';
-import { CANVAS_WORLD_H, CANVAS_WORLD_W, computeSmartBezier } from './canvasGeometry';
+import {
+  CANVAS_WORLD_H,
+  CANVAS_WORLD_W,
+  EDGE_LABEL_HEIGHT,
+  EDGE_LABEL_MAX_W,
+  type RoutedEdgeLayout,
+} from './canvasGeometry';
+
+function resolveEdgeDimState(
+  edge: PlotEdge,
+  selectedEdgeId: string | null,
+  dimmedCardIds?: ReadonlySet<string>
+): { lineOpacity: number; labelOpacity: number; interactive: boolean } {
+  if (selectedEdgeId === edge.id) {
+    return { lineOpacity: 1, labelOpacity: 1, interactive: true };
+  }
+  const srcDimmed = dimmedCardIds?.has(edge.sourceId) ?? false;
+  const tgtDimmed = dimmedCardIds?.has(edge.targetId) ?? false;
+  if (!srcDimmed && !tgtDimmed) {
+    return { lineOpacity: 0.85, labelOpacity: 1, interactive: true };
+  }
+  if (srcDimmed && tgtDimmed) {
+    return { lineOpacity: 0.13, labelOpacity: 0.13, interactive: false };
+  }
+  return { lineOpacity: 0.3, labelOpacity: 0.34, interactive: true };
+}
 
 export interface CanvasEdgesLayerProps {
-  plotEdges: PlotEdge[];
-  cardMap: Map<string, PlotCard>;
-  getEffectiveCardPos: (card: PlotCard) => Point2D;
+  routedEdges: readonly RoutedEdgeLayout[];
+  dimmedCardIds?: ReadonlySet<string>;
   selectedEdgeId: string | null;
   onSelectEdge: (edgeId: string | null) => void;
   onDeleteEdge: (edgeId: string) => void;
@@ -18,14 +42,11 @@ export interface CanvasEdgesLayerProps {
   newEdgeColor: string;
   worldWidth?: number;
   worldHeight?: number;
-  /** Changes only while a card or frame is actively dragged so memoized SVG edges track live drag offsets */
-  dragRenderKey?: string | null;
 }
 
 const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
-  plotEdges,
-  cardMap,
-  getEffectiveCardPos,
+  routedEdges,
+  dimmedCardIds,
   selectedEdgeId,
   onSelectEdge,
   onDeleteEdge,
@@ -43,10 +64,10 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
     <svg
       width={worldWidth}
       height={worldHeight}
-      className="absolute inset-0 pointer-events-none overflow-visible"
+      className="absolute inset-0 pointer-events-none overflow-visible z-0"
     >
       <defs>
-        {plotEdges.map((edge) => {
+        {routedEdges.map(({ edge }) => {
           const color = edge.color || '#2B4C7E';
           return (
             <marker
@@ -76,29 +97,36 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
         </marker>
       </defs>
 
-      {plotEdges.map((edge) => {
-        const src = cardMap.get(edge.sourceId);
-        const dst = cardMap.get(edge.targetId);
-        if (!src || !dst) return null;
-
+      {routedEdges.map(({ edge, bezier }) => {
         const color = edge.color || '#2B4C7E';
-        const { pathD, midX, midY } = computeSmartBezier(
-          getEffectiveCardPos(src),
-          getEffectiveCardPos(dst)
-        );
         const isSel = selectedEdgeId === edge.id;
+        const { lineOpacity, interactive } = resolveEdgeDimState(
+          edge,
+          selectedEdgeId,
+          dimmedCardIds
+        );
 
         return (
           <g
             key={edge.id}
             data-canvas-edge="1"
-            className="pointer-events-auto cursor-pointer"
-            onPointerDown={(e) => e.stopPropagation()}
+            opacity={lineOpacity}
+            className={interactive ? 'cursor-pointer' : undefined}
+            style={{
+              pointerEvents: interactive ? 'auto' : 'none',
+              transition: 'opacity 160ms ease',
+            }}
+            onPointerDown={(e) => {
+              if (!interactive) return;
+              e.stopPropagation();
+            }}
             onClick={(e) => {
+              if (!interactive) return;
               e.stopPropagation();
               onSelectEdge(edge.id);
             }}
-            onContextMenu={(e) =>
+            onContextMenu={(e) => {
+              if (!interactive) return;
               openContextMenu(
                 e,
                 [
@@ -122,42 +150,18 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
                 edge.label
                   ? tr(`连线：${edge.label}`, `Link: ${edge.label}`)
                   : tr('场景连线', 'Scene connection')
-              )
-            }
+              );
+            }}
           >
-            <path d={pathD} fill="none" stroke="transparent" strokeWidth={16} />
+            <path d={bezier.pathD} fill="none" stroke="transparent" strokeWidth={16} />
             <path
-              d={pathD}
+              d={bezier.pathD}
               fill="none"
               stroke={color}
               strokeWidth={isSel ? 3.2 : 2}
               strokeDasharray={edge.dashed ? '6 4' : undefined}
               markerEnd={`url(#arrow-${edge.id})`}
-              opacity={isSel ? 1 : 0.85}
             />
-            {edge.label && (
-              <g transform={`translate(${midX}, ${midY})`}>
-                <rect
-                  x={-(edge.label.length * 6 + 10)}
-                  y={-10}
-                  width={edge.label.length * 12 + 20}
-                  height={20}
-                  rx={10}
-                  fill="var(--bg-elevated)"
-                  stroke={isSel ? color : 'var(--border-ink)'}
-                  strokeWidth={isSel ? 1.5 : 1}
-                />
-                <text
-                  textAnchor="middle"
-                  dy="3.5"
-                  fontSize="10.5"
-                  fill="var(--text-ink)"
-                  fontWeight="500"
-                >
-                  {edge.label}
-                </text>
-              </g>
-            )}
           </g>
         );
       })}
@@ -180,6 +184,114 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
 
 export const CanvasEdgesLayer = React.memo(CanvasEdgesLayerImpl);
 CanvasEdgesLayer.displayName = 'CanvasEdgesLayer';
+
+export interface CanvasEdgeLabelsLayerProps {
+  routedEdges: readonly RoutedEdgeLayout[];
+  dimmedCardIds?: ReadonlySet<string>;
+  selectedEdgeId: string | null;
+  onSelectEdge: (edgeId: string | null) => void;
+  onDeleteEdge: (edgeId: string) => void;
+}
+
+const CanvasEdgeLabelsLayerImpl: React.FC<CanvasEdgeLabelsLayerProps> = ({
+  routedEdges,
+  dimmedCardIds,
+  selectedEdgeId,
+  onSelectEdge,
+  onDeleteEdge,
+}) => {
+  const { tr } = useI18n();
+  const { openContextMenu } = useContextMenu();
+
+  return (
+    <div className="absolute inset-0 pointer-events-none z-30">
+      {routedEdges.map(({ edge, labelBox }) => {
+        if (!labelBox || !edge.label.trim()) return null;
+        const color = edge.color || '#2B4C7E';
+        const isSel = selectedEdgeId === edge.id;
+        const { labelOpacity, interactive } = resolveEdgeDimState(
+          edge,
+          selectedEdgeId,
+          dimmedCardIds
+        );
+
+        return (
+          <button
+            key={`label-${edge.id}`}
+            type="button"
+            data-canvas-edge="1"
+            onPointerDown={(e) => {
+              if (!interactive) return;
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              if (!interactive) return;
+              e.stopPropagation();
+              onSelectEdge(edge.id);
+            }}
+            onContextMenu={(e) => {
+              if (!interactive) return;
+              openContextMenu(
+                e,
+                [
+                  {
+                    label: tr('编辑连线文字与颜色', 'Edit label & color'),
+                    icon: <Link2 className="w-3.5 h-3.5" />,
+                    onClick: () => onSelectEdge(edge.id),
+                  },
+                  {
+                    label: tr('删除此连线', 'Delete connection'),
+                    danger: true,
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    onClick: () => {
+                      onDeleteEdge(edge.id);
+                      if (selectedEdgeId === edge.id) {
+                        onSelectEdge(null);
+                      }
+                    },
+                  },
+                ],
+                tr(`连线：${edge.label}`, `Link: ${edge.label}`)
+              );
+            }}
+            title={edge.label}
+            className="absolute inline-flex items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium select-none"
+            style={{
+              left: labelBox.cx,
+              top: labelBox.cy,
+              height: EDGE_LABEL_HEIGHT,
+              maxWidth: EDGE_LABEL_MAX_W,
+              transform: 'translate(-50%, -50%)',
+              opacity: labelOpacity,
+              pointerEvents: interactive ? 'auto' : 'none',
+              cursor: interactive ? 'pointer' : 'default',
+              transition: 'opacity 160ms ease, box-shadow 150ms ease, border-color 150ms ease',
+              background: isSel
+                ? 'var(--bg-elevated)'
+                : 'color-mix(in srgb, var(--bg-elevated) 92%, transparent)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              color: 'var(--text-ink)',
+              border: isSel ? `1.5px solid ${color}` : '1px solid var(--border-ink)',
+              boxShadow: isSel
+                ? `0 2px 10px color-mix(in srgb, ${color} 28%, transparent)`
+                : '0 1px 4px rgba(15, 23, 42, 0.08)',
+            }}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ background: color }}
+            />
+            <span className="truncate leading-none">{edge.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+export const CanvasEdgeLabelsLayer = React.memo(CanvasEdgeLabelsLayerImpl);
+CanvasEdgeLabelsLayer.displayName = 'CanvasEdgeLabelsLayer';
 
 export interface CanvasConnectBannerProps {
   sourceTitle: string;

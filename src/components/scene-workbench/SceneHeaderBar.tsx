@@ -6,23 +6,26 @@ import {
   Copy,
   FilePenLine,
   GitFork,
+  PenLine,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { getObsidianHost } from '../../lib/hostBridge';
 import { useI18n } from '../../store/SettingsContext';
-import type { PlotCard } from '../../types/novel';
+import type { Chapter, PlotCard } from '../../types/novel';
 
 export interface SceneHeaderBarProps {
   card: PlotCard;
   unassigned: boolean;
+  primaryChapter: Chapter | null;
   prevScene: PlotCard | null;
   nextScene: PlotCard | null;
   copied: boolean;
   onChangeTitle: (title: string) => void;
   onSelectScene: (sceneId: string) => void;
-  onOpenObsidianDraft: () => void;
+  onOpenInWriter: () => void;
+  onOpenLegacyObsidianNote?: () => void;
   onCopyOutline: () => void;
   onQuickCapture: () => void;
   onForkWhatIf: () => void;
@@ -33,12 +36,14 @@ export interface SceneHeaderBarProps {
 export const SceneHeaderBar: React.FC<SceneHeaderBarProps> = ({
   card,
   unassigned,
+  primaryChapter,
   prevScene,
   nextScene,
   copied,
   onChangeTitle,
   onSelectScene,
-  onOpenObsidianDraft,
+  onOpenInWriter,
+  onOpenLegacyObsidianNote,
   onCopyOutline,
   onQuickCapture,
   onForkWhatIf,
@@ -116,50 +121,62 @@ export const SceneHeaderBar: React.FC<SceneHeaderBarProps> = ({
           </button>
         </div>
 
-        {/* Obsidian Split-Pane Prose Writing Link */}
-        {hasObsidianHost && (
-          <button
-            type="button"
-            onClick={onOpenObsidianDraft}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition"
-            style={{
-              background: 'var(--accent-sage-soft)',
-              color: 'var(--accent-sage)',
-              border: '1px solid color-mix(in srgb, var(--accent-sage) 32%, transparent)',
-            }}
-            title={
-              card.linkedNotePath
-                ? tr(
-                    `在 Obsidian 右侧分屏打开：${card.linkedNotePath}`,
-                    `Open in Obsidian split pane: ${card.linkedNotePath}`
-                  )
-                : tr(
-                    '在 Obsidian 右侧分屏创建并打开对应正文 Markdown 笔记',
-                    'Create and open a prose Markdown note in Obsidian split pane'
-                  )
-            }
-          >
-            <FilePenLine className="w-3.5 h-3.5" />
-            {card.linkedNotePath
-              ? tr('分屏打开正文', 'Open prose split')
-              : tr('分屏写正文', 'Write prose split')}
-          </button>
-        )}
+        {/* Primary CTA: Open chapter in built-in Manuscript studio */}
+        <button
+          type="button"
+          onClick={onOpenInWriter}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-sm transition hover:opacity-90"
+          style={{ background: 'var(--accent-indigo)' }}
+          title={
+            primaryChapter
+              ? tr(
+                  `在插件内置写作工作台打开所属章节「${primaryChapter.title}」写正文`,
+                  `Open chapter "${primaryChapter.title}" in the built-in Manuscript studio`
+                )
+              : tr(
+                  '该场景尚未编入章节，请先在「章节」中编排后再写正文',
+                  'This scene is not in a chapter yet. Arrange it in Chapters before writing prose.'
+                )
+          }
+        >
+          <PenLine className="w-3.5 h-3.5" />
+          {primaryChapter?.linkedNotePath
+            ? tr('打开正文', 'Open prose')
+            : tr('去写正文', 'Write prose')}
+        </button>
 
-        {/* Primary CTA: Copy Clean Scene Brief for Writing App */}
+        {/* Secondary CTA: Copy Clean Scene Brief for Writing App */}
         <button
           type="button"
           onClick={onCopyOutline}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-sm transition"
-          style={{ background: copied ? 'var(--accent-sage)' : 'var(--accent-indigo)' }}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition"
+          style={{
+            background: copied ? 'var(--accent-sage-soft)' : 'var(--accent-indigo-soft)',
+            color: copied ? 'var(--accent-sage)' : 'var(--accent-indigo)',
+          }}
           title={tr(
             '复制整场细纲、关键桥段、出场人物当前状态与伏笔提醒，方便粘贴到外部写作软件对照码字',
             'Copy full scene brief, key beats, character states, and foreshadowing reminders for drafting'
           )}
         >
           {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          {copied ? tr('已复制细纲', 'Brief copied') : tr('复制细纲去写作', 'Copy brief')}
+          {copied ? tr('已复制细纲', 'Brief copied') : tr('复制细纲', 'Copy brief')}
         </button>
+
+        {hasObsidianHost && card.linkedNotePath && onOpenLegacyObsidianNote && (
+          <button
+            type="button"
+            onClick={onOpenLegacyObsidianNote}
+            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+            style={{ color: 'var(--text-faint)' }}
+            title={tr(
+              `打开历史关联的 Obsidian 场景笔记：${card.linkedNotePath}`,
+              `Open legacy linked Obsidian scene note: ${card.linkedNotePath}`
+            )}
+          >
+            <FilePenLine className="w-4 h-4" />
+          </button>
+        )}
 
         <button
           type="button"

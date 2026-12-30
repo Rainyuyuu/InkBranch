@@ -4,20 +4,30 @@ import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = process.cwd();
+const testsDir = path.join(root, 'tests');
+const testFiles = fs
+  .readdirSync(testsDir)
+  .filter((name) => name.endsWith('.test.ts'))
+  .sort()
+  .map((name) => path.join(testsDir, name));
+
 const tmpDir = path.join(root, '.tmp-test-run');
 fs.mkdirSync(tmpDir, { recursive: true });
-const outFile = path.join(tmpDir, 'core.test.cjs');
 
 try {
   await build({
-    entryPoints: [path.join(root, 'tests/core.test.ts')],
-    outfile: outFile,
+    entryPoints: testFiles,
+    outdir: tmpDir,
+    outExtension: { '.js': '.cjs' },
     bundle: true,
     platform: 'node',
     target: 'node20',
     format: 'cjs',
   });
-  execFileSync(process.execPath, ['--test', outFile], {
+  const outFiles = testFiles.map((file) =>
+    path.join(tmpDir, `${path.basename(file, '.ts')}.cjs`)
+  );
+  execFileSync(process.execPath, ['--test', ...outFiles], {
     stdio: 'inherit',
     cwd: root,
   });

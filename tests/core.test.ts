@@ -1208,7 +1208,13 @@ test('layoutDag, storyConstants, and bilingual computeSemanticDiff work accurate
   );
   assert.ok(
     enChapChanges.some(
-      (c) => c.field === 'sceneIds' && c.label === 'Scene count' && c.after === '1 scene(s)'
+      (c) =>
+        c.field === 'sceneIds' &&
+        c.label === 'Chapter scenes' &&
+        c.before === '0 scenes (Empty)' &&
+        c.after.includes('1 scene(s)') &&
+        c.after.includes('改写后的开篇') &&
+        c.after.includes('Added: 改写后的开篇')
     )
   );
   assert.ok(
@@ -1252,7 +1258,15 @@ test('layoutDag, storyConstants, and bilingual computeSemanticDiff work accurate
 
   const zhChapChanges = zhDiff.chapters.modified[0].changes;
   assert.ok(
-    zhChapChanges.some((c) => c.field === 'sceneIds' && c.label === '包含场景数' && c.after === '1 场')
+    zhChapChanges.some(
+      (c) =>
+        c.field === 'sceneIds' &&
+        c.label === '包含场景编排' &&
+        c.before === '0 场（空）' &&
+        c.after.includes('1 场') &&
+        c.after.includes('改写后的开篇') &&
+        c.after.includes('新增：改写后的开篇')
+    )
   );
   assert.ok(
     zhChapChanges.some(
@@ -2771,7 +2785,7 @@ test('ManuscriptMiniGit full lifecycle: lazy init, dedup commits, branching, per
   assert.deepEqual(mdFiles, [], `manuscript-git must never create .md files, found: ${mdFiles.join(', ')}`);
 });
 
-test('Chapter.manuscriptGitId: schema normalization, 3-way semantic merge preservation, and zero diff noise', () => {
+test('Chapter.manuscriptGitId: schema normalization, 3-way semantic merge preservation, and branch diff tracking', () => {
   const base = createSampleNovel('独立稿小Git挂载测试');
   base.chapters = [
     {
@@ -2851,12 +2865,31 @@ test('Chapter.manuscriptGitId: schema normalization, 3-way semantic merge preser
   );
   assert.equal(bothForkedPreferTheirs.merged.chapters?.[0].manuscriptGitId, 'chap-1-mgit-dark01');
 
-  // 4. computeSemanticDiff NEVER exposes internal manuscriptGitId as diff noise
+  // 4. computeSemanticDiff tracks manuscriptGitId & linkedNotePath changes with chapterManuscriptMeta
   const onlyGitIdChanged = clone(base);
   onlyGitIdChanged.chapters![0].manuscriptGitId = 'chap-1-mgit-isolated99';
-  const silentDiff = computeSemanticDiff(base, onlyGitIdChanged);
-  assert.equal(silentDiff.chapters.modified.length, 0);
-  assert.equal(silentDiff.totalChanges, 0);
+  const gitIdDiff = computeSemanticDiff(base, onlyGitIdChanged);
+  assert.equal(gitIdDiff.chapters.modified.length, 1);
+  assert.equal(gitIdDiff.totalChanges, 1);
+  assert.deepEqual(gitIdDiff.chapters.modified[0].changes, [
+    {
+      field: 'manuscriptGitId',
+      label: '单章版本库',
+      before: '默认（chap-1）',
+      after: 'chap-1-mgit-isolated99',
+    },
+  ]);
+  assert.deepEqual(gitIdDiff.chapters.modified[0].chapterManuscriptMeta, {
+    relation: 'shared',
+    fromPath: 'InkBranch/drafts/雾港.md',
+    toPath: 'InkBranch/drafts/雾港.md',
+    fromGitId: 'chap-1',
+    toGitId: 'chap-1-mgit-isolated99',
+  });
+  assert.deepEqual(
+    gitIdDiff.chapters.manuscriptMetaById['chap-1'],
+    gitIdDiff.chapters.modified[0].chapterManuscriptMeta
+  );
 
   const titleAndGitIdChanged = clone(onlyGitIdChanged);
   titleAndGitIdChanged.chapters![0].title = '第一章 · 雾港重逢';
@@ -2864,8 +2897,22 @@ test('Chapter.manuscriptGitId: schema normalization, 3-way semantic merge preser
   assert.equal(meaningfulDiff.chapters.modified.length, 1);
   assert.deepEqual(
     meaningfulDiff.chapters.modified[0].changes.map((c) => c.field),
-    ['title']
+    ['title', 'manuscriptGitId']
   );
+
+  const forkedDiff = computeSemanticDiff(base, theirsForked);
+  assert.equal(forkedDiff.chapters.modified.length, 1);
+  assert.deepEqual(
+    forkedDiff.chapters.modified[0].changes.map((c) => c.field),
+    ['linkedNotePath', 'manuscriptGitId']
+  );
+  assert.deepEqual(forkedDiff.chapters.modified[0].chapterManuscriptMeta, {
+    relation: 'diverged',
+    fromPath: 'InkBranch/drafts/雾港.md',
+    toPath: 'InkBranch/drafts/雾港-alt-dark.md',
+    fromGitId: 'chap-1',
+    toGitId: 'chap-1-mgit-dark01',
+  });
 });
 
 test('Trash plot card extract, orphan cleanup, full relationship restore, and duplicate/replace conflict strategies', () => {

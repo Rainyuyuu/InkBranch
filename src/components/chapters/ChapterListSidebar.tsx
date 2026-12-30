@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,15 +16,18 @@ import {
   X,
 } from 'lucide-react';
 import { getObsidianHost } from '../../lib/hostBridge';
-import { countManuscriptWords } from '../../lib/storyAnalytics';
-import { PLOT_STATUS_LIST, PLOT_STATUS_MAP } from '../../lib/storyConstants';
+import { countManuscriptWords, resolveChapterActId } from '../../lib/storyAnalytics';
+import { PLOT_STATUS_LIST, PLOT_STATUS_MAP, TRACK_COLORS } from '../../lib/storyConstants';
+import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type {
   Chapter,
   Character,
   InspectorTarget,
+  NovelData,
   PlotCard,
   PlotStatus,
+  TimelineAct,
   TimelineTrack,
 } from '../../types/novel';
 import { useConfirm } from '../ConfirmDialog';
@@ -46,8 +49,11 @@ export type ChapterDropIndicator = {
 } | null;
 
 const CHAPTER_PAGE_SIZE = 60;
+const ACT_FILTER_ALL = 'all';
+const ACT_FILTER_UNASSIGNED = '__unassigned__';
 
 interface ChapterListSidebarProps {
+  data?: NovelData;
   mobileVisible?: boolean;
   chapters: Chapter[];
   targetChapter: Chapter | null;
@@ -92,6 +98,7 @@ interface ChapterListSidebarProps {
 }
 
 export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
+  data,
   mobileVisible = true,
   chapters,
   targetChapter,
@@ -128,34 +135,114 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
 }) => {
   const confirm = useConfirm();
   const { tr } = useI18n();
+  const { repo } = useNovel();
   const { openContextMenu } = useContextMenu();
   const hasObsidianHost = Boolean(getObsidianHost());
   const [visibleCount, setVisibleCount] = useState(CHAPTER_PAGE_SIZE);
+  const [actFilter, setActFilter] = useState<string>(ACT_FILTER_ALL);
 
-  const selectedChapIdx = useMemo(
-    () => (targetChapter ? chapters.findIndex((c) => c.id === targetChapter.id) : -1),
-    [chapters, targetChapter]
+  const novelData = data ?? repo?.data ?? null;
+
+  const sortedActs = useMemo(
+    () => (novelData ? [...novelData.acts].sort((a, b) => a.order - b.order) : []),
+    [novelData]
+  );
+
+  const actMetaMap = useMemo(() => {
+    const map = new Map<string, { act: TimelineAct; color: string }>();
+    sortedActs.forEach((act, idx) => {
+      map.set(act.id, {
+        act,
+        color: TRACK_COLORS[idx % TRACK_COLORS.length],
+      });
+    });
+    return map;
+  }, [sortedActs]);
+
+  const { chapterActMap, actChapterCounts, unassignedActCount } = useMemo(() => {
+    const resolvedMap = new Map<string, string | null>();
+    const counts = new Map<string, number>();
+    let unassigned = 0;
+
+    if (novelData && sortedActs.length > 0) {
+      for (const chap of chapters) {
+        const resolved = resolveChapterActId(chap, novelData);
+        resolvedMap.set(chap.id, resolved);
+        if (resolved) {
+          counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+        } else {
+          unassigned += 1;
+        }
+      }
+    }
+
+    return {
+      chapterActMap: resolvedMap,
+      actChapterCounts: counts,
+      unassignedActCount: unassigned,
+    };
+  }, [chapters, novelData, sortedActs.length]);
+
+  useEffect(() => {
+    if (
+      actFilter !== ACT_FILTER_ALL &&
+      actFilter !== ACT_FILTER_UNASSIGNED &&
+      !actMetaMap.has(actFilter)
+    ) {
+      setActFilter(ACT_FILTER_ALL);
+    }
+    if (actFilter === ACT_FILTER_UNASSIGNED && unassignedActCount === 0) {
+      setActFilter(ACT_FILTER_ALL);
+    }
+  }, [actFilter, actMetaMap, unassignedActCount]);
+
+  const filteredChapterEntries = useMemo(() => {
+    const entries: { chap: Chapter; chapIdx: number }[] = [];
+    for (let i = 0; i < chapters.length; i += 1) {
+      const chap = chapters[i];
+      if (actFilter !== ACT_FILTER_ALL) {
+        const resolved = chapterActMap.get(chap.id) ?? null;
+        if (actFilter === ACT_FILTER_UNASSIGNED) {
+          if (resolved !== null) continue;
+        } else if (resolved !== actFilter) {
+          continue;
+        }
+      }
+      entries.push({ chap, chapIdx: i });
+    }
+    return entries;
+  }, [actFilter, chapterActMap, chapters]);
+
+  const selectedFilteredIdx = useMemo(
+    () =>
+      targetChapter
+        ? filteredChapterEntries.findIndex((entry) => entry.chap.id === targetChapter.id)
+        : -1,
+    [filteredChapterEntries, targetChapter]
   );
 
   const effectiveVisibleCount =
-    selectedChapIdx >= 0
-      ? Math.min(chapters.length, Math.max(visibleCount, selectedChapIdx + 1))
-      : Math.min(chapters.length, visibleCount);
+    selectedFilteredIdx >= 0
+      ? Math.min(filteredChapterEntries.length, Math.max(visibleCount, selectedFilteredIdx + 1))
+      : Math.min(filteredChapterEntries.length, visibleCount);
 
-  const displayedChapters = useMemo(
+  const displayedChapterEntries = useMemo(
     () =>
-      chapters.length > effectiveVisibleCount
-        ? chapters.slice(0, effectiveVisibleCount)
-        : chapters,
-    [chapters, effectiveVisibleCount]
+      filteredChapterEntries.length > effectiveVisibleCount
+        ? filteredChapterEntries.slice(0, effectiveVisibleCount)
+        : filteredChapterEntries,
+    [filteredChapterEntries, effectiveVisibleCount]
   );
-  const remainingChapters = chapters.length - displayedChapters.length;
+  const remainingChapters = filteredChapterEntries.length - displayedChapterEntries.length;
 
   const loadMoreChapters = useCallback(() => {
     setVisibleCount((prev) =>
-      Math.min(chapters.length, Math.max(prev, effectiveVisibleCount) + CHAPTER_PAGE_SIZE)
+      Math.min(
+        filteredChapterEntries.length,
+        Math.max(prev, effectiveVisibleCount) + CHAPTER_PAGE_SIZE
+      )
     );
-  }, [chapters.length, effectiveVisibleCount]);
+  }, [filteredChapterEntries.length, effectiveVisibleCount]);
 
   const handleListScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
@@ -222,7 +309,107 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
         </div>
       ) : (
         <div className="max-w-4xl mx-auto space-y-4">
-          {displayedChapters.map((chap, chapIdx) => {
+          {/* Lightweight Act Filter Pill Bar */}
+          {sortedActs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActFilter(ACT_FILTER_ALL)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition"
+                style={{
+                  background:
+                    actFilter === ACT_FILTER_ALL ? 'var(--accent-indigo)' : 'var(--bg-surface)',
+                  color: actFilter === ACT_FILTER_ALL ? '#ffffff' : 'var(--text-muted)',
+                  border:
+                    actFilter === ACT_FILTER_ALL
+                      ? '1px solid var(--accent-indigo)'
+                      : '1px solid var(--border-ink)',
+                }}
+              >
+                <span>{tr('全部', 'All')}</span>
+                <span className="font-mono-code text-[11px] opacity-80">{chapters.length}</span>
+              </button>
+
+              {sortedActs.map((act) => {
+                const meta = actMetaMap.get(act.id);
+                const count = actChapterCounts.get(act.id) ?? 0;
+                const isSelected = actFilter === act.id;
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => setActFilter(act.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition max-w-full"
+                    style={{
+                      background: isSelected ? 'var(--accent-indigo)' : 'var(--bg-surface)',
+                      color: isSelected ? '#ffffff' : 'var(--text-muted)',
+                      border: isSelected
+                        ? '1px solid var(--accent-indigo)'
+                        : '1px solid var(--border-ink)',
+                    }}
+                    title={act.name}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        background: isSelected ? '#ffffff' : meta?.color ?? 'var(--accent-indigo)',
+                      }}
+                    />
+                    <span className="truncate max-w-[140px]">{act.name}</span>
+                    <span className="font-mono-code text-[11px] opacity-80 shrink-0">{count}</span>
+                  </button>
+                );
+              })}
+
+              {unassignedActCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActFilter(ACT_FILTER_UNASSIGNED)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition"
+                  style={{
+                    background:
+                      actFilter === ACT_FILTER_UNASSIGNED
+                        ? 'var(--accent-indigo)'
+                        : 'var(--bg-surface)',
+                    color: actFilter === ACT_FILTER_UNASSIGNED ? '#ffffff' : 'var(--text-muted)',
+                    border:
+                      actFilter === ACT_FILTER_UNASSIGNED
+                        ? '1px solid var(--accent-indigo)'
+                        : '1px solid var(--border-ink)',
+                  }}
+                >
+                  <span>{tr('未分卷', 'Unassigned')}</span>
+                  <span className="font-mono-code text-[11px] opacity-80">
+                    {unassignedActCount}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {displayedChapterEntries.length === 0 ? (
+            <div
+              className="paper-surface rounded-xl p-8 text-center space-y-2.5"
+              style={{ border: '1px dashed var(--border-strong)' }}
+            >
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {tr('该卷下暂无章节。', 'No chapters in this act yet.')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActFilter(ACT_FILTER_ALL)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                style={{
+                  background: 'var(--accent-indigo-soft)',
+                  color: 'var(--accent-indigo)',
+                }}
+              >
+                {tr('查看全部章节', 'Show all chapters')}
+              </button>
+            </div>
+          ) : null}
+
+          {displayedChapterEntries.map(({ chap, chapIdx }) => {
             const isSelectedChap = targetChapter?.id === chap.id;
             const isSceneDropChapter = isDraggingScene && sceneDropIndicator?.chapterId === chap.id;
             const showChapDropBefore =
@@ -239,6 +426,8 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
               .filter((s): s is NonNullable<typeof s> => Boolean(s));
             const chapWords = countManuscriptWords(chap.draft || '');
             const statusMeta = PLOT_STATUS_MAP[chap.status] ?? PLOT_STATUS_MAP.draft;
+            const resolvedActId = chapterActMap.get(chap.id) ?? null;
+            const actMeta = resolvedActId ? actMetaMap.get(resolvedActId) : undefined;
 
             return (
               <div key={chap.id} className="relative">
@@ -256,7 +445,9 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                       e,
                       [
                         {
-                          label: tr('去写正文（写作工作台）', 'Write prose in Manuscript studio'),
+                          label: chap.linkedNotePath
+                            ? tr('打开正文（内置写作台）', 'Open prose (Manuscript studio)')
+                            : tr('写正文（内置写作台）', 'Write prose (Manuscript studio)'),
                           icon: (
                             <PenLine
                               className="w-3.5 h-3.5"
@@ -277,6 +468,25 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                             void onCopyChapterBrief(chap);
                           },
                         },
+                        ...(hasObsidianHost
+                          ? [
+                              {
+                                label: tr(
+                                  '在 Obsidian 原生分屏中打开',
+                                  'Open in Obsidian native split pane'
+                                ),
+                                icon: (
+                                  <FilePenLine
+                                    className="w-3.5 h-3.5"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  />
+                                ),
+                                onClick: () => {
+                                  void onOpenObsidianDraft(chap);
+                                },
+                              },
+                            ]
+                          : []),
                         { type: 'divider' },
                         {
                           label: tr('上移一章', 'Move chapter up'),
@@ -395,6 +605,29 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         className="font-serif-editorial font-semibold text-base bg-transparent outline-none flex-1 border-b border-transparent focus:border-[var(--border-strong)]"
                         style={{ color: 'var(--text-ink)' }}
                       />
+                      {actMeta && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] shrink-0 max-w-[130px]"
+                          style={{
+                            background: 'var(--bg-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                          title={
+                            chap.actId
+                              ? tr(`归属卷：${actMeta.act.name}`, `Act: ${actMeta.act.name}`)
+                              : tr(
+                                  `归属卷（由场景推导）：${actMeta.act.name}`,
+                                  `Act (from scenes): ${actMeta.act.name}`
+                                )
+                          }
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ background: actMeta.color }}
+                          />
+                          <span className="truncate">{actMeta.act.name}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -419,43 +652,15 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                           background: 'var(--accent-indigo)',
                         }}
                         title={tr(
-                          '直达原生写作版块撰写本章正文，边看提词边码字',
-                          'Open this chapter in the native Manuscript studio to write prose'
+                          '在插件内置写作工作台打开本章正文，边看提词边码字',
+                          'Open this chapter in the built-in Manuscript studio to write prose'
                         )}
                       >
                         <PenLine className="w-3 h-3" />
-                        {tr('去写正文', 'Write prose')}
+                        {chap.linkedNotePath
+                          ? tr('打开正文', 'Open prose')
+                          : tr('写正文', 'Write prose')}
                       </button>
-
-                      {hasObsidianHost && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void onOpenObsidianDraft(chap);
-                          }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition"
-                          style={{
-                            background: 'var(--accent-sage-soft)',
-                            color: 'var(--accent-sage)',
-                          }}
-                          title={
-                            chap.linkedNotePath
-                              ? tr(
-                                  `在 Obsidian 右侧分屏打开：${chap.linkedNotePath}`,
-                                  `Open in Obsidian split pane: ${chap.linkedNotePath}`
-                                )
-                              : tr(
-                                  '在 Obsidian 右侧分屏新建或打开本章 Markdown 正文',
-                                  'Create or open chapter Markdown manuscript in Obsidian split pane'
-                                )
-                          }
-                        >
-                          <FilePenLine className="w-3 h-3" />
-                          {chap.linkedNotePath
-                            ? tr('打开正文', 'Open draft')
-                            : tr('分屏写正文', 'Split-pane draft')}
-                        </button>
-                      )}
 
                       <button
                         onClick={(e) => {

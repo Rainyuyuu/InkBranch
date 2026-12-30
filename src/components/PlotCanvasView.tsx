@@ -11,15 +11,21 @@ import { CanvasCardNode } from './canvas/CanvasCardNode';
 import {
   CanvasConnectBanner,
   CanvasEdgeInspector,
+  CanvasEdgeLabelsLayer,
   CanvasEdgesLayer,
 } from './canvas/CanvasEdgesLayer';
 import { CanvasFramesLayer } from './canvas/CanvasFramesLayer';
 import {
   CANVAS_VIEWPORT_BUFFER,
+  CARD_LAYOUT_H,
+  CARD_W,
   computeAutoLayout,
   computeDynamicCanvasBounds,
+  computeRoutedEdges,
   computeVisibleWorldRect,
+  getFrameMemberCards,
   isCardInWorldRect,
+  type CardRect,
 } from './canvas/canvasGeometry';
 import {
   CanvasFloatingDocks,
@@ -27,6 +33,8 @@ import {
   type CanvasSubMode,
 } from './canvas/CanvasToolbar';
 import { useCanvasInteraction } from './canvas/useCanvasInteraction';
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { locale, tr } = useI18n();
@@ -55,10 +63,58 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   const [newEdgeColor, setNewEdgeColor] = useState('#2B4C7E');
   const [newEdgeDashed, setNewEdgeDashed] = useState(false);
   const [filterCharId, setFilterCharId] = useState<string>('all');
+  const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(() => new Set());
+  const [cardHeightMap, setCardHeightMap] = useState<Record<string, number>>({});
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 1280,
     height: 800,
   });
+
+  const cardHeightsRef = useRef<Record<string, number>>({});
+  const pendingHeightsRef = useRef<Record<string, number>>({});
+  const heightFlushRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (heightFlushRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(heightFlushRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleCardHeightChange = useCallback((cardId: string, height: number) => {
+    if (!Number.isFinite(height) || height <= 0) return;
+    const rounded = Math.round(height);
+    const prev = cardHeightsRef.current[cardId] ?? 0;
+    if (Math.abs(rounded - prev) < 2) return;
+
+    cardHeightsRef.current[cardId] = rounded;
+    pendingHeightsRef.current[cardId] = rounded;
+
+    if (heightFlushRafRef.current !== null) return;
+    const flush = () => {
+      heightFlushRafRef.current = null;
+      const batch = pendingHeightsRef.current;
+      pendingHeightsRef.current = {};
+      if (Object.keys(batch).length === 0) return;
+      setCardHeightMap((cur) => {
+        let changed = false;
+        for (const [id, h] of Object.entries(batch)) {
+          if (Math.abs((cur[id] ?? 0) - h) >= 2) {
+            changed = true;
+            break;
+          }
+        }
+        return changed ? { ...cur, ...batch } : cur;
+      });
+    };
+
+    if (typeof requestAnimationFrame !== 'undefined') {
+      heightFlushRafRef.current = requestAnimationFrame(flush);
+    } else {
+      flush();
+    }
+  }, []);
 
   const data = repo?.data;
   const colLabel = data?.axisLabels?.columnLabel || tr('卷 / 篇章', 'Act / Chapter');
@@ -85,9 +141,59 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     [data?.plotCards]
   );
 
+  const sortedActs = useMemo(
+    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
+    [data?.acts]
+  );
+
+  const sortedTracks = useMemo(
+    () => [...(data?.tracks ?? [])].sort((a, b) => a.order - b.order),
+    [data?.tracks]
+  );
+
+  const handleToggleTrackDim = useCallback(
+    (trackId: string, solo = false) => {
+      setHiddenTrackIds((prev) => {
+        if (solo) {
+          const otherIds = sortedTracks
+            .filter((t) => t.id !== trackId)
+            .map((t) => t.id);
+          const alreadySoloed =
+            !prev.has(trackId) &&
+            otherIds.length > 0 &&
+            otherIds.every((id) => prev.has(id));
+          if (alreadySoloed) {
+            return new Set();
+          }
+          // Also dim unassigned scenes (trackId === '') when soloing a specific track
+          return new Set([...otherIds, '']);
+        }
+        const next = new Set(prev);
+        if (next.has(trackId)) {
+          next.delete(trackId);
+        } else {
+          next.add(trackId);
+        }
+        return next;
+      });
+    },
+    [sortedTracks]
+  );
+
+  const handleRestoreAllTracks = useCallback(() => {
+    setHiddenTrackIds(new Set());
+  }, []);
+
   const handleInspectPlot = useCallback(
     (cardId: string) => {
       setInspector({ kind: 'plot', id: cardId });
+    },
+    [setInspector]
+  );
+
+  const handleNavigateEntity = useCallback(
+    (target: { kind: 'character' | 'world'; id: string }) => {
+      setInspector(target);
     },
     [setInspector]
   );
@@ -137,11 +243,6 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     [locale, openWhatIfModal]
   );
 
-  const sortedActs = useMemo(
-    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
-    [data?.acts]
-  );
-
   // Observe canvas viewport dimensions for viewport culling
   const hasData = Boolean(data);
   useEffect(() => {
@@ -172,10 +273,52 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     return () => ro.disconnect();
   }, [hasData, interaction.canvasRef, subMode]);
 
+  // Unified dimmed cards set (character focus + dimmed timeline tracks)
+  const dimmedCardIds = useMemo<ReadonlySet<string>>(() => {
+    const cards = data?.plotCards ?? [];
+    const hasCharFilter = filterCharId !== 'all';
+    const hasTrackDim = hiddenTrackIds.size > 0;
+    if ((!hasCharFilter && !hasTrackDim) || cards.length === 0) {
+      return EMPTY_STRING_SET;
+    }
+    const next = new Set<string>();
+    for (const card of cards) {
+      const dimmedByChar = hasCharFilter && !card.characterIds.includes(filterCharId);
+      const dimmedByTrack = hasTrackDim && hiddenTrackIds.has(card.trackId);
+      if (dimmedByChar || dimmedByTrack) {
+        next.add(card.id);
+      }
+    }
+    return next.size > 0 ? next : EMPTY_STRING_SET;
+  }, [data?.plotCards, filterCharId, hiddenTrackIds]);
+
+  // Dim grouping frames whose enclosed cards are non-empty and all dimmed
+  const dimmedFrameIds = useMemo<ReadonlySet<string>>(() => {
+    const frames = data?.canvasFrames ?? [];
+    const cards = data?.plotCards ?? [];
+    if (frames.length === 0 || cards.length === 0 || dimmedCardIds.size === 0) {
+      return EMPTY_STRING_SET;
+    }
+    const next = new Set<string>();
+    for (const frame of frames) {
+      const members = getFrameMemberCards(frame, cards, cardHeightMap);
+      if (members.length > 0 && members.every((m) => dimmedCardIds.has(m.id))) {
+        next.add(frame.id);
+      }
+    }
+    return next.size > 0 ? next : EMPTY_STRING_SET;
+  }, [cardHeightMap, data?.canvasFrames, data?.plotCards, dimmedCardIds]);
+
   // Dynamic world dimensions expanded beyond all cards/frames + 800px padding
   const worldBounds = useMemo(
-    () => computeDynamicCanvasBounds(data?.plotCards ?? [], data?.canvasFrames ?? []),
-    [data?.canvasFrames, data?.plotCards]
+    () =>
+      computeDynamicCanvasBounds(
+        data?.plotCards ?? [],
+        data?.canvasFrames ?? [],
+        undefined,
+        cardHeightMap
+      ),
+    [cardHeightMap, data?.canvasFrames, data?.plotCards]
   );
 
   // Visible world rectangle expanded by 420px buffer on all sides
@@ -223,9 +366,11 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     const cards = data?.plotCards ?? [];
     if (cards.length === 0) return cards;
     return cards.filter(
-      (card) => pinnedCardIds.has(card.id) || isCardInWorldRect(card.position, visibleWorldRect)
+      (card) =>
+        pinnedCardIds.has(card.id) ||
+        isCardInWorldRect(card.position, visibleWorldRect, cardHeightMap[card.id] ?? CARD_LAYOUT_H)
     );
-  }, [data?.plotCards, pinnedCardIds, visibleWorldRect]);
+  }, [cardHeightMap, data?.plotCards, pinnedCardIds, visibleWorldRect]);
 
   const prevVisibleEdgesRef = useRef<PlotEdge[]>([]);
   const visibleEdges = useMemo(() => {
@@ -242,8 +387,8 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
         return true;
       }
       return (
-        isCardInWorldRect(src.position, visibleWorldRect) ||
-        isCardInWorldRect(dst.position, visibleWorldRect)
+        isCardInWorldRect(src.position, visibleWorldRect, cardHeightMap[src.id] ?? CARD_LAYOUT_H) ||
+        isCardInWorldRect(dst.position, visibleWorldRect, cardHeightMap[dst.id] ?? CARD_LAYOUT_H)
       );
     });
     const prev = prevVisibleEdgesRef.current;
@@ -252,13 +397,48 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     }
     prevVisibleEdgesRef.current = next;
     return next;
-  }, [cardMap, data?.plotEdges, interaction.selectedEdgeId, pinnedCardIds, visibleWorldRect]);
+  }, [
+    cardHeightMap,
+    cardMap,
+    data?.plotEdges,
+    interaction.selectedEdgeId,
+    pinnedCardIds,
+    visibleWorldRect,
+  ]);
 
   const dragRenderKey = interaction.draggingCard
     ? `c:${interaction.draggingCard.id}:${interaction.draggingCard.dx},${interaction.draggingCard.dy}`
     : interaction.draggingFrame && interaction.draggingFrame.mode === 'move'
       ? `f:${interaction.draggingFrame.id}:${interaction.draggingFrame.dx},${interaction.draggingFrame.dy}`
       : null;
+
+  // Compute routed Bezier curves + obstacle-avoiding label boxes once for both SVG & label layers
+  const routedEdges = useMemo(() => {
+    void dragRenderKey;
+    const cards = data?.plotCards ?? [];
+    if (visibleEdges.length === 0 || cards.length === 0) return [];
+    const rectMap = new Map<string, CardRect>();
+    const allObstacles: CardRect[] = [];
+    for (const card of cards) {
+      const pos = interaction.getEffectiveCardPos(card);
+      const rect: CardRect = {
+        id: card.id,
+        x: pos.x,
+        y: pos.y,
+        width: CARD_W,
+        height: cardHeightMap[card.id] ?? CARD_LAYOUT_H,
+      };
+      rectMap.set(card.id, rect);
+      allObstacles.push(rect);
+    }
+    return computeRoutedEdges(visibleEdges, rectMap, allObstacles);
+  }, [
+    cardHeightMap,
+    data?.plotCards,
+    dragRenderKey,
+    interaction.getEffectiveCardPos,
+    visibleEdges,
+  ]);
 
   const handleAddSceneInAct = useCallback(
     (actId: string) => {
@@ -270,6 +450,8 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   if (!data) return null;
 
   const selectedEdge = data.plotEdges.find((e) => e.id === interaction.selectedEdgeId) ?? null;
+  const isAnyDragging = Boolean(interaction.draggingCard || interaction.draggingFrame);
+  const isConnecting = interaction.connectSourceId !== null || interaction.isDragConnecting;
 
   const handleAutoLayout = () => {
     updateNovel((d) => {
@@ -329,14 +511,19 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      {/* Docked top toolbar for Canvas / Board mode switcher & character filter */}
+      {/* Docked top toolbar for Canvas / Board mode switcher, character filter & track dimming */}
       <CanvasHeaderBar
         embedded={embedded}
         subMode={subMode}
         colLabel={colLabel}
+        rowLabel={rowLabel}
         characters={data.characters}
+        tracks={sortedTracks}
         filterCharId={filterCharId}
+        hiddenTrackIds={hiddenTrackIds}
         onFilterCharChange={setFilterCharId}
+        onToggleTrackDim={handleToggleTrackDim}
+        onRestoreAllTracks={handleRestoreAllTracks}
         onSubModeChange={setSubMode}
       />
 
@@ -454,7 +641,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
           {/* Transformed world layer */}
           <div
             data-canvas-bg="1"
-            className="absolute inset-0 origin-top-left"
+            className="absolute inset-0 origin-top-left z-0"
             style={{
               transform: `translate3d(${interaction.pan.x}px, ${interaction.pan.y}px, 0) scale(${interaction.zoom})`,
               willChange: 'transform',
@@ -467,6 +654,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               frames={data.canvasFrames ?? []}
               selectedFrameId={interaction.selectedFrameId}
               draggingFrame={interaction.draggingFrame}
+              dimmedFrameIds={dimmedFrameIds}
               onSelectFrame={interaction.handleSelectFrame}
               onUpdateFrame={updateCanvasFrame}
               onDeleteFrame={deleteCanvasFrame}
@@ -474,11 +662,10 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               onFrameResizePointerDown={interaction.handleFrameResizePointerDown}
             />
 
-            {/* SVG Edges Layer (Viewport-culled & React.memo) */}
+            {/* SVG Edges Layer (beneath cards so lines never obscure card bodies) */}
             <CanvasEdgesLayer
-              plotEdges={visibleEdges}
-              cardMap={cardMap}
-              getEffectiveCardPos={interaction.getEffectiveCardPos}
+              routedEdges={routedEdges}
+              dimmedCardIds={dimmedCardIds}
               selectedEdgeId={interaction.selectedEdgeId}
               onSelectEdge={interaction.setSelectedEdgeId}
               onDeleteEdge={deletePlotEdge}
@@ -488,7 +675,6 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               newEdgeColor={newEdgeColor}
               worldWidth={worldBounds.width}
               worldHeight={worldBounds.height}
-              dragRenderKey={dragRenderKey}
             />
 
             {/* Draggable Scene Cards (Viewport-culled & React.memo) */}
@@ -504,24 +690,33 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                 <CanvasCardNode
                   key={card.id}
                   card={card}
+                  data={data}
                   effX={effPos.x}
                   effY={effPos.y}
+                  measuredHeight={cardHeightMap[card.id]}
                   trackColor={track?.color ?? '#2B4C7E'}
                   actLabel={
                     act ? act.name.split('·')[0].trim() : tr('待安排', 'Unassigned')
                   }
                   isUnassignedAct={!act}
                   isSelected={inspector?.kind === 'plot' && inspector.id === card.id}
+                  isDragging={interaction.draggingCard?.id === card.id}
+                  isPanning={interaction.isPanning}
+                  isConnecting={isConnecting}
+                  isAnyDragging={isAnyDragging}
                   isConnectSrc={interaction.connectSourceId === card.id}
                   isConnectTargetHover={
                     interaction.connectSourceId !== null &&
                     interaction.connectSourceId !== card.id &&
                     interaction.hoverTargetCardId === card.id
                   }
-                  isDimmed={filterCharId !== 'all' && !card.characterIds.includes(filterCharId)}
+                  isDimmed={dimmedCardIds.has(card.id)}
                   connectModeActive={interaction.connectSourceId !== null}
                   variantCount={variantCount}
                   charMap={charMap}
+                  onHeightChange={handleCardHeightChange}
+                  onOpenScene={handleInspectPlot}
+                  onNavigateEntity={handleNavigateEntity}
                   onOpenVariantCompare={openVariantCompare}
                   onMouseEnter={interaction.handleCardMouseEnter}
                   onMouseLeave={interaction.handleCardMouseLeave}
@@ -535,10 +730,20 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                 />
               );
             })}
+
+            {/* Upper Floating Edge Labels Layer (rendered above cards so labels are never clipped) */}
+            <CanvasEdgeLabelsLayer
+              routedEdges={routedEdges}
+              dimmedCardIds={dimmedCardIds}
+              selectedEdgeId={interaction.selectedEdgeId}
+              onSelectEdge={interaction.setSelectedEdgeId}
+              onDeleteEdge={deletePlotEdge}
+            />
           </div>
         </div>
       ) : (
         <CanvasBoardMode
+          data={data}
           sortedActs={sortedActs}
           plotCards={data.plotCards}
           trackMap={trackMap}
@@ -546,6 +751,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
           selectedPlotId={inspector?.kind === 'plot' ? inspector.id : null}
           onAddSceneInAct={handleAddSceneInAct}
           onSelectScene={handleInspectPlot}
+          onNavigateEntity={handleNavigateEntity}
         />
       )}
     </div>

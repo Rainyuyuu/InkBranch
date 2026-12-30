@@ -25,6 +25,7 @@ import type { PlotCard, PlotStatus, SceneSubView } from '../types/novel';
 import { useSceneContextMenu } from './ContextMenu';
 import { MentionRichText } from './MentionField';
 import { PlotCanvasView } from './PlotCanvasView';
+import { SceneHoverPreviewTrigger } from './scenes/SceneHoverPreviewCard';
 import { TimelineView } from './TimelineView';
 
 const SCENE_LIST_PAGE_SIZE = 80;
@@ -183,6 +184,16 @@ const SceneLibraryList: React.FC = () => {
   const loadMoreScenes = useCallback(() => {
     setVisibleCount((prev) => Math.min(filteredScenes.length, prev + SCENE_LIST_PAGE_SIZE));
   }, [filteredScenes.length]);
+
+  const handleOpenScene = useCallback(
+    (cardId: string) => setInspector({ kind: 'plot', id: cardId }),
+    [setInspector]
+  );
+
+  const handleNavigateEntity = useCallback(
+    (target: { kind: 'character' | 'world'; id: string }) => setInspector(target),
+    [setInspector]
+  );
 
   const handleGridScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
@@ -413,16 +424,22 @@ const SceneLibraryList: React.FC = () => {
               const statusDot = STATUS_DOT_COLOR[sc.status];
 
               return (
-                <article
+                <SceneHoverPreviewTrigger
                   key={sc.id}
-                  onClick={() => setInspector({ kind: 'plot', id: sc.id })}
-                  onContextMenu={(e) => openSceneMenu(e, sc)}
-                  className="paper-card group p-4 flex flex-col gap-2.5 cursor-pointer relative"
-                  style={{
-                    borderStyle: unass ? 'dashed' : 'solid',
-                    borderColor: unass ? 'var(--accent-amber)' : undefined,
-                  }}
+                  card={sc}
+                  data={data}
+                  onOpenScene={handleOpenScene}
+                  onNavigateEntity={handleNavigateEntity}
                 >
+                  <article
+                    onClick={() => setInspector({ kind: 'plot', id: sc.id })}
+                    onContextMenu={(e) => openSceneMenu(e, sc)}
+                    className="paper-card group p-4 flex flex-col gap-2.5 cursor-pointer relative"
+                    style={{
+                      borderStyle: unass ? 'dashed' : 'solid',
+                      borderColor: unass ? 'var(--accent-amber)' : undefined,
+                    }}
+                  >
                   {/* Top Quiet Metadata Row */}
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1.5 min-w-0 truncate">
@@ -668,6 +685,7 @@ const SceneLibraryList: React.FC = () => {
                     </button>
                   </div>
                 </article>
+                </SceneHoverPreviewTrigger>
               );
             })}
           </div>

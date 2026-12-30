@@ -9,14 +9,21 @@ import React, {
 } from 'react';
 import { createBlankNovel } from '../data/demoNovel';
 import {
+  getHostAPI,
   getTrashBridge,
   registerBeforeUnloadFlush,
   resolveBookTrashDir,
 } from '../lib/hostBridge';
 import { generateOutlineMarkdown } from '../lib/markdownExport';
 import { repoClient } from '../lib/repoClient';
+import { semanticMergeNovelData } from '../lib/semanticMerge';
 import { loadVaultStorage, saveVaultStorage } from '../lib/storage';
 import { formatBranchDisplayName } from '../lib/storyConstants';
+import {
+  isExternalSyncConflictError,
+  type ExternalSyncHostAPIExtension,
+  type ExternalSyncResolveStrategy,
+} from '../lib/vaultMiniGit';
 import {
   extractChapterForTrash,
   extractCharacterForTrash,
@@ -102,6 +109,7 @@ import type {
   ForeshadowingKind,
   ForeshadowingMilestone,
   ForeshadowingThread,
+  InkBranchHostAPI,
   MergeResult,
   NovelData,
   PlotCard,
@@ -122,6 +130,17 @@ import type {
 export { useWorkbenchUI };
 export type { ToastAction, ToastMessage, WhatIfSeed, WorkbenchUIContextValue };
 
+export interface ExternalSyncConflictState {
+  projectPath: string;
+  backupPath: string;
+  localData: NovelData;
+  externalData: NovelData | null;
+  detectedAt: string;
+  resolving?: boolean;
+  lastMergeConflictLabels?: string[];
+  lastError?: string;
+}
+
 export interface NovelDataContextValue {
   repo: RepoSnapshot | null;
   loading: boolean;
@@ -131,6 +150,8 @@ export interface NovelDataContextValue {
   saveError: string | null;
   retrySave: () => Promise<void>;
   flushSaveNow: () => Promise<void>;
+  externalSyncConflict: ExternalSyncConflictState | null;
+  resolveExternalSyncConflict: (strategy: ExternalSyncResolveStrategy) => Promise<void>;
 
   // Data mutations (auto-saved to working directory)
   updateNovel: (updater: (prev: NovelData) => NovelData) => void;
@@ -319,6 +340,61 @@ function saveVaultsList(list: VaultRecord[]): void {
   saveVaultStorage(VAULTS_STORAGE_KEY, JSON.stringify(list));
 }
 
+function estimateNovelSerializedBytes(data: NovelData): number {
+  let bytes = 512;
+  const addStr = (s?: string) => {
+    if (s) bytes += s.length * 2;
+  };
+  addStr(data.meta?.title);
+  addStr(data.meta?.subtitle);
+  addStr(data.meta?.logline);
+  for (const c of data.plotCards) {
+    bytes += 180;
+    addStr(c.title);
+    addStr(c.summary);
+    addStr(c.notes);
+    for (const b of c.beats) addStr(b);
+  }
+  for (const ch of data.chapters ?? []) {
+    bytes += 160;
+    addStr(ch.title);
+    addStr(ch.notes);
+    addStr(ch.hook);
+    addStr(ch.draft);
+  }
+  for (const ch of data.characters) {
+    bytes += 220;
+    addStr(ch.name);
+    addStr(ch.summary);
+    addStr(ch.motivation);
+    addStr(ch.arc);
+    addStr(ch.notes);
+  }
+  for (const w of data.worldEntries) {
+    bytes += 180;
+    addStr(w.title);
+    addStr(w.summary);
+    addStr(w.details);
+  }
+  for (const f of data.foreshadowings ?? []) {
+    bytes += 140;
+    addStr(f.title);
+    addStr(f.summary);
+    addStr(f.authorNote);
+  }
+  bytes += (data.plotEdges.length + data.relations.length) * 120;
+  return bytes;
+}
+
+function computeAdaptiveAutoSaveDelayMs(baseDelayMs: number, data: NovelData): number {
+  const base = Math.max(150, baseDelayMs || 250);
+  const estimatedBytes = estimateNovelSerializedBytes(data);
+  if (estimatedBytes >= 1_000_000) return Math.max(base, 1200);
+  if (estimatedBytes >= 500_000) return Math.max(base, 800);
+  if (estimatedBytes >= 200_000) return Math.max(base, 450);
+  return base;
+}
+
 const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { settings, locale, tr } = useSettings();
   const { notify, setInspector, setTrashModalOpen } = useWorkbenchUIActions();
@@ -332,10 +408,14 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const [vaults, setVaults] = useState<VaultRecord[]>(() => loadSavedVaults());
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [externalSyncConflict, setExternalSyncConflict] =
+    useState<ExternalSyncConflictState | null>(null);
   const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
   const [bookTrashRecords, setBookTrashRecords] = useState<BookTrashRecord[]>([]);
 
   const mountedRef = useRef(true);
+  const externalSyncConflictRef = useRef<ExternalSyncConflictState | null>(null);
+  externalSyncConflictRef.current = externalSyncConflict;
   const bookTrashRecordsRef = useRef<BookTrashRecord[]>([]);
   bookTrashRecordsRef.current = bookTrashRecords;
   const trashLoadSeqRef = useRef(0);
@@ -615,26 +695,68 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     pendingSaveRef.current = null;
   }, []);
 
-  const executeSaveNow = useCallback(async (projectPath: string | null, data: NovelData) => {
-    if (mountedRef.current) setSaveStatus('saving');
-    try {
-      const res = await repoClient.saveWorkingData(projectPath, data);
-      if (mountedRef.current) {
-        setSaveStatus('saved');
-        setSaveError(null);
-        setRepo((cur) =>
-          cur && cur.projectPath === projectPath ? { ...cur, isDirty: res.isDirty } : cur
-        );
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (mountedRef.current) {
-        setSaveStatus('error');
-        setSaveError(msg);
-      }
-      console.error('Failed to auto-save working data', err);
+  const clearExternalSyncConflict = useCallback(() => {
+    externalSyncConflictRef.current = null;
+    if (mountedRef.current) {
+      setExternalSyncConflict(null);
     }
   }, []);
+
+  const executeSaveNow = useCallback(
+    async (projectPath: string | null, data: NovelData) => {
+      const activeConflict = externalSyncConflictRef.current;
+      if (
+        activeConflict &&
+        (!projectPath || activeConflict.projectPath.toLowerCase() === projectPath.toLowerCase())
+      ) {
+        // 外部同步冲突尚未解决时，严格暂停后续自动保存覆写
+        return;
+      }
+      if (mountedRef.current) setSaveStatus('saving');
+      try {
+        const res = await repoClient.saveWorkingData(projectPath, data);
+        if (mountedRef.current) {
+          setSaveStatus('saved');
+          setSaveError(null);
+          setRepo((cur) =>
+            cur && cur.projectPath === projectPath ? { ...cur, isDirty: res.isDirty } : cur
+          );
+        }
+      } catch (err) {
+        if (isExternalSyncConflictError(err)) {
+          cancelPendingSave();
+          const conflictState: ExternalSyncConflictState = {
+            projectPath: projectPath ?? err.bookDir,
+            backupPath: err.backupPath,
+            localData: repoRef.current?.data ?? err.localData,
+            externalData: err.externalData,
+            detectedAt: err.detectedAt,
+          };
+          externalSyncConflictRef.current = conflictState;
+          if (mountedRef.current) {
+            setExternalSyncConflict(conflictState);
+            setSaveStatus('error');
+            setSaveError(err.message);
+          }
+          notify(
+            trRef.current(
+              '检测到其他设备同步修改了大纲文件，已暂停自动保存并备份本地改动，请在顶部横幅选择处理方式。',
+              'External sync modified the outline file. Auto-save is paused and your local changes were backed up. Resolve via the top banner.'
+            ),
+            'error'
+          );
+          return;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        if (mountedRef.current) {
+          setSaveStatus('error');
+          setSaveError(msg);
+        }
+        console.error('Failed to auto-save working data', err);
+      }
+    },
+    [cancelPendingSave, notify]
+  );
 
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current !== null) {
@@ -661,15 +783,35 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const retrySave = useCallback(async () => {
     const cur = repoRef.current;
     if (!cur) return;
+    if (externalSyncConflictRef.current) {
+      notify(
+        trRef.current(
+          '当前存在未处理的外部同步冲突，请先在顶部横幅选择「加载云端最新」「保留本地」或「尝试自动合并」。',
+          'Please resolve the external sync conflict using the banner at the top before saving.'
+        ),
+        'error'
+      );
+      return;
+    }
     pendingSaveRef.current = null;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     await executeSaveNow(cur.projectPath, cur.data);
-  }, [executeSaveNow]);
+  }, [executeSaveNow, notify]);
 
   const flushSaveNow = useCallback(async () => {
+    if (externalSyncConflictRef.current) {
+      notify(
+        trRef.current(
+          '检测到外部同步冲突，已暂停自动保存覆写。请在顶部横幅选择处理方式。',
+          'External sync conflict detected; auto-save is paused. Please resolve via the top banner.'
+        ),
+        'error'
+      );
+      return;
+    }
     if (pendingSaveRef.current || pendingEvalSaveRef.current) {
       await flushPendingSave();
       return;
@@ -677,20 +819,214 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     const cur = repoRef.current;
     if (!cur) return;
     await executeSaveNow(cur.projectPath, cur.data);
-  }, [executeSaveNow, flushPendingSave]);
+  }, [executeSaveNow, flushPendingSave, notify]);
 
-  // 浏览器 beforeunload、Obsidian 插件热更新卸载 & React 卸载兜底保存
+  const resolveExternalSyncConflict = useCallback(
+    async (strategy: ExternalSyncResolveStrategy) => {
+      const conflict = externalSyncConflictRef.current;
+      const cur = repoRef.current;
+      if (!conflict || !cur) return;
+
+      const latestLocal = cur.data;
+      const nextResolvingState: ExternalSyncConflictState = {
+        ...conflict,
+        localData: latestLocal,
+        resolving: true,
+        lastError: undefined,
+      };
+      externalSyncConflictRef.current = nextResolvingState;
+      if (mountedRef.current) {
+        setExternalSyncConflict(nextResolvingState);
+      }
+
+      try {
+        const hostApi = getHostAPI() as
+          | (InkBranchHostAPI & Partial<ExternalSyncHostAPIExtension>)
+          | undefined;
+
+        if (hostApi?.resolveExternalSyncConflict && conflict.projectPath) {
+          const result = await hostApi.resolveExternalSyncConflict(
+            conflict.projectPath,
+            strategy,
+            latestLocal
+          );
+
+          if (!result.ok) {
+            const failedState: ExternalSyncConflictState = {
+              ...conflict,
+              localData: latestLocal,
+              resolving: false,
+              lastMergeConflictLabels: result.conflictLabels,
+              lastError: result.message,
+            };
+            externalSyncConflictRef.current = failedState;
+            if (mountedRef.current) {
+              setExternalSyncConflict(failedState);
+            }
+            notify(result.message, 'error');
+            return;
+          }
+
+          cancelPendingSave();
+          clearExternalSyncConflict();
+          putRefCache(result.snapshot.projectPath, result.snapshot.headHash, result.snapshot.headData);
+          if (mountedRef.current) {
+            setRepo(result.snapshot);
+            setSaveStatus('saved');
+            setSaveError(null);
+          }
+          if (strategy === 'load-external') {
+            clearHistory();
+            setInspector(null);
+          }
+          notify(result.message, 'success');
+          return;
+        }
+
+        // Fallback path for hosts without resolveExternalSyncConflict
+        if (strategy === 'load-external') {
+          const snap = await repoClient.openVaultAtPath(conflict.projectPath);
+          cancelPendingSave();
+          clearExternalSyncConflict();
+          putRefCache(snap.projectPath, snap.headHash, snap.headData);
+          if (mountedRef.current) {
+            setRepo(snap);
+            setSaveStatus('saved');
+            setSaveError(null);
+          }
+          clearHistory();
+          setInspector(null);
+          notify(
+            trRef.current(
+              `已加载外部最新大纲（本地改动已备份至 ${conflict.backupPath}）`,
+              `Loaded latest external outline (local backup saved at ${conflict.backupPath})`
+            ),
+            'success'
+          );
+          return;
+        }
+
+        if (strategy === 'keep-local') {
+          if (hostApi?.saveWorkingData && conflict.projectPath) {
+            await hostApi.saveWorkingData(conflict.projectPath, latestLocal, { force: true });
+          } else {
+            await repoClient.saveWorkingData(conflict.projectPath, latestLocal);
+          }
+          cancelPendingSave();
+          clearExternalSyncConflict();
+          if (mountedRef.current) {
+            setSaveStatus('saved');
+            setSaveError(null);
+          }
+          notify(
+            trRef.current(
+              '已保留本地大纲并恢复自动保存（外部版本已自动备份）',
+              'Kept local outline and resumed auto-save (external version backed up)'
+            ),
+            'success'
+          );
+          return;
+        }
+
+        // strategy === 'auto-merge' fallback
+        if (!conflict.externalData) {
+          const failedState: ExternalSyncConflictState = {
+            ...conflict,
+            localData: latestLocal,
+            resolving: false,
+            lastError: trRef.current(
+              '外部文件无法解析，无法自动合并，建议选择「保留本地（自动备份云端）」。',
+              'External file could not be parsed for auto-merge. Choose "Keep Local (Backup Cloud)".'
+            ),
+          };
+          externalSyncConflictRef.current = failedState;
+          if (mountedRef.current) setExternalSyncConflict(failedState);
+          notify(failedState.lastError!, 'error');
+          return;
+        }
+
+        const { merged, conflicts } = semanticMergeNovelData(
+          cur.headData,
+          latestLocal,
+          conflict.externalData
+        );
+        if (conflicts.length > 0) {
+          const labels = conflicts.slice(0, 4).map((c) => `${c.section}「${c.label}」`);
+          const msg = trRef.current(
+            `自动合并发现 ${conflicts.length} 处冲突（${labels.join('、')}），已保留两边备份，请选择「加载云端最新」或「保留本地」。`,
+            `Auto-merge found ${conflicts.length} conflicts (${labels.join(', ')}). Both backups are preserved; choose Load Cloud or Keep Local.`
+          );
+          const failedState: ExternalSyncConflictState = {
+            ...conflict,
+            localData: latestLocal,
+            resolving: false,
+            lastMergeConflictLabels: labels,
+            lastError: msg,
+          };
+          externalSyncConflictRef.current = failedState;
+          if (mountedRef.current) setExternalSyncConflict(failedState);
+          notify(msg, 'error');
+          return;
+        }
+
+        if (hostApi?.saveWorkingData && conflict.projectPath) {
+          await hostApi.saveWorkingData(conflict.projectPath, merged, { force: true });
+        } else {
+          await repoClient.saveWorkingData(conflict.projectPath, merged);
+        }
+        cancelPendingSave();
+        clearExternalSyncConflict();
+        if (mountedRef.current) {
+          setRepo((prev) => (prev ? { ...prev, data: merged, isDirty: true } : prev));
+          setSaveStatus('saved');
+          setSaveError(null);
+        }
+        notify(
+          trRef.current('已自动合并本地与外部改动并保存', 'Auto-merged local and external changes'),
+          'success'
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const failedState: ExternalSyncConflictState = {
+          ...conflict,
+          localData: latestLocal,
+          resolving: false,
+          lastError: msg,
+        };
+        externalSyncConflictRef.current = failedState;
+        if (mountedRef.current) {
+          setExternalSyncConflict(failedState);
+        }
+        notify(
+          trRef.current(`处理外部同步冲突失败：${msg}`, `Failed to resolve sync conflict: ${msg}`),
+          'error'
+        );
+      }
+    },
+    [cancelPendingSave, clearExternalSyncConflict, clearHistory, notify, putRefCache, setInspector]
+  );
+
+  // 浏览器 beforeunload / pagehide、切后台 visibilitychange、Obsidian 插件热更新卸载 & React 卸载兜底保存
   useEffect(() => {
-    const onBeforeUnload = () => {
+    const flushIfPending = () => {
       if (pendingSaveRef.current || pendingEvalSaveRef.current) {
         void flushPendingSave();
       }
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushIfPending();
+      }
+    };
     const unregisterHostFlush = registerBeforeUnloadFlush(() => flushPendingSave());
-    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('beforeunload', flushIfPending);
+    window.addEventListener('pagehide', flushIfPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       unregisterHostFlush();
-      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('beforeunload', flushIfPending);
+      window.removeEventListener('pagehide', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (pendingSaveRef.current || pendingEvalSaveRef.current) {
         void flushPendingSave();
       } else {
@@ -708,16 +1044,25 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const persistWorking = useCallback(
     (projectPath: string | null, nextData: NovelData) => {
+      const activeConflict = externalSyncConflictRef.current;
+      if (
+        activeConflict &&
+        (!projectPath || activeConflict.projectPath.toLowerCase() === projectPath.toLowerCase())
+      ) {
+        // 冲突未解决前暂停磁盘自动保存，防止覆盖外部同步文件
+        return;
+      }
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       pendingSaveRef.current = { projectPath, data: nextData };
       setSaveStatus('saving');
+      const delayMs = computeAdaptiveAutoSaveDelayMs(settings.autoSaveDelayMs || 250, nextData);
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
         const pending = pendingSaveRef.current;
         if (!pending) return;
         pendingSaveRef.current = null;
         void executeSaveNow(pending.projectPath, pending.data);
-      }, settings.autoSaveDelayMs || 250);
+      }, delayMs);
     },
     [executeSaveNow, settings.autoSaveDelayMs]
   );
@@ -1767,6 +2112,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       const snap = await repoClient.openLocalFolder((folderName) => createBlankNovel(folderName));
       if (snap) {
         putRefCache(snap.projectPath, snap.headHash, snap.headData);
+        clearExternalSyncConflict();
         setRepo(snap);
         setSaveStatus('saved');
         setSaveError(null);
@@ -1784,6 +2130,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       return false;
     }
   }, [
+    clearExternalSyncConflict,
     clearHistory,
     flushPendingSave,
     notify,
@@ -1801,6 +2148,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         const blank = createBlankNovel(title || '未命名长篇');
         const snap = await repoClient.createNewProject(blank);
         if (snap) {
+          clearExternalSyncConflict();
           setRepo(snap);
           setSaveStatus('saved');
           setSaveError(null);
@@ -1820,7 +2168,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         notify(tr(`创建作品失败：${errMsg}`, `Failed to create project: ${errMsg}`), 'error');
       }
     },
-    [clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
+    [clearExternalSyncConflict, clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
   );
 
   const createVaultInParent = useCallback(
@@ -1830,6 +2178,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         const cleanTitle = title.trim() || '未命名长篇';
         const blank = createBlankNovel(cleanTitle);
         const snap = await repoClient.createVaultInParent(parentDir, cleanTitle, blank);
+        clearExternalSyncConflict();
         setRepo(snap);
         setSaveStatus('saved');
         setSaveError(null);
@@ -1850,7 +2199,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
         return false;
       }
     },
-    [clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
+    [clearExternalSyncConflict, clearHistory, flushPendingSave, notify, rememberVault, setInspector, tr]
   );
 
   const selectFolder = useCallback(async (mode: 'open' | 'create' = 'open') => {
@@ -1864,6 +2213,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       try {
         const snap = await repoClient.openVaultAtPath(dirPath);
         putRefCache(snap.projectPath, snap.headHash, snap.headData);
+        clearExternalSyncConflict();
         setRepo(snap);
         setSaveStatus('saved');
         setSaveError(null);
@@ -1886,6 +2236,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       }
     },
     [
+      clearExternalSyncConflict,
       clearHistory,
       flushPendingSave,
       notify,
@@ -1903,6 +2254,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     try {
       const snap = await repoClient.openDemoVault();
       putRefCache(snap.projectPath, snap.headHash, snap.headData);
+      clearExternalSyncConflict();
       setRepo(snap);
       setSaveStatus('saved');
       setSaveError(null);
@@ -1923,6 +2275,7 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       return false;
     }
   }, [
+    clearExternalSyncConflict,
     clearHistory,
     flushPendingSave,
     notify,
@@ -2159,6 +2512,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       saveError,
       retrySave,
       flushSaveNow,
+      externalSyncConflict,
+      resolveExternalSyncConflict,
       updateNovel,
       canUndo,
       canRedo,
@@ -2254,6 +2609,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       saveError,
       retrySave,
       flushSaveNow,
+      externalSyncConflict,
+      resolveExternalSyncConflict,
       updateNovel,
       canUndo,
       canRedo,

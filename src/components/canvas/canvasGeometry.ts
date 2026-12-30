@@ -1,6 +1,7 @@
 import type {
   CanvasFrame,
   PlotCard,
+  PlotEdge,
   Point2D,
   TimelineAct,
   TimelineTrack,
@@ -19,6 +20,24 @@ export const DEFAULT_CANVAS_PAN: Point2D = { x: 24, y: 24 };
 export const CANVAS_MIN_ZOOM = 0.45;
 export const CANVAS_MAX_ZOOM = 1.6;
 
+export const LAYOUT_ORIGIN_X = 90;
+export const LAYOUT_ORIGIN_Y = 96;
+/** Column pitch = 456px -> 192px net horizontal gap between 264px cards */
+export const LAYOUT_COL_STEP_X = 456;
+export const LAYOUT_STACK_GAP_Y = 56;
+export const LAYOUT_ROW_GAP_Y = 96;
+const FRAME_PAD_X = 24;
+const FRAME_PAD_TOP = 52;
+const FRAME_PAD_BOTTOM = 24;
+
+export const EDGE_LABEL_HEIGHT = 24;
+export const EDGE_LABEL_MIN_W = 48;
+export const EDGE_LABEL_MAX_W = 204;
+export const EDGE_LABEL_PADDING_X = 28;
+export const EDGE_LABEL_CARD_MARGIN = 10;
+export const EDGE_LABEL_PEER_MARGIN = 6;
+export const EDGE_OBSTACLE_CLEARANCE = 34;
+
 export interface CanvasWorldBounds {
   width: number;
   height: number;
@@ -31,6 +50,64 @@ export interface WorldRect {
   maxY: number;
 }
 
+export type PortSide = 'left' | 'right' | 'top' | 'bottom';
+
+export interface CardRect {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CubicBezierPoints {
+  p0: Point2D;
+  p1: Point2D;
+  p2: Point2D;
+  p3: Point2D;
+}
+
+export interface SmartBezierOptions {
+  srcWidth?: number;
+  srcHeight?: number;
+  tgtWidth?: number;
+  tgtHeight?: number;
+  srcSideOffset?: number;
+  tgtSideOffset?: number;
+  bidirectionalOffset?: number;
+  /** Canonical unit normal vector for reciprocal edge separation */
+  normalVector?: Point2D;
+  obstacles?: readonly CardRect[];
+  sourceId?: string;
+  targetId?: string;
+  forcedSides?: { srcSide: PortSide; tgtSide: PortSide };
+}
+
+export interface SmartBezierResult {
+  pathD: string;
+  midX: number;
+  midY: number;
+  bezier: CubicBezierPoints;
+  srcSide: PortSide;
+  tgtSide: PortSide;
+  detoured: boolean;
+}
+
+export interface LabelBox {
+  x: number;
+  y: number;
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+}
+
+export interface RoutedEdgeLayout {
+  edge: PlotEdge;
+  bezier: SmartBezierResult;
+  labelBox: LabelBox | null;
+}
+
 /**
  * Dynamically computes the world dimensions from all cards and grouping frames
  * with generous trailing padding, using CANVAS_WORLD_W x CANVAS_WORLD_H as minimums.
@@ -38,7 +115,8 @@ export interface WorldRect {
 export function computeDynamicCanvasBounds(
   cards: readonly PlotCard[],
   frames: readonly CanvasFrame[] = [],
-  padding = CANVAS_WORLD_PADDING
+  padding = CANVAS_WORLD_PADDING,
+  cardHeightMap?: Readonly<Record<string, number>>
 ): CanvasWorldBounds {
   let maxRight = 0;
   let maxBottom = 0;
@@ -46,12 +124,13 @@ export function computeDynamicCanvasBounds(
   for (const card of cards) {
     const x = card.position?.x;
     const y = card.position?.y;
+    const cardH = cardHeightMap?.[card.id] ?? CARD_LAYOUT_H;
     if (Number.isFinite(x)) {
       const right = x + CARD_W;
       if (right > maxRight) maxRight = right;
     }
     if (Number.isFinite(y)) {
-      const bottom = y + CARD_LAYOUT_H;
+      const bottom = y + cardH;
       if (bottom > maxBottom) maxBottom = bottom;
     }
   }
@@ -96,102 +175,687 @@ export function computeVisibleWorldRect(
   };
 }
 
-export function isCardInWorldRect(pos: Point2D, rect: WorldRect): boolean {
+export function isCardInWorldRect(
+  pos: Point2D,
+  rect: WorldRect,
+  cardHeight = CARD_LAYOUT_H
+): boolean {
   return (
     pos.x + CARD_W >= rect.minX &&
     pos.x <= rect.maxX &&
-    pos.y + CARD_LAYOUT_H >= rect.minY &&
+    pos.y + cardHeight >= rect.minY &&
     pos.y <= rect.maxY
   );
 }
 
-export interface SmartBezierResult {
-  pathD: string;
-  midX: number;
-  midY: number;
+/** Evaluates a cubic Bezier curve at parameter t in [0, 1]. */
+export function evaluateCubicBezier(bezier: CubicBezierPoints, t: number): Point2D {
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+  const a = mt2 * mt;
+  const b = 3 * mt2 * t;
+  const c = 3 * mt * t2;
+  const d = t2 * t;
+  return {
+    x: a * bezier.p0.x + b * bezier.p1.x + c * bezier.p2.x + d * bezier.p3.x,
+    y: a * bezier.p0.y + b * bezier.p1.y + c * bezier.p2.y + d * bezier.p3.y,
+  };
 }
 
-export function computeSmartBezier(src: Point2D, dst: Point2D): SmartBezierResult {
-  const sCx = src.x + CARD_W / 2;
-  const sCy = src.y + CARD_H / 2;
-  const dCx = dst.x + CARD_W / 2;
-  const dCy = dst.y + CARD_H / 2;
+/** Evaluates the first derivative (tangent vector) of a cubic Bezier at t in [0, 1]. */
+export function evaluateCubicBezierTangent(bezier: CubicBezierPoints, t: number): Point2D {
+  const mt = 1 - t;
+  const a = 3 * mt * mt;
+  const b = 6 * mt * t;
+  const c = 3 * t * t;
+  return {
+    x:
+      a * (bezier.p1.x - bezier.p0.x) +
+      b * (bezier.p2.x - bezier.p1.x) +
+      c * (bezier.p3.x - bezier.p2.x),
+    y:
+      a * (bezier.p1.y - bezier.p0.y) +
+      b * (bezier.p2.y - bezier.p1.y) +
+      c * (bezier.p3.y - bezier.p2.y),
+  };
+}
 
+/** Samples interior points along a cubic Bezier curve. */
+export function sampleCubicBezier(
+  bezier: CubicBezierPoints,
+  steps = 28,
+  tStart = 0.04,
+  tEnd = 0.96
+): Point2D[] {
+  const pts: Point2D[] = [];
+  const count = Math.max(2, steps);
+  for (let i = 0; i <= count; i += 1) {
+    const t = tStart + ((tEnd - tStart) * i) / count;
+    pts.push(evaluateCubicBezier(bezier, t));
+  }
+  return pts;
+}
+
+/** Chooses the natural port sides between two cards based on their center delta. */
+export function determinePortSides(
+  srcPos: Point2D,
+  dstPos: Point2D,
+  srcWidth = CARD_W,
+  srcHeight = CARD_LAYOUT_H,
+  tgtWidth = CARD_W,
+  tgtHeight = CARD_LAYOUT_H
+): { srcSide: PortSide; tgtSide: PortSide } {
+  const sCx = srcPos.x + srcWidth / 2;
+  const sCy = srcPos.y + srcHeight / 2;
+  const dCx = dstPos.x + tgtWidth / 2;
+  const dCy = dstPos.y + tgtHeight / 2;
   const dx = dCx - sCx;
   const dy = dCy - sCy;
 
-  let x1: number;
-  let y1: number;
-  let x2: number;
-  let y2: number;
-  let c1x: number;
-  let c1y: number;
-  let c2x: number;
-  let c2y: number;
-
   if (Math.abs(dx) >= Math.abs(dy)) {
-    // Horizontal connection
-    if (dx >= 0) {
-      x1 = src.x + CARD_W;
-      y1 = sCy;
-      x2 = dst.x;
-      y2 = dCy;
-      const offset = Math.max(55, Math.abs(x2 - x1) * 0.45);
-      c1x = x1 + offset;
-      c1y = y1;
-      c2x = x2 - offset;
-      c2y = y2;
+    return dx >= 0
+      ? { srcSide: 'right', tgtSide: 'left' }
+      : { srcSide: 'left', tgtSide: 'right' };
+  }
+  return dy >= 0
+    ? { srcSide: 'bottom', tgtSide: 'top' }
+    : { srcSide: 'top', tgtSide: 'bottom' };
+}
+
+function getPortPoint(
+  pos: Point2D,
+  width: number,
+  height: number,
+  side: PortSide,
+  offset: number
+): Point2D {
+  switch (side) {
+    case 'right':
+      return { x: pos.x + width, y: pos.y + height / 2 + offset };
+    case 'left':
+      return { x: pos.x, y: pos.y + height / 2 + offset };
+    case 'bottom':
+      return { x: pos.x + width / 2 + offset, y: pos.y + height };
+    case 'top':
+      return { x: pos.x + width / 2 + offset, y: pos.y };
+  }
+}
+
+/** Liang-Barsky line segment vs axis-aligned padded rectangle intersection test. */
+function segmentIntersectsRect(
+  a: Point2D,
+  b: Point2D,
+  rect: CardRect,
+  pad: number
+): boolean {
+  const minX = rect.x - pad;
+  const maxX = rect.x + rect.width + pad;
+  const minY = rect.y - pad;
+  const maxY = rect.y + rect.height + pad;
+
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+
+  let t0 = 0;
+  let t1 = 1;
+
+  const checks: [number, number][] = [
+    [-dx, a.x - minX],
+    [dx, maxX - a.x],
+    [-dy, a.y - minY],
+    [dy, maxY - a.y],
+  ];
+
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return false;
     } else {
-      x1 = src.x;
-      y1 = sCy;
-      x2 = dst.x + CARD_W;
-      y2 = dCy;
-      const offset = Math.max(55, Math.abs(x2 - x1) * 0.45);
-      c1x = x1 - offset;
-      c1y = y1;
-      c2x = x2 + offset;
-      c2y = y2;
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
     }
+  }
+  return t0 <= t1;
+}
+
+function findBlockingObstacles(
+  bezier: CubicBezierPoints,
+  obstacles: readonly CardRect[],
+  pad: number
+): CardRect[] {
+  if (obstacles.length === 0) return [];
+  const pts = sampleCubicBezier(bezier, 28, 0.04, 0.96);
+  const hits: CardRect[] = [];
+  for (const obs of obstacles) {
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      if (segmentIntersectsRect(pts[i], pts[i + 1], obs, pad)) {
+        hits.push(obs);
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+function formatBezierPath(bezier: CubicBezierPoints): string {
+  const r = (n: number) => Math.round(n * 10) / 10;
+  return `M ${r(bezier.p0.x)} ${r(bezier.p0.y)} C ${r(bezier.p1.x)} ${r(bezier.p1.y)}, ${r(bezier.p2.x)} ${r(bezier.p2.y)}, ${r(bezier.p3.x)} ${r(bezier.p3.y)}`;
+}
+
+/**
+ * Computes a smart cubic Bezier curve between two cards using real card heights,
+ * adaptive control points, port fan-out/fan-in offsets, reciprocal edge separation,
+ * and automatic obstacle avoidance around intermediate cards.
+ */
+export function computeSmartBezier(
+  src: Point2D,
+  dst: Point2D,
+  options: SmartBezierOptions = {}
+): SmartBezierResult {
+  const srcW = options.srcWidth ?? CARD_W;
+  const srcH = options.srcHeight ?? CARD_LAYOUT_H;
+  const tgtW = options.tgtWidth ?? CARD_W;
+  const tgtH = options.tgtHeight ?? CARD_LAYOUT_H;
+  const srcOffset = options.srcSideOffset ?? 0;
+  const tgtOffset = options.tgtSideOffset ?? 0;
+  const bidirOffset = options.bidirectionalOffset ?? 0;
+
+  const { srcSide, tgtSide } =
+    options.forcedSides ?? determinePortSides(src, dst, srcW, srcH, tgtW, tgtH);
+
+  const p0 = getPortPoint(src, srcW, srcH, srcSide, srcOffset);
+  const p3 = getPortPoint(dst, tgtW, tgtH, tgtSide, tgtOffset);
+
+  const isHorizontal = srcSide === 'left' || srcSide === 'right';
+  let p1: Point2D;
+  let p2: Point2D;
+
+  if (isHorizontal) {
+    const netGap = Math.abs(p3.x - p0.x);
+    const ctrlLen = Math.min(Math.max(28, netGap * 0.42), 140);
+    p1 = {
+      x: p0.x + (srcSide === 'right' ? ctrlLen : -ctrlLen),
+      y: p0.y,
+    };
+    p2 = {
+      x: p3.x + (tgtSide === 'right' ? ctrlLen : -ctrlLen),
+      y: p3.y,
+    };
   } else {
-    // Vertical connection
-    if (dy >= 0) {
-      x1 = sCx;
-      y1 = src.y + CARD_H;
-      x2 = dCx;
-      y2 = dst.y;
-      const offset = Math.max(50, Math.abs(y2 - y1) * 0.45);
-      c1x = x1;
-      c1y = y1 + offset;
-      c2x = x2;
-      c2y = y2 - offset;
+    const netGap = Math.abs(p3.y - p0.y);
+    const ctrlLen = Math.min(Math.max(28, netGap * 0.42), 140);
+    p1 = {
+      x: p0.x,
+      y: p0.y + (srcSide === 'bottom' ? ctrlLen : -ctrlLen),
+    };
+    p2 = {
+      x: p3.x,
+      y: p3.y + (tgtSide === 'bottom' ? ctrlLen : -ctrlLen),
+    };
+  }
+
+  // Apply symmetric normal bow for reciprocal / parallel edges
+  if (bidirOffset !== 0) {
+    let nx: number;
+    let ny: number;
+    if (options.normalVector) {
+      nx = options.normalVector.x;
+      ny = options.normalVector.y;
     } else {
-      x1 = sCx;
-      y1 = src.y;
-      x2 = dCx;
-      y2 = dst.y + CARD_H;
-      const offset = Math.max(50, Math.abs(y2 - y1) * 0.45);
-      c1x = x1;
-      c1y = y1 - offset;
-      c2x = x2;
-      c2y = y2 + offset;
+      const segDx = p3.x - p0.x;
+      const segDy = p3.y - p0.y;
+      const len = Math.hypot(segDx, segDy) || 1;
+      nx = -segDy / len;
+      ny = segDx / len;
+    }
+    // Scale by 1 / 0.75 so B(0.5) shifts by exact bidirOffset
+    const ctrlShift = bidirOffset / 0.75;
+    p1 = { x: p1.x + nx * ctrlShift, y: p1.y + ny * ctrlShift };
+    p2 = { x: p2.x + nx * ctrlShift, y: p2.y + ny * ctrlShift };
+  }
+
+  let bezier: CubicBezierPoints = { p0, p1, p2, p3 };
+  let detoured = false;
+
+  // Obstacle avoidance against third-party cards
+  const relevantObstacles = (options.obstacles ?? []).filter(
+    (o) => o.id !== options.sourceId && o.id !== options.targetId
+  );
+
+  if (relevantObstacles.length > 0) {
+    const initialHits = findBlockingObstacles(bezier, relevantObstacles, 6);
+    if (initialHits.length > 0) {
+      let blockMinX = Infinity;
+      let blockMinY = Infinity;
+      let blockMaxX = -Infinity;
+      let blockMaxY = -Infinity;
+      for (const obs of initialHits) {
+        if (obs.x < blockMinX) blockMinX = obs.x;
+        if (obs.y < blockMinY) blockMinY = obs.y;
+        if (obs.x + obs.width > blockMaxX) blockMaxX = obs.x + obs.width;
+        if (obs.y + obs.height > blockMaxY) blockMaxY = obs.y + obs.height;
+      }
+
+      const clearances = [EDGE_OBSTACLE_CLEARANCE, 48, 68, 96, 136];
+      const baseStrictHits = findBlockingObstacles(bezier, relevantObstacles, 0).length;
+      let bestCandidate: CubicBezierPoints | null = null;
+      let bestScore = Infinity;
+
+      if (isHorizontal) {
+        const spanX = Math.abs(p3.x - p0.x);
+        const dirX = p3.x >= p0.x ? 1 : -1;
+        const pullX = Math.min(Math.max(40, spanX * 0.16), 110);
+        const avgEndY = (p0.y + p3.y) / 2;
+
+        for (const sideDir of [-1, 1] as const) {
+          for (const clearance of clearances) {
+            const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
+            const totalClearance = clearance + extraBidir;
+            const apexY =
+              sideDir < 0 ? blockMinY - totalClearance : blockMaxY + totalClearance;
+            const cy = (apexY - 0.34 * avgEndY) / 0.66;
+            const cand: CubicBezierPoints = {
+              p0,
+              p1: { x: p0.x + dirX * pullX, y: cy },
+              p2: { x: p3.x - dirX * pullX, y: cy },
+              p3,
+            };
+            const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
+            const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
+            const bidirMismatchPenalty =
+              bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
+            const score =
+              strictHits * 100000 +
+              safeHits * 10000 +
+              clearance * 2 +
+              Math.abs(apexY - avgEndY) * 0.4 +
+              bidirMismatchPenalty;
+            if (score < bestScore) {
+              bestScore = score;
+              bestCandidate = cand;
+            }
+          }
+        }
+      } else {
+        const spanY = Math.abs(p3.y - p0.y);
+        const dirY = p3.y >= p0.y ? 1 : -1;
+        const pullY = Math.min(Math.max(40, spanY * 0.16), 110);
+        const avgEndX = (p0.x + p3.x) / 2;
+
+        for (const sideDir of [-1, 1] as const) {
+          for (const clearance of clearances) {
+            const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
+            const totalClearance = clearance + extraBidir;
+            const apexX =
+              sideDir < 0 ? blockMinX - totalClearance : blockMaxX + totalClearance;
+            const cx = (apexX - 0.34 * avgEndX) / 0.66;
+            const cand: CubicBezierPoints = {
+              p0,
+              p1: { x: cx, y: p0.y + dirY * pullY },
+              p2: { x: cx, y: p3.y - dirY * pullY },
+              p3,
+            };
+            const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
+            const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
+            const bidirMismatchPenalty =
+              bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
+            const score =
+              strictHits * 100000 +
+              safeHits * 10000 +
+              clearance * 2 +
+              Math.abs(apexX - avgEndX) * 0.4 +
+              bidirMismatchPenalty;
+            if (score < bestScore) {
+              bestScore = score;
+              bestCandidate = cand;
+            }
+          }
+        }
+      }
+
+      if (bestCandidate) {
+        const candStrictHits = findBlockingObstacles(bestCandidate, relevantObstacles, 0).length;
+        if (candStrictHits < baseStrictHits || candStrictHits === 0) {
+          bezier = bestCandidate;
+          detoured = true;
+        }
+      }
     }
   }
 
-  const pathD = `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
-  // Cubic bezier midpoint at t = 0.5
-  const midX = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
-  const midY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
-  return { pathD, midX, midY };
+  const mid = evaluateCubicBezier(bezier, 0.5);
+  return {
+    pathD: formatBezierPath(bezier),
+    midX: mid.x,
+    midY: mid.y,
+    bezier,
+    srcSide,
+    tgtSide,
+    detoured,
+  };
 }
 
-const LAYOUT_ORIGIN_X = 90;
-const LAYOUT_ORIGIN_Y = 96;
-const LAYOUT_COL_STEP_X = 376;
-const LAYOUT_STACK_GAP_Y = 32;
-const LAYOUT_ROW_GAP_Y = 56;
-const FRAME_PAD_X = 24;
-const FRAME_PAD_TOP = 52;
-const FRAME_PAD_BOTTOM = 24;
+/**
+ * Estimates edge label pill width accurately for CJK (~11.5px/char) and ASCII (~6.8px/char)
+ * text, including horizontal padding and clamping to [EDGE_LABEL_MIN_W, EDGE_LABEL_MAX_W].
+ */
+export function estimateEdgeLabelWidth(label: string): number {
+  const trimmed = label.trim();
+  if (!trimmed) return 0;
+  let textWidth = 0;
+  for (const ch of trimmed) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe10 && code <= 0xfe6f) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      code > 0xffff
+    ) {
+      textWidth += 11.5;
+    } else if (ch === ' ') {
+      textWidth += 4;
+    } else {
+      textWidth += 6.8;
+    }
+  }
+  const raw = Math.ceil(textWidth + EDGE_LABEL_PADDING_X);
+  return Math.min(EDGE_LABEL_MAX_W, Math.max(EDGE_LABEL_MIN_W, raw));
+}
+
+function computeRectOverlapArea(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number
+): number {
+  const ox = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx));
+  const oy = Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
+  return ox * oy;
+}
+
+const LABEL_T_CANDIDATES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74] as const;
+const LABEL_NORMAL_OFFSETS = [0, -18, 18, -34, 34] as const;
+
+function placeEdgeLabel(
+  bezier: CubicBezierPoints,
+  label: string,
+  allCards: readonly CardRect[],
+  placedLabels: readonly LabelBox[]
+): LabelBox | null {
+  const width = estimateEdgeLabelWidth(label);
+  if (width <= 0) return null;
+  const height = EDGE_LABEL_HEIGHT;
+
+  let bestBox: LabelBox | null = null;
+  let bestPenalty = Infinity;
+
+  for (const t of LABEL_T_CANDIDATES) {
+    const pt = evaluateCubicBezier(bezier, t);
+    const tan = evaluateCubicBezierTangent(bezier, t);
+    const tanLen = Math.hypot(tan.x, tan.y) || 1;
+    const nx = -tan.y / tanLen;
+    const ny = tan.x / tanLen;
+
+    for (const normalOff of LABEL_NORMAL_OFFSETS) {
+      const cx = pt.x + nx * normalOff;
+      const cy = pt.y + ny * normalOff;
+      const x = cx - width / 2;
+      const y = cy - height / 2;
+
+      let penalty = Math.abs(t - 0.5) * 48 + Math.abs(normalOff) * 1.6;
+
+      // Penalize overlapping cards (strict + 10px safety margin)
+      for (const card of allCards) {
+        const strictArea = computeRectOverlapArea(
+          x,
+          y,
+          width,
+          height,
+          card.x,
+          card.y,
+          card.width,
+          card.height
+        );
+        if (strictArea > 0) {
+          penalty += strictArea * 50 + 12000;
+        }
+        const marginArea = computeRectOverlapArea(
+          x,
+          y,
+          width,
+          height,
+          card.x - EDGE_LABEL_CARD_MARGIN,
+          card.y - EDGE_LABEL_CARD_MARGIN,
+          card.width + EDGE_LABEL_CARD_MARGIN * 2,
+          card.height + EDGE_LABEL_CARD_MARGIN * 2
+        );
+        if (marginArea > 0) {
+          penalty += marginArea * 12 + 1800;
+        }
+      }
+
+      // Penalize overlapping previously placed labels (with peer spacing margin)
+      for (const prev of placedLabels) {
+        const peerArea = computeRectOverlapArea(
+          x,
+          y,
+          width,
+          height,
+          prev.x - EDGE_LABEL_PEER_MARGIN,
+          prev.y - EDGE_LABEL_PEER_MARGIN,
+          prev.width + EDGE_LABEL_PEER_MARGIN * 2,
+          prev.height + EDGE_LABEL_PEER_MARGIN * 2
+        );
+        if (peerArea > 0) {
+          penalty += peerArea * 25 + 5000;
+        }
+      }
+
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestBox = { x, y, cx, cy, width, height };
+      }
+
+      // Fast path: ideal midpoint with zero collisions
+      if (penalty === 0) {
+        return bestBox;
+      }
+    }
+  }
+
+  return bestBox;
+}
+
+interface PortAttachment {
+  edgeId: string;
+  end: 'src' | 'tgt';
+  sortCoord: number;
+  bidirOffset: number;
+}
+
+/**
+ * Coordinates routing for a full set of canvas edges:
+ * - Reciprocal / parallel edge separation
+ * - Multi-edge port fan-out & fan-in spreading within the middle 55% of each card edge
+ * - Intermediate card obstacle avoidance
+ * - Collision-avoiding label placement against all cards and peer labels
+ */
+export function computeRoutedEdges(
+  edges: readonly PlotEdge[],
+  cardRects: ReadonlyMap<string, CardRect>,
+  allObstacles?: readonly CardRect[]
+): RoutedEdgeLayout[] {
+  const obstacles = allObstacles ?? Array.from(cardRects.values());
+
+  // 1. Detect reciprocal (A->B & B->A) and parallel edges
+  const pairGroups = new Map<string, PlotEdge[]>();
+  for (const edge of edges) {
+    if (!cardRects.has(edge.sourceId) || !cardRects.has(edge.targetId)) continue;
+    const key =
+      edge.sourceId < edge.targetId
+        ? `${edge.sourceId}::${edge.targetId}`
+        : `${edge.targetId}::${edge.sourceId}`;
+    const list = pairGroups.get(key);
+    if (list) list.push(edge);
+    else pairGroups.set(key, [edge]);
+  }
+
+  const bidirOffsetMap = new Map<string, number>();
+  const bidirNormalMap = new Map<string, Point2D>();
+
+  for (const group of pairGroups.values()) {
+    if (group.length <= 1) continue;
+    const first = group[0];
+    const minId = first.sourceId < first.targetId ? first.sourceId : first.targetId;
+    const maxId = first.sourceId < first.targetId ? first.targetId : first.sourceId;
+    const rMin = cardRects.get(minId);
+    const rMax = cardRects.get(maxId);
+    if (!rMin || !rMax) continue;
+
+    const dx = rMax.x + rMax.width / 2 - (rMin.x + rMin.width / 2);
+    const dy = rMax.y + rMax.height / 2 - (rMin.y + rMin.height / 2);
+    const len = Math.hypot(dx, dy) || 1;
+    // Canonical unit normal perpendicular to minId -> maxId
+    const canonicalNormal: Point2D = { x: -dy / len, y: dx / len };
+
+    if (group.length === 2 && group[0].sourceId !== group[1].sourceId) {
+      for (const e of group) {
+        const sign = e.sourceId === minId ? -1 : 1;
+        bidirOffsetMap.set(e.id, sign * 26);
+        bidirNormalMap.set(e.id, canonicalNormal);
+      }
+    } else {
+      const sorted = [...group].sort((a, b) => a.id.localeCompare(b.id));
+      const step = 30;
+      sorted.forEach((e, idx) => {
+        const offset = (idx - (sorted.length - 1) / 2) * step;
+        bidirOffsetMap.set(e.id, offset);
+        bidirNormalMap.set(e.id, canonicalNormal);
+      });
+    }
+  }
+
+  // 2. Determine port sides and gather port attachments per (cardId, side) for fan-out/fan-in
+  const edgeSides = new Map<string, { srcSide: PortSide; tgtSide: PortSide }>();
+  const sideBuckets = new Map<string, PortAttachment[]>();
+
+  const pushAttachment = (cardId: string, side: PortSide, att: PortAttachment) => {
+    const key = `${cardId}::${side}`;
+    const list = sideBuckets.get(key);
+    if (list) list.push(att);
+    else sideBuckets.set(key, [att]);
+  };
+
+  for (const edge of edges) {
+    const src = cardRects.get(edge.sourceId);
+    const dst = cardRects.get(edge.targetId);
+    if (!src || !dst) continue;
+
+    const sides = determinePortSides(src, dst, src.width, src.height, dst.width, dst.height);
+    edgeSides.set(edge.id, sides);
+    const bidir = bidirOffsetMap.get(edge.id) ?? 0;
+
+    const dstCenterX = dst.x + dst.width / 2;
+    const dstCenterY = dst.y + dst.height / 2;
+    const srcCenterX = src.x + src.width / 2;
+    const srcCenterY = src.y + src.height / 2;
+
+    const srcIsVertSide = sides.srcSide === 'left' || sides.srcSide === 'right';
+    const tgtIsVertSide = sides.tgtSide === 'left' || sides.tgtSide === 'right';
+
+    pushAttachment(edge.sourceId, sides.srcSide, {
+      edgeId: edge.id,
+      end: 'src',
+      sortCoord: srcIsVertSide ? dstCenterY : dstCenterX,
+      bidirOffset: bidir,
+    });
+    pushAttachment(edge.targetId, sides.tgtSide, {
+      edgeId: edge.id,
+      end: 'tgt',
+      sortCoord: tgtIsVertSide ? srcCenterY : srcCenterX,
+      bidirOffset: bidir,
+    });
+  }
+
+  // 3. Spread multiple attachments within the middle 55% of each card side
+  const portOffsets = new Map<string, number>(); // key: `${edgeId}:${end}`
+  for (const [bucketKey, attachments] of sideBuckets.entries()) {
+    if (attachments.length <= 1) continue;
+    const [cardId, side] = bucketKey.split('::') as [string, PortSide];
+    const rect = cardRects.get(cardId);
+    if (!rect) continue;
+
+    attachments.sort((a, b) => {
+      if (Math.abs(a.sortCoord - b.sortCoord) > 0.5) return a.sortCoord - b.sortCoord;
+      if (a.bidirOffset !== b.bidirOffset) return a.bidirOffset - b.bidirOffset;
+      return a.edgeId.localeCompare(b.edgeId);
+    });
+
+    const sideLen = side === 'left' || side === 'right' ? rect.height : rect.width;
+    const usableSpan = sideLen * 0.55;
+    const count = attachments.length;
+    const step = Math.min(count === 2 ? 32 : 28, usableSpan / (count - 1));
+
+    attachments.forEach((att, idx) => {
+      const offset = (idx - (count - 1) / 2) * step;
+      portOffsets.set(`${att.edgeId}:${att.end}`, offset);
+    });
+  }
+
+  // 4. Compute smart Bezier & obstacle-aware label box for every edge
+  const results: RoutedEdgeLayout[] = [];
+  const placedLabels: LabelBox[] = [];
+
+  for (const edge of edges) {
+    const src = cardRects.get(edge.sourceId);
+    const dst = cardRects.get(edge.targetId);
+    if (!src || !dst) continue;
+
+    const sides = edgeSides.get(edge.id);
+    const bezier = computeSmartBezier(
+      { x: src.x, y: src.y },
+      { x: dst.x, y: dst.y },
+      {
+        srcWidth: src.width,
+        srcHeight: src.height,
+        tgtWidth: dst.width,
+        tgtHeight: dst.height,
+        srcSideOffset: portOffsets.get(`${edge.id}:src`) ?? 0,
+        tgtSideOffset: portOffsets.get(`${edge.id}:tgt`) ?? 0,
+        bidirectionalOffset: bidirOffsetMap.get(edge.id) ?? 0,
+        normalVector: bidirNormalMap.get(edge.id),
+        obstacles,
+        sourceId: edge.sourceId,
+        targetId: edge.targetId,
+        forcedSides: sides,
+      }
+    );
+
+    const labelBox = edge.label.trim()
+      ? placeEdgeLabel(bezier.bezier, edge.label, obstacles, placedLabels)
+      : null;
+
+    if (labelBox) {
+      placedLabels.push(labelBox);
+    }
+
+    results.push({ edge, bezier, labelBox });
+  }
+
+  return results;
+}
 
 /**
  * Computes tidy, non-overlapping grid coordinates for every scene card based on act (column)
@@ -276,21 +940,6 @@ export function computeAutoLayoutPositions(
   }
 
   return positions;
-}
-
-function computeRectOverlapArea(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number
-): number {
-  const ox = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx));
-  const oy = Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
-  return ox * oy;
 }
 
 export interface AutoLayoutResult {
@@ -379,12 +1028,14 @@ export function computeAutoLayout(
  */
 export function getFrameMemberCards(
   frame: CanvasFrame,
-  plotCards: PlotCard[]
+  plotCards: PlotCard[],
+  cardHeightMap?: Readonly<Record<string, number>>
 ): { id: string; x: number; y: number }[] {
   return plotCards
     .filter((c) => {
+      const h = cardHeightMap?.[c.id] ?? CARD_H;
       const cx = c.position.x + CARD_W / 2;
-      const cy = c.position.y + CARD_H / 2;
+      const cy = c.position.y + h / 2;
       return (
         cx >= frame.x &&
         cx <= frame.x + frame.width &&

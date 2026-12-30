@@ -185,6 +185,7 @@ export interface Chapter {
   id: string;
   title: string;
   order: number;
+  actId?: string; // 章节归属卷 TimelineAct.id；缺省时自动按章内场景推导
   sceneIds: string[];
   status: PlotStatus;
   notes: string;
@@ -273,7 +274,8 @@ export type ViewMode =
   | 'characters'
   | 'world'
   | 'foreshadowing'
-  | 'branches';
+  | 'branches'
+  | 'dashboard';
 
 export type InspectorTarget =
   | { kind: 'plot'; id: string }
@@ -377,6 +379,13 @@ export interface ManuscriptWriteResult {
   };
 }
 
+export interface ManuscriptRenameResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+  conflict?: boolean;
+}
+
 export type ManuscriptVaultEvent =
   | { kind: 'modify'; path: string; mtime: number }
   | { kind: 'rename'; oldPath: string; newPath: string }
@@ -402,11 +411,29 @@ export interface InkBranchManuscriptBridge {
     targetPath: string,
     fallbackContent?: string
   ) => Promise<string>;
+  renameManuscript?: (
+    oldPath: string,
+    newPath: string,
+    options?: { allowAutoSuffix?: boolean }
+  ) => Promise<ManuscriptRenameResult>;
   statManuscripts: (
     paths: string[]
   ) => Promise<Record<string, { exists: boolean; mtime: number; wordCount: number }>>;
   subscribeVaultEvents?: (listener: (ev: ManuscriptVaultEvent) => void) => () => void;
   openInNativePane?: (path: string) => Promise<boolean>;
+}
+
+export interface WritingDailyLogEntry {
+  date: string; // YYYY-MM-DD（本地日期）
+  netWords: number; // 当日累计净增字数（>= 0）
+  activeMs: number; // 当日累计活跃码字毫秒
+  peakSpeedPerHour: number; // 当日峰值时速
+  updatedAt?: string; // ISO 时间戳，用于多端同步追溯
+}
+
+export interface InkBranchWritingLogBridge {
+  load: () => Promise<WritingDailyLogEntry[]>;
+  save: (entries: WritingDailyLogEntry[]) => Promise<void>;
 }
 
 declare global {

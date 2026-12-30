@@ -1,39 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDown,
+  ArrowRight,
   ArrowUpRight,
   BookMarked,
   BookOpen,
+  Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   FileText,
   Flag,
+  History,
   LayoutList,
   Lightbulb,
   PanelLeftClose,
+  Pencil,
   Pin,
   Plus,
   Quote,
   Radar,
   Search,
+  Sparkles,
   Square,
+  UserPlus,
   X,
 } from 'lucide-react';
 import type { ManuscriptEntityScanResult } from '../../lib/manuscriptScanner';
 import {
+  analyzeChapterContinuity,
   countManuscriptWords,
-  getCharacterStateUpToScene,
-  type CharacterTimelineStateItem,
+  resolveChapterActId,
 } from '../../lib/storyAnalytics';
 import {
   FORESHADOWING_KIND_MAP,
   getForeshadowingKindLabel,
   getPlotStatusLabel,
   PLOT_STATUS_MAP,
+  TRACK_COLORS,
 } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
 import { useI18n } from '../../store/SettingsContext';
@@ -45,6 +54,7 @@ import type {
   InspectorTarget,
   NovelData,
   PlotCard,
+  TimelineAct,
   TimelineTrack,
   WorldEntry,
 } from '../../types/novel';
@@ -62,6 +72,8 @@ export interface WritingPrompterPanelProps {
   scannedEntities: ManuscriptEntityScanResult;
   onSelectChapter: (chapterId: string) => void;
   onAddChapter: () => void;
+  onRenameChapter?: (chapterId: string, newTitle: string) => void | Promise<void>;
+  onUpdateChapterAct?: (chapterId: string, actId: string | undefined) => void;
   onToggleBeatKey: (beatKey: string) => void;
   onInsertText: (text: string) => void;
   onSetInspector: (target: InspectorTarget) => void;
@@ -74,6 +86,9 @@ export interface WritingPrompterPanelProps {
 type PrompterTab = 'chapters' | 'outline' | 'cast' | 'lore';
 
 const CHAPTER_PAGE_SIZE = 80;
+const CHAPTER_SEARCH_THRESHOLD = 8;
+const ACT_FILTER_ALL = 'all';
+const ACT_FILTER_UNASSIGNED = '__unassigned__';
 
 function computeChapterWindow(
   total: number,
@@ -110,6 +125,8 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
   scannedEntities,
   onSelectChapter,
   onAddChapter,
+  onRenameChapter,
+  onUpdateChapterAct,
   onToggleBeatKey,
   onInsertText,
   onSetInspector,
@@ -125,11 +142,69 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
   const [inspQuery, setInspQuery] = useState('');
   const [chapterPickerOpen, setChapterPickerOpen] = useState(false);
   const [dirQuery, setDirQuery] = useState('');
+  const [dirActFilter, setDirActFilter] = useState<string>(ACT_FILTER_ALL);
   const [dirFilterLimit, setDirFilterLimit] = useState(CHAPTER_PAGE_SIZE);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerActFilter, setPickerActFilter] = useState<string>(ACT_FILTER_ALL);
   const [pickerFilterLimit, setPickerFilterLimit] = useState(CHAPTER_PAGE_SIZE);
 
+  // Inline chapter title rename state
+  const [isRenamingChapter, setIsRenamingChapter] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameSettledRef = useRef(false);
+
+  // Three-stage continuity UI states
+  const [beforeStatesOpen, setBeforeStatesOpen] = useState(true);
+  const [showOtherBeforeChars, setShowOtherBeforeChars] = useState(false);
+  const [expandedHistoryKeys, setExpandedHistoryKeys] = useState<Record<string, boolean>>({});
+  const [openForeshadowingsOpen, setOpenForeshadowingsOpen] = useState(true);
+  const [currentChangesOpen, setCurrentChangesOpen] = useState(true);
+  const [nextLookaheadOpen, setNextLookaheadOpen] = useState(true);
+
   const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  // Exit inline rename & reset per-chapter transient expand states when switching chapters
+  useEffect(() => {
+    setIsRenamingChapter(false);
+    setExpandedHistoryKeys({});
+    setShowOtherBeforeChars(false);
+  }, [chapter.id]);
+
+  // Focus & select text when entering inline rename mode
+  useEffect(() => {
+    if (!isRenamingChapter) return;
+    const input = renameInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [isRenamingChapter]);
+
+  const startInlineRename = useCallback(() => {
+    if (!onRenameChapter) return;
+    renameSettledRef.current = false;
+    setChapterPickerOpen(false);
+    setRenameDraft(chapter.title || '');
+    setIsRenamingChapter(true);
+  }, [chapter.title, onRenameChapter]);
+
+  const cancelInlineRename = useCallback(() => {
+    renameSettledRef.current = true;
+    setIsRenamingChapter(false);
+  }, []);
+
+  const commitInlineRename = useCallback(() => {
+    if (renameSettledRef.current) return;
+    renameSettledRef.current = true;
+    setIsRenamingChapter(false);
+    const trimmed = renameDraft.trim();
+    if (!trimmed || trimmed === (chapter.title || '').trim()) return;
+    void onRenameChapter?.(chapter.id, trimmed);
+  }, [chapter.id, chapter.title, onRenameChapter, renameDraft]);
+
+  const toggleHistoryKey = useCallback((key: string) => {
+    setExpandedHistoryKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   // Close quick chapter picker on outside click or Escape
   useEffect(() => {
@@ -154,6 +229,87 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     };
   }, [chapterPickerOpen]);
 
+  // Sorted acts & chapter-to-act resolution metadata
+  const sortedActs = useMemo(
+    () => [...data.acts].sort((a, b) => a.order - b.order),
+    [data.acts]
+  );
+
+  const actMetaMap = useMemo(() => {
+    const map = new Map<string, { act: TimelineAct; color: string; index: number }>();
+    sortedActs.forEach((act, idx) => {
+      map.set(act.id, {
+        act,
+        color: TRACK_COLORS[idx % TRACK_COLORS.length],
+        index: idx,
+      });
+    });
+    return map;
+  }, [sortedActs]);
+
+  const { chapterActMap, chapterInferredActMap, actChapterCounts, unassignedActCount } =
+    useMemo(() => {
+      const resolvedMap = new Map<string, string | null>();
+      const inferredMap = new Map<string, string | null>();
+      const counts = new Map<string, number>();
+      let unassigned = 0;
+
+      for (const chap of chapters) {
+        const resolved = resolveChapterActId(chap, data);
+        resolvedMap.set(chap.id, resolved);
+        const inferred = chap.actId
+          ? resolveChapterActId({ ...chap, actId: undefined }, data)
+          : resolved;
+        inferredMap.set(chap.id, inferred);
+
+        if (resolved) {
+          counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+        } else {
+          unassigned += 1;
+        }
+      }
+
+      return {
+        chapterActMap: resolvedMap,
+        chapterInferredActMap: inferredMap,
+        actChapterCounts: counts,
+        unassignedActCount: unassigned,
+      };
+    }, [chapters, data]);
+
+  // Reset invalid act filters if acts changed
+  useEffect(() => {
+    if (
+      dirActFilter !== ACT_FILTER_ALL &&
+      dirActFilter !== ACT_FILTER_UNASSIGNED &&
+      !actMetaMap.has(dirActFilter)
+    ) {
+      setDirActFilter(ACT_FILTER_ALL);
+    }
+    if (dirActFilter === ACT_FILTER_UNASSIGNED && unassignedActCount === 0) {
+      setDirActFilter(ACT_FILTER_ALL);
+    }
+  }, [actMetaMap, dirActFilter, unassignedActCount]);
+
+  useEffect(() => {
+    if (
+      pickerActFilter !== ACT_FILTER_ALL &&
+      pickerActFilter !== ACT_FILTER_UNASSIGNED &&
+      !actMetaMap.has(pickerActFilter)
+    ) {
+      setPickerActFilter(ACT_FILTER_ALL);
+    }
+    if (pickerActFilter === ACT_FILTER_UNASSIGNED && unassignedActCount === 0) {
+      setPickerActFilter(ACT_FILTER_ALL);
+    }
+  }, [actMetaMap, pickerActFilter, unassignedActCount]);
+
+  // Three-stage chapter continuity analysis
+  const continuity = useMemo(
+    () => analyzeChapterContinuity(chapter.id, data),
+    [chapter.id, data]
+  );
+
   // Active chapter position & neighbors
   const activeChapterIdx = useMemo(
     () => chapters.findIndex((c) => c.id === chapter.id),
@@ -165,8 +321,9 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
       ? chapters[activeChapterIdx + 1]
       : null;
 
-  // Progressive chapter window state for large books (> 80 chapters)
+  // Progressive chapter window state for large books (> 80 chapters) & search threshold (> 8 chapters)
   const isLargeChapterList = chapters.length > CHAPTER_PAGE_SIZE;
+  const showChapterSearch = chapters.length > CHAPTER_SEARCH_THRESHOLD;
   const [dirWindow, setDirWindow] = useState<{ start: number; end: number }>(() =>
     computeChapterWindow(chapters.length, activeChapterIdx, CHAPTER_PAGE_SIZE)
   );
@@ -193,35 +350,51 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     });
   }, [activeChapterIdx, chapters.length]);
 
-  // Reset picker progressive window & search when opened
+  // Reset picker progressive window, act filter & search when opened
   useEffect(() => {
     if (!chapterPickerOpen) return;
     setPickerQuery('');
+    setPickerActFilter(ACT_FILTER_ALL);
     setPickerFilterLimit(CHAPTER_PAGE_SIZE);
     setPickerWindow(computeChapterWindow(chapters.length, activeChapterIdx, CHAPTER_PAGE_SIZE));
   }, [activeChapterIdx, chapterPickerOpen, chapters.length]);
 
-  // Reset directory filter limit when query changes
+  // Reset directory filter limit when query or act filter changes
   useEffect(() => {
     setDirFilterLimit(CHAPTER_PAGE_SIZE);
-  }, [dirQuery]);
+  }, [dirActFilter, dirQuery]);
+
+  const matchesActFilter = useCallback(
+    (chapId: string, filter: string): boolean => {
+      if (filter === ACT_FILTER_ALL) return true;
+      const resolved = chapterActMap.get(chapId) ?? null;
+      if (filter === ACT_FILTER_UNASSIGNED) return resolved === null;
+      return resolved === filter;
+    },
+    [chapterActMap]
+  );
 
   // Indexed chapter list for directory tab (filtered or windowed)
   const directorySlice = useMemo(() => {
     const q = dirQuery.trim().toLowerCase();
-    if (q) {
+    const hasFilter = Boolean(q) || dirActFilter !== ACT_FILTER_ALL;
+    if (hasFilter) {
       const matched: { chap: Chapter; idx: number }[] = [];
       for (let idx = 0; idx < chapters.length; idx += 1) {
         const chap = chapters[idx];
-        const numStr = String(idx + 1);
-        const padStr = numStr.padStart(2, '0');
-        if (
-          (chap.title || '').toLowerCase().includes(q) ||
-          numStr.includes(q) ||
-          padStr.includes(q)
-        ) {
-          matched.push({ chap, idx });
+        if (!matchesActFilter(chap.id, dirActFilter)) continue;
+        if (q) {
+          const numStr = String(idx + 1);
+          const padStr = numStr.padStart(2, '0');
+          if (
+            !(chap.title || '').toLowerCase().includes(q) &&
+            !numStr.includes(q) &&
+            !padStr.includes(q)
+          ) {
+            continue;
+          }
         }
+        matched.push({ chap, idx });
       }
       return {
         items: matched.slice(0, dirFilterLimit),
@@ -255,7 +428,16 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
       totalMatched: chapters.length,
       isFiltered: false,
     };
-  }, [chapters, dirFilterLimit, dirQuery, dirWindow.end, dirWindow.start, isLargeChapterList]);
+  }, [
+    chapters,
+    dirActFilter,
+    dirFilterLimit,
+    dirQuery,
+    dirWindow.end,
+    dirWindow.start,
+    isLargeChapterList,
+    matchesActFilter,
+  ]);
 
   // Indexed chapter list for top chapter picker dropdown (only computed while open)
   const pickerSlice = useMemo(() => {
@@ -268,19 +450,24 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
       };
     }
     const q = pickerQuery.trim().toLowerCase();
-    if (q) {
+    const hasFilter = Boolean(q) || pickerActFilter !== ACT_FILTER_ALL;
+    if (hasFilter) {
       const matched: { chap: Chapter; idx: number }[] = [];
       for (let idx = 0; idx < chapters.length; idx += 1) {
         const chap = chapters[idx];
-        const numStr = String(idx + 1);
-        const padStr = numStr.padStart(2, '0');
-        if (
-          (chap.title || '').toLowerCase().includes(q) ||
-          numStr.includes(q) ||
-          padStr.includes(q)
-        ) {
-          matched.push({ chap, idx });
+        if (!matchesActFilter(chap.id, pickerActFilter)) continue;
+        if (q) {
+          const numStr = String(idx + 1);
+          const padStr = numStr.padStart(2, '0');
+          if (
+            !(chap.title || '').toLowerCase().includes(q) &&
+            !numStr.includes(q) &&
+            !padStr.includes(q)
+          ) {
+            continue;
+          }
         }
+        matched.push({ chap, idx });
       }
       return {
         items: matched.slice(0, pickerFilterLimit),
@@ -315,6 +502,8 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     chapterPickerOpen,
     chapters,
     isLargeChapterList,
+    matchesActFilter,
+    pickerActFilter,
     pickerFilterLimit,
     pickerQuery,
     pickerWindow.end,
@@ -369,8 +558,6 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
         .filter((s): s is PlotCard => Boolean(s)),
     [chapter.sceneIds, sceneMap]
   );
-
-  const lastSceneId = chapScenes[chapScenes.length - 1]?.id;
 
   // Checked beats progress calculation
   const checkedBeatSet = useMemo(
@@ -468,17 +655,6 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     return list;
   }, [chapScenes, charMap, scannedEntities.characterHits, scannedEntities.characterIds]);
 
-  // Cumulative character state up to the last scene of this chapter
-  const characterStatesMap = useMemo(() => {
-    const map = new Map<string, CharacterTimelineStateItem[]>();
-    const targetSceneId = lastSceneId ?? '';
-    for (const item of radarCharacters) {
-      const states = getCharacterStateUpToScene(item.character.id, targetSceneId, data);
-      map.set(item.character.id, states);
-    }
-    return map;
-  }, [data, lastSceneId, radarCharacters]);
-
   // World entries radar: prose-mentioned first, then chapter-linked
   const radarWorlds = useMemo(() => {
     const sceneWorldSet = new Set<string>(chapScenes.flatMap((s) => s.worldIds));
@@ -545,7 +721,10 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     [chapter.draft, hasDraftExcerpt]
   );
 
-  const castTabCount = radarCharacters.length + chapterForeshadowings.length;
+  const currentForeshadowingCount =
+    continuity?.current.foreshadowingMilestones.length ?? chapterForeshadowings.length;
+  const openForeshadowingCount = continuity?.before.openForeshadowings.length ?? 0;
+  const castTabCount = radarCharacters.length + currentForeshadowingCount;
   const loreTabCount = radarWorlds.length + (hasDraftExcerpt ? 1 : 0);
   const proseCharCount = scannedEntities.characterIds.length;
   const proseWorldCount = scannedEntities.worldIds.length;
@@ -557,6 +736,481 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
     locale === 'en'
       ? 'text-[length:clamp(11px,0.82em,14px)]'
       : 'text-[length:clamp(11px,0.86em,15px)]';
+
+  const renderActFilterPills = (
+    selectedAct: string,
+    onSelectAct: (actId: string) => void
+  ) => {
+    if (sortedActs.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onSelectAct(ACT_FILTER_ALL)}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.78em] font-medium cursor-pointer transition"
+          style={{
+            background:
+              selectedAct === ACT_FILTER_ALL ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+            color: selectedAct === ACT_FILTER_ALL ? '#ffffff' : 'var(--text-muted)',
+          }}
+        >
+          <span>{tr('全部', 'All')}</span>
+          <span className="font-mono-code opacity-80">{chapters.length}</span>
+        </button>
+
+        {sortedActs.map((act) => {
+          const meta = actMetaMap.get(act.id);
+          const count = actChapterCounts.get(act.id) ?? 0;
+          const isSelected = selectedAct === act.id;
+          return (
+            <button
+              key={act.id}
+              type="button"
+              onClick={() => onSelectAct(act.id)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.78em] font-medium cursor-pointer transition max-w-full"
+              style={{
+                background: isSelected ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+                color: isSelected ? '#ffffff' : 'var(--text-muted)',
+              }}
+              title={act.name}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: isSelected ? '#ffffff' : meta?.color ?? 'var(--accent-indigo)' }}
+              />
+              <span className="truncate max-w-[8.5em]">{act.name}</span>
+              <span className="font-mono-code opacity-80 shrink-0">{count}</span>
+            </button>
+          );
+        })}
+
+        {unassignedActCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onSelectAct(ACT_FILTER_UNASSIGNED)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.78em] font-medium cursor-pointer transition"
+            style={{
+              background:
+                selectedAct === ACT_FILTER_UNASSIGNED ? 'var(--accent-indigo)' : 'var(--bg-subtle)',
+              color: selectedAct === ACT_FILTER_UNASSIGNED ? '#ffffff' : 'var(--text-muted)',
+            }}
+          >
+            <span>{tr('未分卷', 'Unassigned')}</span>
+            <span className="font-mono-code opacity-80">{unassignedActCount}</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderNextLookaheadCard = () => {
+    const next = continuity?.next;
+    if (!next) return null;
+
+    const firstNextScene = next.scenes[0] ?? null;
+    const hasHandoff = Boolean(
+      next.transitionOut || next.notes.trim() || next.hook.trim() || firstNextScene
+    );
+    const hasChanges = next.upcomingStateChanges.length > 0;
+    const hasForeshadowings = next.upcomingForeshadowings.length > 0;
+    const hasMovements = next.characterMovements.length > 0;
+    const hasAnyContent = hasHandoff || hasChanges || hasForeshadowings || hasMovements;
+
+    return (
+      <section
+        className="rounded-xl border overflow-hidden"
+        style={{
+          background:
+            'color-mix(in srgb, var(--accent-indigo-soft) 35%, var(--bg-canvas))',
+          borderColor:
+            'color-mix(in srgb, var(--accent-indigo) 28%, var(--border-ink))',
+        }}
+      >
+        <div
+          className="px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-hover)] transition"
+          onClick={() => setNextLookaheadOpen((v) => !v)}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Compass
+              className="w-4 h-4 shrink-0"
+              style={{ color: 'var(--accent-indigo)' }}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="text-[0.86em] font-semibold shrink-0"
+                  style={{ color: 'var(--accent-indigo)' }}
+                >
+                  {tr('下一章预告', 'Next chapter')}
+                </span>
+                <span
+                  className="text-[0.86em] shrink-0"
+                  style={{ color: 'var(--text-faint)' }}
+                >
+                  ·
+                </span>
+                <span className="font-serif-editorial text-[0.95em] font-semibold truncate">
+                  {next.chapterTitle || tr('未命名章节', 'Untitled chapter')}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectChapter(next.chapterId);
+              }}
+              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[0.78em] font-medium cursor-pointer transition hover:opacity-85"
+              style={{
+                background: 'var(--accent-indigo-soft)',
+                color: 'var(--accent-indigo)',
+              }}
+              title={tr(`切换到下一章：${next.chapterTitle}`, `Switch to ${next.chapterTitle}`)}
+            >
+              <span>{tr('前往', 'Go')}</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${nextLookaheadOpen ? 'rotate-180' : ''}`}
+              style={{ color: 'var(--text-muted)' }}
+            />
+          </div>
+        </div>
+
+        {nextLookaheadOpen && (
+          <div
+            className="px-3.5 pb-3.5 pt-2.5 border-t space-y-3"
+            style={{ borderColor: 'color-mix(in srgb, var(--accent-indigo) 16%, var(--border-ink))' }}
+          >
+            {!hasAnyContent ? (
+              <p className="text-[0.9em]" style={{ color: 'var(--text-faint)' }}>
+                {tr(
+                  '下一章暂未编排细纲、状态变动或备注。',
+                  'No scenes, state changes, or notes planned in the next chapter yet.'
+                )}
+              </p>
+            ) : (
+              <>
+                {/* Handoff & Opening Scene */}
+                {hasHandoff && (
+                  <div className="space-y-2">
+                    {next.transitionOut && (
+                      <div
+                        className="px-2.5 py-2 rounded-lg text-[0.92em] leading-relaxed break-words border border-dashed"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                        }}
+                      >
+                        <span
+                          className="text-[0.84em] font-semibold mr-1.5"
+                          style={{ color: 'var(--accent-indigo)' }}
+                        >
+                          {tr('本章末场转场', 'Transition out')}
+                        </span>
+                        <MentionRichText text={next.transitionOut} />
+                      </div>
+                    )}
+
+                    {(next.notes.trim() || next.hook.trim()) && (
+                      <div
+                        className="px-2.5 py-2 rounded-lg text-[0.92em] leading-relaxed break-words space-y-1"
+                        style={{ background: 'var(--bg-surface)' }}
+                      >
+                        {next.notes.trim() && (
+                          <div>
+                            <span
+                              className="text-[0.84em] font-semibold mr-1.5"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {tr('下章备注', 'Next notes')}
+                            </span>
+                            <MentionRichText text={next.notes.trim()} />
+                          </div>
+                        )}
+                        {next.hook.trim() && (
+                          <div style={{ color: 'var(--text-muted)' }}>
+                            <span
+                              className="text-[0.84em] font-semibold mr-1.5"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {tr('钩子/补充', 'Hook')}
+                            </span>
+                            <MentionRichText text={next.hook.trim()} />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {firstNextScene && (
+                      <div
+                        className="px-2.5 py-2 rounded-lg border space-y-1"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          borderColor: 'var(--border-ink)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span
+                              className="text-[0.8em] font-semibold px-1.5 py-0.5 rounded shrink-0"
+                              style={{
+                                background: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              {tr('下章首场', 'Opening scene')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onSetInspector({ kind: 'plot', id: firstNextScene.id })}
+                              className="font-serif-editorial text-[0.95em] font-semibold truncate hover:underline cursor-pointer text-left"
+                              style={{ color: 'var(--text-ink)' }}
+                            >
+                              {firstNextScene.title || tr('未命名场景', 'Untitled scene')}
+                            </button>
+                          </div>
+                          {next.scenes.length > 1 && (
+                            <span
+                              className="font-mono-code text-[0.8em] shrink-0"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {tr(`共 ${next.scenes.length} 场`, `${next.scenes.length} scenes`)}
+                            </span>
+                          )}
+                        </div>
+                        {firstNextScene.summary.trim() && (
+                          <div
+                            className="text-[0.9em] leading-relaxed line-clamp-2 break-words"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <MentionRichText text={firstNextScene.summary.trim()} />
+                          </div>
+                        )}
+                        {firstNextScene.firstBeat && (
+                          <div
+                            className="text-[0.88em] leading-relaxed break-words flex items-start gap-1.5 pt-0.5"
+                            style={{ color: 'var(--text-ink)' }}
+                          >
+                            <span
+                              className="text-[0.84em] font-semibold shrink-0"
+                              style={{ color: 'var(--accent-indigo)' }}
+                            >
+                              {tr('首条桥段：', 'Beat 1: ')}
+                            </span>
+                            <span className="flex-1 min-w-0 line-clamp-2">
+                              <MentionRichText text={firstNextScene.firstBeat} />
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Upcoming Character State Changes */}
+                {hasChanges && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[0.84em] font-semibold flex items-center gap-1.5"
+                      style={{ color: 'var(--accent-indigo)' }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      {tr(
+                        `下章角色状态预告 (${next.upcomingStateChanges.length})`,
+                        `Upcoming state changes (${next.upcomingStateChanges.length})`
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {next.upcomingStateChanges.map((item) => (
+                        <div
+                          key={item.changeId}
+                          className="px-2.5 py-2 rounded-lg border text-[0.92em] leading-relaxed space-y-1"
+                          style={{
+                            background: item.isCurrentChapterChar
+                              ? 'color-mix(in srgb, var(--accent-amber-soft) 55%, var(--bg-surface))'
+                              : 'var(--bg-surface)',
+                            borderColor: item.isCurrentChapterChar
+                              ? 'color-mix(in srgb, var(--accent-amber) 35%, var(--border-ink))'
+                              : 'var(--border-ink)',
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ background: item.characterColor }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetInspector({ kind: 'character', id: item.characterId })
+                              }
+                              className="font-semibold hover:underline cursor-pointer"
+                            >
+                              {item.characterName}
+                            </button>
+                            <span
+                              className="px-1.5 py-0.2 rounded text-[0.84em] font-medium"
+                              style={{
+                                background: 'var(--accent-indigo-soft)',
+                                color: 'var(--accent-indigo)',
+                              }}
+                            >
+                              {item.category}
+                            </span>
+                            {item.isCurrentChapterChar && (
+                              <span
+                                className="px-1.5 py-0.2 rounded-full text-[0.78em] font-semibold"
+                                style={{
+                                  background: 'var(--accent-amber-soft)',
+                                  color: 'var(--accent-amber)',
+                                }}
+                              >
+                                {tr('本章出场 · 可提前铺垫', 'In this ch. · Foreshadow')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="break-words" style={{ color: 'var(--text-ink)' }}>
+                            <MentionRichText text={item.detail} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Upcoming Foreshadowings */}
+                {hasForeshadowings && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[0.84em] font-semibold flex items-center gap-1.5"
+                      style={{ color: 'var(--accent-vermilion)' }}
+                    >
+                      <Flag className="w-3.5 h-3.5 shrink-0" />
+                      {tr(
+                        `下章伏笔预告 (${next.upcomingForeshadowings.length})`,
+                        `Upcoming foreshadowings (${next.upcomingForeshadowings.length})`
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {next.upcomingForeshadowings.map((m) => {
+                        const kindMeta = FORESHADOWING_KIND_MAP[m.kind];
+                        const isPriority = m.kind === 'payoff' || m.kind === 'hint';
+                        const badgeText =
+                          m.kind === 'payoff'
+                            ? tr('即将回收', 'Payoff next')
+                            : m.kind === 'hint'
+                              ? tr('即将推进', 'Hint next')
+                              : tr('下章埋坑', 'Plant next');
+                        return (
+                          <div
+                            key={m.milestoneId}
+                            className="px-2.5 py-2 rounded-lg border text-[0.92em] leading-relaxed space-y-1"
+                            style={{
+                              background: isPriority
+                                ? `color-mix(in srgb, ${kindMeta?.color ?? '#436E5A'} 10%, var(--bg-surface))`
+                                : 'var(--bg-surface)',
+                              borderColor: isPriority
+                                ? `color-mix(in srgb, ${kindMeta?.color ?? '#436E5A'} 32%, var(--border-ink))`
+                                : 'var(--border-ink)',
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[0.8em] font-semibold text-white shrink-0"
+                                style={{ background: kindMeta?.color ?? 'var(--accent-vermilion)' }}
+                              >
+                                {badgeText}
+                              </span>
+                              <span className="font-semibold break-words">{m.threadTitle}</span>
+                            </div>
+                            {m.note.trim() && (
+                              <div className="break-words" style={{ color: 'var(--text-muted)' }}>
+                                <MentionRichText text={m.note.trim()} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Character Movements (Debut / Return) */}
+                {hasMovements && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[0.84em] font-semibold flex items-center gap-1.5"
+                      style={{ color: 'var(--accent-sage)' }}
+                    >
+                      <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                      {tr(
+                        `下章人物动向 (${next.characterMovements.length})`,
+                        `Upcoming cast movements (${next.characterMovements.length})`
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {next.characterMovements.map((mv) => (
+                        <button
+                          key={mv.characterId}
+                          type="button"
+                          onClick={() =>
+                            onSetInspector({ kind: 'character', id: mv.characterId })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[0.86em] cursor-pointer transition hover:border-[var(--accent-indigo)]"
+                          style={{
+                            background: 'var(--bg-surface)',
+                            borderColor: 'var(--border-ink)',
+                          }}
+                          title={
+                            mv.kind === 'return' && mv.lastSeenChapterTitle
+                              ? tr(
+                                  `上次出场：${mv.lastSeenChapterTitle}`,
+                                  `Last seen: ${mv.lastSeenChapterTitle}`
+                                )
+                              : mv.characterRole || undefined
+                          }
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: mv.characterColor }}
+                          />
+                          <span className="font-medium">{mv.characterName}</span>
+                          <span
+                            className="px-1.5 py-0.2 rounded-full text-[0.82em] font-semibold"
+                            style={{
+                              background:
+                                mv.kind === 'debut'
+                                  ? 'var(--accent-sage-soft)'
+                                  : 'var(--accent-amber-soft)',
+                              color:
+                                mv.kind === 'debut'
+                                  ? 'var(--accent-sage)'
+                                  : 'var(--accent-amber)',
+                            }}
+                          >
+                            {mv.kind === 'debut'
+                              ? tr('新登场', 'Debut')
+                              : tr(
+                                  `阔别 ${mv.gapChapters ?? 1} 章回归`,
+                                  `Returns after ${mv.gapChapters ?? 1} ch.`
+                                )}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
     <aside
@@ -600,45 +1254,135 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          {/* Current Chapter Dropdown Selector */}
+          {/* Current Chapter Dropdown Selector + Inline Rename */}
           <div ref={pickerRef} className="relative flex-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => setChapterPickerOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left hover:bg-[var(--bg-hover)] cursor-pointer transition"
-              style={{
-                borderColor: chapterPickerOpen
-                  ? 'var(--accent-indigo)'
-                  : 'var(--border-ink)',
-                background: 'var(--bg-canvas)',
-                color: 'var(--text-ink)',
-              }}
-              aria-expanded={chapterPickerOpen}
-              title={tr(
-                `${chapter.title || '未命名章节'} · ${chapter.sceneIds.length} 场 · ${activeChapterWordCount.toLocaleString()} 字`,
-                `${chapter.title || 'Untitled chapter'} · ${chapter.sceneIds.length} scenes · ${activeChapterWordCount.toLocaleString()} chars`
-              )}
-            >
-              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {isRenamingChapter ? (
+              <div
+                className="w-full flex items-center gap-1 px-2 py-1 rounded-lg border"
+                style={{
+                  borderColor: 'var(--accent-indigo)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-ink)',
+                }}
+              >
                 <span
                   className="font-mono-code text-[0.86em] font-medium shrink-0"
                   style={{ color: 'var(--accent-indigo)' }}
                 >
                   {String(Math.max(0, activeChapterIdx) + 1).padStart(2, '0')}
                 </span>
-                <span className="font-serif-editorial text-[1.05em] font-semibold truncate">
-                  {chapter.title || tr('未命名章节', 'Untitled chapter')}
-                </span>
+                <input
+                  ref={renameInputRef}
+                  type="text"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={commitInlineRename}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitInlineRename();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      cancelInlineRename();
+                    }
+                  }}
+                  placeholder={tr('输入章节名…', 'Chapter title…')}
+                  className="flex-1 min-w-0 bg-transparent font-serif-editorial text-[1.02em] font-semibold outline-none"
+                  style={{ color: 'var(--text-ink)' }}
+                  aria-label={tr('重命名章节', 'Rename chapter')}
+                />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={commitInlineRename}
+                  className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: 'var(--accent-sage)' }}
+                  title={tr('确认保存 (Enter)', 'Save (Enter)')}
+                  aria-label={tr('确认重命名', 'Confirm rename')}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={cancelInlineRename}
+                  className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: 'var(--text-faint)' }}
+                  title={tr('取消 (Esc)', 'Cancel (Esc)')}
+                  aria-label={tr('取消重命名', 'Cancel rename')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <ChevronDown
-                className={`w-4 h-4 shrink-0 transition-transform ${
-                  chapterPickerOpen ? 'rotate-180' : ''
-                }`}
-                style={{ color: 'var(--text-muted)' }}
-              />
-            </button>
+            ) : (
+              <div
+                className="w-full flex items-center rounded-lg border transition overflow-hidden"
+                style={{
+                  borderColor: chapterPickerOpen
+                    ? 'var(--accent-indigo)'
+                    : 'var(--border-ink)',
+                  background: 'var(--bg-canvas)',
+                  color: 'var(--text-ink)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setChapterPickerOpen((v) => !v)}
+                  onDoubleClick={(e) => {
+                    if (!onRenameChapter) return;
+                    e.stopPropagation();
+                    startInlineRename();
+                  }}
+                  className="flex-1 min-w-0 flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  aria-expanded={chapterPickerOpen}
+                  title={tr(
+                    `${chapter.title || '未命名章节'} · ${chapter.sceneIds.length} 场 · ${activeChapterWordCount.toLocaleString()} 字${onRenameChapter ? '（双击或点右侧铅笔改名）' : ''}`,
+                    `${chapter.title || 'Untitled chapter'} · ${chapter.sceneIds.length} scenes · ${activeChapterWordCount.toLocaleString()} chars${onRenameChapter ? ' (double-click or click pencil to rename)' : ''}`
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span
+                      className="font-mono-code text-[0.86em] font-medium shrink-0"
+                      style={{ color: 'var(--accent-indigo)' }}
+                    >
+                      {String(Math.max(0, activeChapterIdx) + 1).padStart(2, '0')}
+                    </span>
+                    <span className="font-serif-editorial text-[1.05em] font-semibold truncate">
+                      {chapter.title || tr('未命名章节', 'Untitled chapter')}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform ${
+                      chapterPickerOpen ? 'rotate-180' : ''
+                    }`}
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                </button>
 
-            {chapterPickerOpen && (
+                {onRenameChapter && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startInlineRename();
+                    }}
+                    className="px-1.5 py-1.5 border-l hover:bg-[var(--bg-hover)] cursor-pointer transition shrink-0"
+                    style={{
+                      borderColor: 'var(--border-ink)',
+                      color: 'var(--text-muted)',
+                    }}
+                    title={tr('修改章节名', 'Rename chapter')}
+                    aria-label={tr('修改章节名', 'Rename chapter')}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {chapterPickerOpen && !isRenamingChapter && (
               <div
                 className="absolute left-0 right-0 top-full mt-1.5 max-h-80 overflow-y-auto rounded-xl border p-1.5 z-50 space-y-1"
                 style={{
@@ -647,48 +1391,54 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                   boxShadow: 'var(--shadow-float)',
                 }}
               >
-                {isLargeChapterList && (
+                {(showChapterSearch || sortedActs.length > 0) && (
                   <div
-                    className="sticky top-0 z-10 pb-1.5 mb-1 border-b"
+                    className="sticky top-0 z-10 pb-1.5 mb-1 border-b space-y-1.5"
                     style={{
                       background: 'var(--bg-elevated)',
                       borderColor: 'var(--border-ink)',
                     }}
                   >
-                    <div
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg border"
-                      style={{
-                        background: 'var(--bg-input)',
-                        borderColor: 'var(--border-input)',
-                      }}
-                    >
-                      <Search
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: 'var(--text-faint)' }}
-                      />
-                      <input
-                        type="text"
-                        value={pickerQuery}
-                        onChange={(e) => {
-                          setPickerQuery(e.target.value);
-                          setPickerFilterLimit(CHAPTER_PAGE_SIZE);
+                    {showChapterSearch && (
+                      <div
+                        className="flex items-center gap-1.5 px-2 py-1 rounded-lg border"
+                        style={{
+                          background: 'var(--bg-input)',
+                          borderColor: 'var(--border-input)',
                         }}
-                        placeholder={tr('快速过滤章节标题或序号…', 'Filter chapters by title or #…')}
-                        className="flex-1 min-w-0 bg-transparent text-[1em] outline-none"
-                        style={{ color: 'var(--text-ink)' }}
-                      />
-                      {pickerQuery && (
-                        <button
-                          type="button"
-                          onClick={() => setPickerQuery('')}
-                          className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                      >
+                        <Search
+                          className="w-3.5 h-3.5 shrink-0"
                           style={{ color: 'var(--text-faint)' }}
-                          aria-label={tr('清空搜索', 'Clear filter')}
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                        />
+                        <input
+                          type="text"
+                          value={pickerQuery}
+                          onChange={(e) => {
+                            setPickerQuery(e.target.value);
+                            setPickerFilterLimit(CHAPTER_PAGE_SIZE);
+                          }}
+                          placeholder={tr('快速过滤章节标题或序号…', 'Filter chapters by title or #…')}
+                          className="flex-1 min-w-0 bg-transparent text-[0.95em] outline-none"
+                          style={{ color: 'var(--text-ink)' }}
+                        />
+                        {pickerQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setPickerQuery('')}
+                            className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                            style={{ color: 'var(--text-faint)' }}
+                            aria-label={tr('清空搜索', 'Clear filter')}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {renderActFilterPills(pickerActFilter, (actId) => {
+                      setPickerActFilter(actId);
+                      setPickerFilterLimit(CHAPTER_PAGE_SIZE);
+                    })}
                   </div>
                 )}
 
@@ -726,6 +1476,8 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                       ? activeChapterWordCount
                       : (chapterStats[ch.id]?.wordCount ?? 0);
                     const statusMeta = PLOT_STATUS_MAP[ch.status] ?? PLOT_STATUS_MAP.draft;
+                    const resolvedActId = chapterActMap.get(ch.id) ?? null;
+                    const actMeta = resolvedActId ? actMetaMap.get(resolvedActId) : undefined;
                     return (
                       <button
                         key={ch.id}
@@ -765,13 +1517,24 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                           )}
                         </div>
                         <div
-                          className="pl-4 flex items-center justify-between gap-2 text-[0.86em]"
+                          className="pl-4 flex items-center justify-between gap-2 text-[0.84em]"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <span>
-                            {tr(`${ch.sceneIds.length} 场`, `${ch.sceneIds.length} scenes`)}
-                          </span>
-                          <span className="font-mono-code">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="shrink-0">
+                              {tr(`${ch.sceneIds.length} 场`, `${ch.sceneIds.length} scenes`)}
+                            </span>
+                            {actMeta && (
+                              <span className="inline-flex items-center gap-1 truncate opacity-80">
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ background: actMeta.color }}
+                                />
+                                <span className="truncate">{actMeta.act.name}</span>
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono-code shrink-0">
                             {tr(`${wc.toLocaleString()} 字`, `${wc.toLocaleString()} chars`)}
                           </span>
                         </div>
@@ -1033,40 +1796,43 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
             </button>
           </div>
 
-          {/* Quick Filter Input for Large Chapter Lists (> 80 chapters) */}
-          {isLargeChapterList && (
-            <div className="px-3 pb-2 shrink-0">
-              <div
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border"
-                style={{
-                  background: 'var(--bg-input)',
-                  borderColor: 'var(--border-input)',
-                }}
-              >
-                <Search
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: 'var(--text-faint)' }}
-                />
-                <input
-                  type="text"
-                  value={dirQuery}
-                  onChange={(e) => setDirQuery(e.target.value)}
-                  placeholder={tr('快速过滤章节标题或序号…', 'Filter chapters by title or #…')}
-                  className="flex-1 min-w-0 bg-transparent text-[1em] outline-none"
-                  style={{ color: 'var(--text-ink)' }}
-                />
-                {dirQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setDirQuery('')}
-                    className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+          {/* Act Filter Pills & Quick Search (> 8 chapters) */}
+          {(sortedActs.length > 0 || showChapterSearch) && (
+            <div className="px-3 pb-2 space-y-1.5 shrink-0">
+              {renderActFilterPills(dirActFilter, setDirActFilter)}
+              {showChapterSearch && (
+                <div
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border"
+                  style={{
+                    background: 'var(--bg-input)',
+                    borderColor: 'var(--border-input)',
+                  }}
+                >
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
                     style={{ color: 'var(--text-faint)' }}
-                    aria-label={tr('清空搜索', 'Clear filter')}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+                  />
+                  <input
+                    type="text"
+                    value={dirQuery}
+                    onChange={(e) => setDirQuery(e.target.value)}
+                    placeholder={tr('快速过滤章节标题或序号…', 'Filter chapters by title or #…')}
+                    className="flex-1 min-w-0 bg-transparent text-[0.95em] outline-none"
+                    style={{ color: 'var(--text-ink)' }}
+                  />
+                  {dirQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setDirQuery('')}
+                      className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                      style={{ color: 'var(--text-faint)' }}
+                      aria-label={tr('清空搜索', 'Clear filter')}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1143,12 +1909,25 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                       : 0;
                   const goalReached = targetWords > 0 && wordCount >= targetWords;
                   const indexLabel = String(idx + 1).padStart(2, '0');
+                  const resolvedActId = chapterActMap.get(chap.id) ?? null;
+                  const inferredActId = chapterInferredActMap.get(chap.id) ?? null;
+                  const actMeta = resolvedActId ? actMetaMap.get(resolvedActId) : undefined;
+                  const inferredActMeta = inferredActId ? actMetaMap.get(inferredActId) : undefined;
+                  const manualActValue =
+                    chap.actId && actMetaMap.has(chap.actId) ? chap.actId : '';
 
                   return (
-                    <button
+                    <div
                       key={chap.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onSelectChapter(chap.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectChapter(chap.id);
+                        }
+                      }}
                       className={`w-full text-left p-3.5 rounded-xl cursor-pointer transition relative group ${
                         isActive ? '' : 'hover:border-[var(--accent-indigo)]'
                       }`}
@@ -1211,14 +1990,80 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                         </div>
                       </div>
 
-                      {/* Row 2: Scene count & live word count */}
+                      {/* Row 2: Scene count, Act indicator/switcher & live word count */}
                       <div
-                        className="mt-2 pl-4 flex items-center justify-between gap-2 text-[0.86em]"
+                        className="mt-2 pl-4 flex items-center justify-between gap-2 text-[0.84em]"
                         style={{ color: 'var(--text-muted)' }}
                       >
-                        <span className="truncate">
-                          {tr(`${chap.sceneIds.length} 场`, `${chap.sceneIds.length} scenes`)}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span className="shrink-0">
+                            {tr(`${chap.sceneIds.length} 场`, `${chap.sceneIds.length} scenes`)}
+                          </span>
+                          {sortedActs.length > 0 &&
+                            (onUpdateChapterAct ? (
+                              <span
+                                className="inline-flex items-center gap-1 min-w-0 max-w-[11em] px-1.5 py-0.2 rounded-md"
+                                style={{ background: 'var(--bg-subtle)' }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{
+                                    background: actMeta?.color ?? 'var(--text-faint)',
+                                  }}
+                                />
+                                <select
+                                  value={manualActValue}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    const nextVal = e.target.value;
+                                    onUpdateChapterAct(chap.id, nextVal || undefined);
+                                  }}
+                                  aria-label={tr('切换归属卷', 'Change chapter act')}
+                                  className="min-w-0 bg-transparent text-[0.92em] outline-none cursor-pointer truncate"
+                                  style={{ color: 'var(--text-muted)' }}
+                                  title={
+                                    manualActValue
+                                      ? tr(
+                                          `手动归属：${actMeta?.act.name ?? ''}`,
+                                          `Assigned act: ${actMeta?.act.name ?? ''}`
+                                        )
+                                      : tr(
+                                          `自动跟随场景：${inferredActMeta?.act.name ?? '未分卷'}`,
+                                          `Auto from scenes: ${inferredActMeta?.act.name ?? 'Unassigned'}`
+                                        )
+                                  }
+                                >
+                                  <option value="">
+                                    {inferredActMeta
+                                      ? tr(
+                                          `自动 · ${inferredActMeta.act.name}`,
+                                          `Auto · ${inferredActMeta.act.name}`
+                                        )
+                                      : tr('自动 · 未分卷', 'Auto · Unassigned')}
+                                  </option>
+                                  {sortedActs.map((act) => (
+                                    <option key={act.id} value={act.id}>
+                                      {act.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </span>
+                            ) : actMeta ? (
+                              <span
+                                className="inline-flex items-center gap-1 min-w-0 truncate opacity-85"
+                                title={actMeta.act.name}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ background: actMeta.color }}
+                                />
+                                <span className="truncate">{actMeta.act.name}</span>
+                              </span>
+                            ) : null)}
+                        </div>
                         <span
                           className="font-mono-code shrink-0"
                           style={{
@@ -1270,7 +2115,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                           />
                         </div>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
 
@@ -1687,7 +2532,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                               className="flex-1 min-w-0 text-[1em] leading-relaxed break-words"
                               style={{ color: 'var(--text-ink)' }}
                             >
-                              {transitionOut}
+                              <MentionRichText text={transitionOut} />
                             </span>
                           </div>
                         )}
@@ -1696,12 +2541,578 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                   })}
                 </div>
               )}
+
+              {/* Stage 3: Next Chapter Lookahead Card */}
+              {renderNextLookaheadCard()}
             </>
           )}
 
-          {/* ================= TAB 3: CAST & CLUES ================= */}
+          {/* ================= TAB 3: CAST & CLUES (3-STAGE CONTINUITY) ================= */}
           {activeTab === 'cast' && (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              {/* STAGE 1A: Before This Chapter — Grouped Character States */}
+              {continuity && (
+                <section
+                  className="rounded-xl border overflow-hidden"
+                  style={{
+                    background: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-ink)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setBeforeStatesOpen((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                  >
+                    <div
+                      className="text-[0.9em] font-semibold flex items-center gap-1.5 min-w-0"
+                      style={{ color: 'var(--accent-indigo)' }}
+                    >
+                      <Activity className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {tr('进入本章前 · 角色最新状态', 'Before chapter · Character states')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-mono-code text-[0.84em]"
+                        style={{ color: 'var(--text-faint)' }}
+                      >
+                        {continuity.before.characterStates.length}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${
+                          beforeStatesOpen ? 'rotate-180' : ''
+                        }`}
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </div>
+                  </button>
+
+                  {beforeStatesOpen && (
+                    <div
+                      className="px-3.5 pb-3 pt-2.5 border-t space-y-2.5"
+                      style={{ borderColor: 'var(--border-ink)' }}
+                    >
+                      {continuity.before.characterStates.length === 0 ? (
+                        <p className="text-[0.9em]" style={{ color: 'var(--text-faint)' }}>
+                          {tr(
+                            '前置章节暂无记录角色状态变化。',
+                            'No character state changes recorded before this chapter.'
+                          )}
+                        </p>
+                      ) : (
+                        (() => {
+                          const priorityChars = continuity.before.characterStates.filter(
+                            (cs) => cs.inCurrentChapter || cs.inNextChapter
+                          );
+                          const otherChars = continuity.before.characterStates.filter(
+                            (cs) => !cs.inCurrentChapter && !cs.inNextChapter
+                          );
+                          const visibleChars =
+                            priorityChars.length > 0
+                              ? showOtherBeforeChars
+                                ? continuity.before.characterStates
+                                : priorityChars
+                              : continuity.before.characterStates;
+
+                          return (
+                            <>
+                              {visibleChars.map((cs) => (
+                                <div
+                                  key={cs.characterId}
+                                  className="p-2.5 rounded-lg border space-y-2"
+                                  style={{
+                                    background: 'var(--bg-surface)',
+                                    borderColor: cs.inCurrentChapter
+                                      ? 'color-mix(in srgb, var(--accent-indigo) 30%, var(--border-ink))'
+                                      : 'var(--border-ink)',
+                                  }}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSetInspector({ kind: 'character', id: cs.characterId })
+                                      }
+                                      className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:underline text-left"
+                                    >
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                                        style={{ background: cs.characterColor }}
+                                      />
+                                      <span className="font-semibold text-[0.98em] truncate">
+                                        {cs.characterName}
+                                      </span>
+                                    </button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {cs.inCurrentChapter && (
+                                        <span
+                                          className="px-1.5 py-0.2 rounded-full text-[0.76em] font-semibold"
+                                          style={{
+                                            background: 'var(--accent-indigo-soft)',
+                                            color: 'var(--accent-indigo)',
+                                          }}
+                                        >
+                                          {tr('本章出场', 'In chapter')}
+                                        </span>
+                                      )}
+                                      {!cs.inCurrentChapter && cs.inNextChapter && (
+                                        <span
+                                          className="px-1.5 py-0.2 rounded-full text-[0.76em] font-medium"
+                                          style={{
+                                            background: 'var(--accent-amber-soft)',
+                                            color: 'var(--accent-amber)',
+                                          }}
+                                        >
+                                          {tr('下章出场', 'Next ch.')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-1.5">
+                                    {cs.categories.map((cat) => {
+                                      const histKey = `${cs.characterId}::${cat.category}`;
+                                      const isHistExpanded = Boolean(expandedHistoryKeys[histKey]);
+                                      return (
+                                        <div key={histKey} className="space-y-1">
+                                          <div className="flex items-start gap-1.5 text-[0.94em] leading-relaxed">
+                                            <span
+                                              className="px-1.5 py-0.5 rounded text-[0.82em] font-medium shrink-0 mt-0.5"
+                                              style={{
+                                                background: 'var(--accent-indigo-soft)',
+                                                color: 'var(--accent-indigo)',
+                                              }}
+                                            >
+                                              {cat.category}
+                                            </span>
+                                            <span className="flex-1 min-w-0 break-words">
+                                              <MentionRichText text={cat.latestDetail} />
+                                            </span>
+                                            {cat.historyCount > 1 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleHistoryKey(histKey)}
+                                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[0.78em] font-medium shrink-0 cursor-pointer transition hover:opacity-85 mt-0.5"
+                                                style={{
+                                                  background: 'var(--bg-subtle)',
+                                                  color: 'var(--text-muted)',
+                                                }}
+                                                title={tr('展开/收起该维度完整历史轨迹', 'Toggle full history')}
+                                              >
+                                                <History className="w-3 h-3" />
+                                                <span>
+                                                  {tr(`共 ${cat.historyCount} 条`, `${cat.historyCount}`)}
+                                                </span>
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          {isHistExpanded && cat.historyCount > 1 && (
+                                            <div
+                                              className="ml-3 pl-2.5 border-l space-y-1 py-0.5"
+                                              style={{ borderColor: 'var(--border-strong)' }}
+                                            >
+                                              {cat.history.map((h, hIdx) => (
+                                                <div
+                                                  key={`${h.changeId}-${hIdx}`}
+                                                  className="text-[0.86em] leading-relaxed space-y-0.5"
+                                                >
+                                                  <div
+                                                    className="text-[0.88em] flex items-center gap-1 flex-wrap"
+                                                    style={{ color: 'var(--text-faint)' }}
+                                                  >
+                                                    <span>{h.chapterTitle || tr('前置章节', 'Earlier')}</span>
+                                                    {h.sceneTitle && (
+                                                      <>
+                                                        <span>·</span>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            onSetInspector({
+                                                              kind: 'plot',
+                                                              id: h.sceneId,
+                                                            })
+                                                          }
+                                                          className="hover:underline cursor-pointer"
+                                                          style={{ color: 'var(--accent-indigo)' }}
+                                                        >
+                                                          {h.sceneTitle}
+                                                        </button>
+                                                      </>
+                                                    )}
+                                                  </div>
+                                                  <div
+                                                    className="break-words"
+                                                    style={{ color: 'var(--text-muted)' }}
+                                                  >
+                                                    <MentionRichText text={h.detail} />
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+
+                              {priorityChars.length > 0 && otherChars.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowOtherBeforeChars((v) => !v)}
+                                  className="w-full py-1.5 rounded-lg text-[0.84em] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] text-center"
+                                  style={{ color: 'var(--accent-indigo)' }}
+                                >
+                                  {showOtherBeforeChars
+                                    ? tr('收起其他前文角色', 'Hide other prior characters')
+                                    : tr(
+                                        `展开其余 ${otherChars.length} 位前文角色状态`,
+                                        `Show ${otherChars.length} more prior characters`
+                                      )}
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* STAGE 1B: Before This Chapter — Open Unresolved Foreshadowings */}
+              {continuity && openForeshadowingCount > 0 && (
+                <section
+                  className="rounded-xl border overflow-hidden"
+                  style={{
+                    background:
+                      'color-mix(in srgb, var(--accent-amber-soft) 32%, var(--bg-canvas))',
+                    borderColor:
+                      'color-mix(in srgb, var(--accent-amber) 30%, var(--border-ink))',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setOpenForeshadowingsOpen((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                  >
+                    <div
+                      className="text-[0.9em] font-semibold flex items-center gap-1.5 min-w-0"
+                      style={{ color: 'var(--accent-amber)' }}
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {tr('在途未回收伏笔', 'Open foreshadowings')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-mono-code text-[0.84em] font-semibold"
+                        style={{ color: 'var(--accent-amber)' }}
+                      >
+                        {openForeshadowingCount}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${
+                          openForeshadowingsOpen ? 'rotate-180' : ''
+                        }`}
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </div>
+                  </button>
+
+                  {openForeshadowingsOpen && (
+                    <div
+                      className="px-3.5 pb-3 pt-2.5 border-t space-y-2"
+                      style={{
+                        borderColor:
+                          'color-mix(in srgb, var(--accent-amber) 22%, var(--border-ink))',
+                      }}
+                    >
+                      {continuity.before.openForeshadowings.map((f) => {
+                        const isOverdue = f.chaptersElapsed >= 3;
+                        const clueText = f.latestNote.trim() || f.summary.trim();
+                        return (
+                          <div
+                            key={f.threadId}
+                            className="p-2.5 rounded-lg border space-y-1.5"
+                            style={{
+                              background: 'var(--bg-surface)',
+                              borderColor: 'var(--border-ink)',
+                            }}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ background: f.threadColor || 'var(--accent-vermilion)' }}
+                                />
+                                <span className="font-semibold text-[0.96em] break-words">
+                                  {f.threadTitle}
+                                </span>
+                              </div>
+                              <span
+                                className="px-1.5 py-0.5 rounded-full text-[0.76em] font-semibold shrink-0"
+                                style={{
+                                  background: isOverdue
+                                    ? 'var(--accent-vermilion-soft)'
+                                    : 'var(--accent-amber-soft)',
+                                  color: isOverdue
+                                    ? 'var(--accent-vermilion)'
+                                    : 'var(--accent-amber)',
+                                }}
+                              >
+                                {tr(
+                                  `已跨 ${f.chaptersElapsed} 章未回收`,
+                                  `${f.chaptersElapsed} ch. open`
+                                )}
+                              </span>
+                            </div>
+
+                            <div
+                              className="text-[0.84em] flex items-center gap-1 flex-wrap"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              <span>{tr('埋坑：', 'Planted: ')}</span>
+                              <span>{f.plantedChapterTitle}</span>
+                              {f.plantedSceneTitle && (
+                                <>
+                                  <span>·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSetInspector({ kind: 'plot', id: f.plantedSceneId })
+                                    }
+                                    className="hover:underline cursor-pointer font-medium"
+                                    style={{ color: 'var(--accent-indigo)' }}
+                                  >
+                                    {f.plantedSceneTitle}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+
+                            {clueText && (
+                              <div
+                                className="text-[0.92em] leading-relaxed break-words"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <span
+                                  className="text-[0.86em] font-medium mr-1"
+                                  style={{ color: 'var(--text-faint)' }}
+                                >
+                                  {f.latestKind === 'hint'
+                                    ? tr('最新推进：', 'Latest hint: ')
+                                    : tr('线索：', 'Clue: ')}
+                                </span>
+                                <MentionRichText text={clueText} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* STAGE 2: Current Chapter Changes — State Changes & Foreshadowing Milestones */}
+              {continuity && (
+                <section
+                  className="rounded-xl border overflow-hidden"
+                  style={{
+                    background: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-ink)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCurrentChangesOpen((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                  >
+                    <div
+                      className="text-[0.9em] font-semibold flex items-center gap-1.5 min-w-0"
+                      style={{ color: 'var(--accent-vermilion)' }}
+                    >
+                      <Flag className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {tr('本章内变动 · 状态与伏笔', 'In this chapter · Changes & clues')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="font-mono-code text-[0.84em]"
+                        style={{ color: 'var(--text-faint)' }}
+                      >
+                        {continuity.current.stateChanges.length +
+                          continuity.current.foreshadowingMilestones.length}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${
+                          currentChangesOpen ? 'rotate-180' : ''
+                        }`}
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </div>
+                  </button>
+
+                  {currentChangesOpen && (
+                    <div
+                      className="px-3.5 pb-3 pt-2.5 border-t space-y-3"
+                      style={{ borderColor: 'var(--border-ink)' }}
+                    >
+                      {continuity.current.stateChanges.length === 0 &&
+                      continuity.current.foreshadowingMilestones.length === 0 ? (
+                        <p className="text-[0.9em]" style={{ color: 'var(--text-faint)' }}>
+                          {tr(
+                            '本章场景暂未标记状态变动或伏笔节点。',
+                            'No state changes or foreshadowing milestones tagged in this chapter.'
+                          )}
+                        </p>
+                      ) : (
+                        <>
+                          {continuity.current.stateChanges.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div
+                                className="text-[0.84em] font-semibold"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {tr(
+                                  `本章状态变动清单 (${continuity.current.stateChanges.length})`,
+                                  `State changes (${continuity.current.stateChanges.length})`
+                                )}
+                              </div>
+                              {continuity.current.stateChanges.map((sc) => (
+                                <div
+                                  key={sc.changeId}
+                                  className="p-2.5 rounded-lg border space-y-1 text-[0.94em]"
+                                  style={{
+                                    background: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-ink)',
+                                  }}
+                                >
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ background: sc.characterColor }}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onSetInspector({
+                                            kind: 'character',
+                                            id: sc.characterId,
+                                          })
+                                        }
+                                        className="font-semibold hover:underline cursor-pointer"
+                                      >
+                                        {sc.characterName}
+                                      </button>
+                                      <span
+                                        className="px-1.5 py-0.2 rounded text-[0.84em] font-medium"
+                                        style={{
+                                          background: 'var(--accent-indigo-soft)',
+                                          color: 'var(--accent-indigo)',
+                                        }}
+                                      >
+                                        {sc.category}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSetInspector({ kind: 'plot', id: sc.sceneId })
+                                      }
+                                      className="text-[0.82em] hover:underline cursor-pointer truncate max-w-[12em]"
+                                      style={{ color: 'var(--text-faint)' }}
+                                    >
+                                      {sc.sceneTitle}
+                                    </button>
+                                  </div>
+                                  <div className="leading-relaxed break-words">
+                                    <MentionRichText text={sc.detail} />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {continuity.current.foreshadowingMilestones.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div
+                                className="text-[0.84em] font-semibold"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {tr(
+                                  `本章伏笔节点 (${continuity.current.foreshadowingMilestones.length})`,
+                                  `Foreshadowing milestones (${continuity.current.foreshadowingMilestones.length})`
+                                )}
+                              </div>
+                              {continuity.current.foreshadowingMilestones.map((m) => {
+                                const kindMeta = FORESHADOWING_KIND_MAP[m.kind];
+                                return (
+                                  <div
+                                    key={m.milestoneId}
+                                    className="p-2.5 rounded-lg border space-y-1.5"
+                                    style={{
+                                      background: 'var(--bg-surface)',
+                                      borderColor: 'var(--border-ink)',
+                                    }}
+                                  >
+                                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                      <span
+                                        className="px-2 py-0.5 rounded text-[0.82em] font-semibold text-white shrink-0"
+                                        style={{
+                                          background:
+                                            kindMeta?.color ?? 'var(--accent-vermilion)',
+                                        }}
+                                      >
+                                        {getForeshadowingKindLabel(m.kind, locale)}
+                                      </span>
+                                      <span className="font-semibold text-[0.98em] break-words">
+                                        {m.threadTitle}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 text-[0.84em]">
+                                      <span style={{ color: 'var(--text-faint)' }}>
+                                        {tr('对应场景：', 'Scene: ')}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onSetInspector({ kind: 'plot', id: m.sceneId })
+                                        }
+                                        className="truncate hover:underline cursor-pointer font-medium"
+                                        style={{ color: 'var(--accent-indigo)' }}
+                                      >
+                                        {m.sceneTitle || tr('未命名场景', 'Untitled scene')}
+                                      </button>
+                                    </div>
+                                    {m.note.trim() && (
+                                      <p
+                                        className="text-[0.94em] leading-relaxed break-words"
+                                        style={{ color: 'var(--text-muted)' }}
+                                      >
+                                        <MentionRichText text={m.note.trim()} />
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {/* Anti-retcon Character Radar */}
               <section className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1736,8 +3147,6 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     {radarCharacters.map(({ character: ch, proseHits, inScene }) => {
-                      const statesUpTo = characterStatesMap.get(ch.id) ?? [];
-                      const recentStates = statesUpTo.slice(-4);
                       const subMeta = [ch.alias, ch.role].filter(Boolean).join(' · ');
 
                       return (
@@ -1844,7 +3253,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                               <span className="font-semibold mr-1">
                                 {tr('分支命运：', 'Branch fate: ')}
                               </span>
-                              <span>{ch.fateInBranch.trim()}</span>
+                              <MentionRichText text={ch.fateInBranch.trim()} />
                             </div>
                           )}
 
@@ -1854,126 +3263,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                               className="text-[1em] leading-relaxed line-clamp-3"
                               style={{ color: 'var(--text-muted)' }}
                             >
-                              {ch.summary.trim()}
-                            </p>
-                          )}
-
-                          {/* Cumulative Character State up to this Chapter */}
-                          {recentStates.length > 0 && (
-                            <div
-                              className="pt-2.5 border-t space-y-2"
-                              style={{ borderColor: 'var(--border-ink)' }}
-                            >
-                              <div
-                                className="text-[0.86em] font-semibold flex items-center gap-1.5"
-                                style={{ color: 'var(--accent-indigo)' }}
-                              >
-                                <Activity className="w-3.5 h-3.5 shrink-0" />
-                                {tr('截至本章的累积状态', 'Cumulative state up to this chapter')}
-                              </div>
-                              <div className="space-y-1.5">
-                                {recentStates.map((st) => (
-                                  <div
-                                    key={st.change.id}
-                                    className="text-[1em] leading-relaxed break-words"
-                                  >
-                                    <span
-                                      className="px-2 py-0.5 rounded text-[0.86em] mr-1.5 font-medium inline-block"
-                                      style={{
-                                        background: 'var(--accent-indigo-soft)',
-                                        color: 'var(--accent-indigo)',
-                                      }}
-                                    >
-                                      {st.change.category}
-                                    </span>
-                                    <span>{st.change.detail}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
-              {/* Chapter Foreshadowing Reminders */}
-              <section className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    className="text-[0.9em] font-semibold flex items-center gap-1.5"
-                    style={{ color: 'var(--accent-vermilion)' }}
-                  >
-                    <Flag className="w-4 h-4 shrink-0" />
-                    {tr('本章伏笔提醒', 'Foreshadowing reminders')}
-                  </div>
-                  <span
-                    className="font-mono-code text-[0.86em]"
-                    style={{ color: 'var(--text-faint)' }}
-                  >
-                    {chapterForeshadowings.length}
-                  </span>
-                </div>
-
-                {chapterForeshadowings.length === 0 ? (
-                  <p
-                    className="text-center py-6 px-4 rounded-xl border border-dashed text-[1em] leading-relaxed"
-                    style={{
-                      color: 'var(--text-faint)',
-                      borderColor: 'var(--border-ink)',
-                    }}
-                  >
-                    {tr('本章场景暂未关联任何伏笔节点。', 'No foreshadowing milestones in this chapter.')}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {chapterForeshadowings.map(({ thread, milestone, scene }) => {
-                      const kindMeta = FORESHADOWING_KIND_MAP[milestone.kind];
-                      return (
-                        <div
-                          key={milestone.id}
-                          className="p-3.5 rounded-xl border space-y-2"
-                          style={{
-                            background: 'var(--bg-canvas)',
-                            borderColor: 'var(--border-ink)',
-                          }}
-                        >
-                          <div className="flex items-center gap-2 flex-wrap min-w-0">
-                            <span
-                              className="px-2 py-0.5 rounded text-[0.86em] font-semibold text-white shrink-0"
-                              style={{
-                                background: kindMeta?.color ?? 'var(--accent-vermilion)',
-                              }}
-                            >
-                              {getForeshadowingKindLabel(milestone.kind, locale)}
-                            </span>
-                            <span className="font-semibold text-[1.05em] break-words">
-                              {thread.title}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 text-[0.86em]">
-                            <span style={{ color: 'var(--text-faint)' }}>
-                              {tr('对应场景：', 'Scene: ')}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onSetInspector({ kind: 'plot', id: scene.id })}
-                              className="truncate hover:underline cursor-pointer font-medium"
-                              style={{ color: 'var(--accent-indigo)' }}
-                            >
-                              {scene.title || tr('未命名场景', 'Untitled scene')}
-                            </button>
-                          </div>
-
-                          {milestone.note?.trim() && (
-                            <p
-                              className="text-[1em] leading-relaxed break-words"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {milestone.note.trim()}
+                              <MentionRichText text={ch.summary.trim()} />
                             </p>
                           )}
                         </div>
@@ -1982,6 +3272,9 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                   </div>
                 )}
               </section>
+
+              {/* STAGE 3: Next Chapter Lookahead Card */}
+              {renderNextLookaheadCard()}
             </div>
           )}
 
@@ -2113,7 +3406,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                             className="text-[1em] leading-relaxed line-clamp-4"
                             style={{ color: 'var(--text-muted)' }}
                           >
-                            {w.summary || w.details}
+                            <MentionRichText text={(w.summary || w.details).trim()} />
                           </p>
                         )}
                       </div>
@@ -2171,7 +3464,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                       className="max-h-56 overflow-y-auto text-[1em] font-serif-editorial leading-relaxed whitespace-pre-wrap break-words pr-1"
                       style={{ color: 'var(--text-ink)' }}
                     >
-                      {chapter.draft?.trim()}
+                      <MentionRichText text={chapter.draft?.trim() ?? ''} />
                     </div>
                   </div>
                 </section>
@@ -2295,7 +3588,7 @@ const WritingPrompterPanelImpl: React.FC<WritingPrompterPanelProps> = ({
                               className="text-[1em] leading-relaxed line-clamp-3 whitespace-pre-wrap break-words"
                               style={{ color: 'var(--text-muted)' }}
                             >
-                              {item.content.trim()}
+                              <MentionRichText text={item.content.trim()} />
                             </p>
                           )}
 

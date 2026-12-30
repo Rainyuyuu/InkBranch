@@ -1,25 +1,35 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { GitCompare, GitFork, Link2 } from 'lucide-react';
 import { getPlotStatusLabel, PLOT_STATUS_MAP } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
-import type { Character, PlotCard } from '../../types/novel';
+import type { Character, NovelData, PlotCard } from '../../types/novel';
 import { MentionRichText } from '../MentionField';
-import { CARD_H, CARD_W } from './canvasGeometry';
+import { useSceneHoverPreview } from '../scenes/SceneHoverPreviewCard';
+import { CARD_H, CARD_LAYOUT_H, CARD_W } from './canvasGeometry';
 
 export interface CanvasCardNodeProps {
   card: PlotCard;
+  data: NovelData;
   effX: number;
   effY: number;
+  measuredHeight?: number;
   trackColor: string;
   actLabel: string;
   isUnassignedAct: boolean;
   isSelected: boolean;
+  isDragging?: boolean;
+  isPanning?: boolean;
+  isConnecting?: boolean;
+  isAnyDragging?: boolean;
   isConnectSrc: boolean;
   isConnectTargetHover: boolean;
   isDimmed: boolean;
   connectModeActive: boolean;
   variantCount: number;
   charMap: Map<string, Character>;
+  onHeightChange?: (cardId: string, height: number) => void;
+  onOpenScene?: (cardId: string) => void;
+  onNavigateEntity?: (target: { kind: 'character' | 'world'; id: string }) => void;
   onOpenVariantCompare?: (groupId: string, sceneId: string) => void;
   onMouseEnter: (cardId: string) => void;
   onMouseLeave: (cardId: string) => void;
@@ -43,18 +53,27 @@ const PORT_COMMON_CLS =
 export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
   ({
     card,
+    data,
     effX,
     effY,
+    measuredHeight,
     trackColor,
     actLabel,
     isUnassignedAct,
     isSelected,
+    isDragging = false,
+    isPanning = false,
+    isConnecting = false,
+    isAnyDragging = false,
     isConnectSrc,
     isConnectTargetHover,
     isDimmed,
     connectModeActive,
     variantCount,
     charMap,
+    onHeightChange,
+    onOpenScene,
+    onNavigateEntity,
     onOpenVariantCompare,
     onMouseEnter,
     onMouseLeave,
@@ -67,31 +86,96 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
     onForkWhatIf,
   }) => {
     const { locale, tr } = useI18n();
+    const cardElRef = useRef<HTMLDivElement | null>(null);
+    const lastReportedHeightRef = useRef<number>(0);
+
+    const preview = useSceneHoverPreview({
+      card,
+      data,
+      disabled: Boolean(
+        isDragging || isPanning || isConnecting || isAnyDragging || connectModeActive
+      ),
+      onOpenScene,
+      onNavigateEntity,
+    });
+
+    const setPreviewTriggerRef = preview.triggerProps.ref;
+    const setCardRef = useCallback(
+      (el: HTMLDivElement | null) => {
+        cardElRef.current = el;
+        setPreviewTriggerRef(el);
+      },
+      [setPreviewTriggerRef]
+    );
+
+    useEffect(() => {
+      const el = cardElRef.current;
+      if (!el || !onHeightChange) return;
+
+      const report = () => {
+        const nextH = Math.round(el.offsetHeight);
+        if (nextH > 0 && Math.abs(nextH - lastReportedHeightRef.current) >= 2) {
+          lastReportedHeightRef.current = nextH;
+          onHeightChange(card.id, nextH);
+        }
+      };
+
+      report();
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(report);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [card.id, onHeightChange]);
+
     const statusMeta = PLOT_STATUS_MAP[card.status];
     const statusLabel = getPlotStatusLabel(card.status, locale);
     const portTitle = tr('按住拖到另一张卡片连线', 'Drag to another card to connect');
+    const getPortHeight = () =>
+      cardElRef.current?.offsetHeight || measuredHeight || CARD_LAYOUT_H;
 
     return (
-      <div
-        onMouseEnter={() => onMouseEnter(card.id)}
-        onMouseLeave={() => onMouseLeave(card.id)}
-        onPointerDown={(e) => onCardPointerDown(e, card)}
-        onClick={(e) => {
-          e.stopPropagation();
-          onCardClick(card);
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          onCardDoubleClick(card.id);
-        }}
-        onContextMenu={(e) => onCardContextMenu(e, card)}
-        className="absolute rounded-xl p-3.5 transition-shadow group"
+      <>
+        <div
+          ref={setCardRef}
+          onMouseEnter={(e) => {
+            onMouseEnter(card.id);
+            preview.handleMouseEnter(e);
+          }}
+          onMouseLeave={() => {
+            onMouseLeave(card.id);
+            preview.handleMouseLeave();
+          }}
+          onPointerDown={(e) => {
+            preview.triggerProps.onPointerDown();
+            onCardPointerDown(e, card);
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCardClick(card);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onCardDoubleClick(card.id);
+          }}
+          onContextMenu={(e) => {
+            preview.close();
+            onCardContextMenu(e, card);
+          }}
+        className={`absolute rounded-xl p-3.5 group ${
+          isDimmed
+            ? 'z-0'
+            : isSelected || isConnectSrc || isConnectTargetHover
+              ? 'z-20'
+              : 'z-10'
+        }`}
         style={{
           left: effX,
           top: effY,
           width: CARD_W,
           minHeight: CARD_H,
-          opacity: isDimmed ? 0.25 : 1,
+          opacity: isDimmed ? 0.22 : 1,
+          filter: isDimmed ? 'saturate(0.3)' : 'none',
+          transition: 'opacity 160ms ease, filter 160ms ease, box-shadow 150ms ease',
           background: 'var(--bg-elevated)',
           border: isConnectTargetHover
             ? '2.5px solid var(--accent-indigo)'
@@ -117,7 +201,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
         <div
           data-port="1"
           onPointerDown={(e) =>
-            onPortPointerDown(e, card, effX + CARD_W, effY + CARD_H / 2)
+            onPortPointerDown(e, card, effX + CARD_W, effY + getPortHeight() / 2)
           }
           className={`${PORT_COMMON_CLS} -right-2 top-1/2 -translate-y-1/2 opacity-55 group-hover:opacity-100`}
           style={{ background: 'var(--accent-indigo)' }}
@@ -126,7 +210,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
         <div
           data-port="1"
           onPointerDown={(e) =>
-            onPortPointerDown(e, card, effX, effY + CARD_H / 2)
+            onPortPointerDown(e, card, effX, effY + getPortHeight() / 2)
           }
           className={`${PORT_COMMON_CLS} -left-2 top-1/2 -translate-y-1/2 opacity-55 group-hover:opacity-100`}
           style={{ background: 'var(--accent-indigo)' }}
@@ -135,7 +219,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
         <div
           data-port="1"
           onPointerDown={(e) =>
-            onPortPointerDown(e, card, effX + CARD_W / 2, effY + CARD_H)
+            onPortPointerDown(e, card, effX + CARD_W / 2, effY + getPortHeight())
           }
           className={`${PORT_COMMON_CLS} left-1/2 -bottom-2 -translate-x-1/2 opacity-0 group-hover:opacity-100`}
           style={{ background: 'var(--accent-indigo)' }}
@@ -260,7 +344,9 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
             })}
           </div>
         )}
-      </div>
+        </div>
+        {preview.portal}
+      </>
     );
   }
 );

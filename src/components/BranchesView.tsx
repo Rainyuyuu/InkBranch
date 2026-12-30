@@ -587,6 +587,8 @@ export const BranchesView: React.FC = () => {
                 compareRef={formatRefLabel(compareRef)}
                 evalBase={evalBase}
                 evalCompare={evalCompare}
+                projectPath={repo.projectPath}
+                bookTitle={repo.data.meta.title || repo.projectName}
                 onOpenNotesTab={() => setRightTab('notes')}
               />
             ) : (

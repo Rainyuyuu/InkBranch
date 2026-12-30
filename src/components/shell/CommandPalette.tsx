@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   BookmarkCheck,
   BookMarked,
   BookOpen,
@@ -85,6 +86,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const list: PaletteEntry[] = [];
 
     const quickCommands = [
+      {
+        id: 'cmd-dashboard',
+        label: tr('打开全书统计看板', 'Open book analytics dashboard'),
+        hint: 'Ctrl+9',
+        keywords: '统计 看板 仪表盘 字数 进度 趋势 打卡 dashboard stats analytics progress',
+        icon: BarChart3,
+        run: () => setViewMode('dashboard'),
+      },
       {
         id: 'cmd-quick-insp',
         label: tr('随手记一条灵感（跨作品全局）', 'Quick capture inspiration (global)'),

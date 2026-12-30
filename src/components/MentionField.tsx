@@ -16,12 +16,16 @@ interface MentionCandidate {
 }
 
 interface CompiledMentionIndex {
-  regex: RegExp | null;
+  regex: RegExp;
   byLabel: Map<string, MentionCandidate>;
+  byLabelLower: Map<string, MentionCandidate>;
   charMap: Map<string, Character>;
   worldMap: Map<string, WorldEntry>;
   candidates: MentionCandidate[];
 }
+
+const ALIAS_SPLIT_RE = /[,，、/／]+/;
+const EXPLICIT_BRACKET_RE = /\[\[([^\]]+)\]\]/g;
 
 const compiledMentionCache = new WeakMap<
   Character[],
@@ -48,18 +52,29 @@ function getCompiledMentionIndex(
   const candidates: MentionCandidate[] = [];
   const charMap = new Map<string, Character>();
   const worldMap = new Map<string, WorldEntry>();
+  const aliasBindings: { alias: string; candidate: MentionCandidate }[] = [];
 
   for (const c of characters) {
     charMap.set(c.id, c);
     const label = c.name.trim();
     if (label) {
-      candidates.push({
+      const candidate: MentionCandidate = {
         kind: 'character',
         id: c.id,
         label,
         sub: [c.role, c.faction].filter(Boolean).join(' · '),
         color: c.color,
-      });
+      };
+      candidates.push(candidate);
+      if (c.alias) {
+        const parts = c.alias
+          .split(ALIAS_SPLIT_RE)
+          .map((part) => part.trim())
+          .filter(Boolean);
+        for (const alias of parts) {
+          aliasBindings.push({ alias, candidate });
+        }
+      }
     }
   }
 
@@ -76,26 +91,52 @@ function getCompiledMentionIndex(
     }
   }
 
+  const byLabel = new Map<string, MentionCandidate>();
+  const byLabelLower = new Map<string, MentionCandidate>();
+
+  // 显式 [[...]] 查找表：主名称（含单字实体）优先注册，其次注册角色别名
+  for (const c of candidates) {
+    if (!byLabel.has(c.label)) {
+      byLabel.set(c.label, c);
+    }
+    const lower = c.label.toLowerCase();
+    if (!byLabelLower.has(lower)) {
+      byLabelLower.set(lower, c);
+    }
+  }
+  for (const { alias, candidate } of aliasBindings) {
+    if (!byLabel.has(alias)) {
+      byLabel.set(alias, candidate);
+    }
+    const lower = alias.toLowerCase();
+    if (!byLabelLower.has(lower)) {
+      byLabelLower.set(lower, candidate);
+    }
+  }
+
+  // 纯文本自动匹配保留 label.length >= 2，避免单字误伤正文
   const matchable = candidates.filter((c) => c.label.length >= 2);
   matchable.sort((a, b) => b.label.length - a.label.length);
 
-  const byLabel = new Map<string, MentionCandidate>();
   const uniqueLabels: string[] = [];
+  const seenPlainLabels = new Set<string>();
   for (const c of matchable) {
-    if (!byLabel.has(c.label)) {
-      byLabel.set(c.label, c);
+    if (!seenPlainLabels.has(c.label)) {
+      seenPlainLabels.add(c.label);
       uniqueLabels.push(c.label);
     }
   }
 
+  // 即使当前没有 >= 2 字的实体，也始终编译显式 [[...]] 解析正则，不返回 null
   const regex =
     uniqueLabels.length > 0
       ? new RegExp(`(\\[\\[[^\\]]+\\]\\]|${uniqueLabels.map(escapeRegExp).join('|')})`, 'g')
-      : null;
+      : /(\[\[[^\]]+\]\])/g;
 
   const compiled: CompiledMentionIndex = {
     regex,
     byLabel,
+    byLabelLower,
     charMap,
     worldMap,
     candidates,
@@ -478,11 +519,10 @@ export const MentionRichText: React.FC<{
 
   const nodes = useMemo(() => {
     if (!characters || !worldEntries || !text) return [text];
-    const { regex, byLabel, charMap, worldMap } = getCompiledMentionIndex(
+    const { regex, byLabel, byLabelLower, charMap, worldMap } = getCompiledMentionIndex(
       characters,
       worldEntries
     );
-    if (!regex) return [text];
 
     const result: React.ReactNode[] = [];
     let lastIndex = 0;
@@ -495,13 +535,32 @@ export const MentionRichText: React.FC<{
         result.push(text.slice(lastIndex, match.index));
       }
       const raw = match[0];
-      const stripped = raw.startsWith('[[') && raw.endsWith(']]') ? raw.slice(2, -2).trim() : raw;
-      const cand = byLabel.get(stripped);
+      const isExplicitBracket = raw.startsWith('[[') && raw.endsWith(']]');
+
+      let targetLabel = raw;
+      let displayLabel = raw;
+      if (isExplicitBracket) {
+        const inner = raw.slice(2, -2);
+        const pipeIdx = inner.indexOf('|');
+        if (pipeIdx >= 0) {
+          targetLabel = inner.slice(0, pipeIdx).trim();
+          displayLabel = inner.slice(pipeIdx + 1).trim() || targetLabel;
+        } else {
+          targetLabel = inner.trim();
+          displayLabel = targetLabel;
+        }
+      }
+
+      const cand = targetLabel
+        ? byLabel.get(targetLabel) ??
+          (isExplicitBracket ? byLabelLower.get(targetLabel.toLowerCase()) : undefined)
+        : undefined;
+
       if (cand) {
         result.push(
           <MentionChip
             key={`m-${keyIdx++}`}
-            label={stripped}
+            label={displayLabel}
             candidate={cand}
             charMap={charMap}
             worldMap={worldMap}
@@ -513,6 +572,8 @@ export const MentionRichText: React.FC<{
       }
       lastIndex = match.index + raw.length;
     }
+    regex.lastIndex = 0;
+
     if (lastIndex < text.length) {
       result.push(text.slice(lastIndex));
     }
@@ -587,9 +648,27 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   }, [candidates, charFallback, trigger, worldFallback]);
 
   const detectedRefs = useMemo(() => {
-    if (!showDetectedBar || !value || candidates.length === 0) return [];
+    if (!showDetectedBar || !value || !compiled || candidates.length === 0) return [];
     const found: MentionCandidate[] = [];
     const seen = new Set<string>();
+
+    EXPLICIT_BRACKET_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = EXPLICIT_BRACKET_RE.exec(value)) !== null) {
+      const inner = match[1];
+      const pipeIdx = inner.indexOf('|');
+      const targetLabel = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
+      if (!targetLabel) continue;
+      const cand =
+        compiled.byLabel.get(targetLabel) ??
+        compiled.byLabelLower.get(targetLabel.toLowerCase());
+      if (cand && !seen.has(`${cand.kind}:${cand.id}`)) {
+        seen.add(`${cand.kind}:${cand.id}`);
+        found.push(cand);
+      }
+    }
+    EXPLICIT_BRACKET_RE.lastIndex = 0;
+
     for (const c of candidates) {
       if (c.label.length < 2) continue;
       if (value.includes(c.label) && !seen.has(`${c.kind}:${c.id}`)) {
@@ -598,7 +677,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
       }
     }
     return found;
-  }, [candidates, showDetectedBar, value]);
+  }, [candidates, compiled, showDetectedBar, value]);
 
   const checkTrigger = (text: string, caret: number) => {
     const before = text.slice(0, caret);

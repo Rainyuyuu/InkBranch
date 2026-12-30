@@ -1,12 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { getPlotStatusLabel, PLOT_STATUS_MAP } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
-import type { PlotCard, TimelineAct, TimelineTrack } from '../../types/novel';
+import type { NovelData, PlotCard, TimelineAct, TimelineTrack } from '../../types/novel';
+import { SceneHoverPreviewTrigger } from '../scenes/SceneHoverPreviewCard';
 
 const EMPTY_CARDS: PlotCard[] = [];
 
 export interface CanvasBoardModeProps {
+  data: NovelData;
   sortedActs: TimelineAct[];
   plotCards: PlotCard[];
   trackMap: Map<string, TimelineTrack>;
@@ -14,9 +16,11 @@ export interface CanvasBoardModeProps {
   selectedPlotId: string | null;
   onAddSceneInAct: (actId: string) => void;
   onSelectScene: (sceneId: string) => void;
+  onNavigateEntity?: (target: { kind: 'character' | 'world'; id: string }) => void;
 }
 
 const CanvasBoardModeImpl: React.FC<CanvasBoardModeProps> = ({
+  data,
   sortedActs,
   plotCards,
   trackMap,
@@ -24,8 +28,10 @@ const CanvasBoardModeImpl: React.FC<CanvasBoardModeProps> = ({
   selectedPlotId,
   onAddSceneInAct,
   onSelectScene,
+  onNavigateEntity,
 }) => {
   const { locale, tr } = useI18n();
+  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
 
   const cardsByActId = useMemo(() => {
     const grouped = new Map<string, PlotCard[]>();
@@ -85,56 +91,66 @@ const CanvasBoardModeImpl: React.FC<CanvasBoardModeProps> = ({
                     const statusLabel = getPlotStatusLabel(card.status, locale);
 
                     return (
-                      <div
+                      <SceneHoverPreviewTrigger
                         key={card.id}
-                        onClick={() => onSelectScene(card.id)}
-                        className="rounded-lg p-3 cursor-pointer transition"
-                        style={{
-                          background: 'var(--bg-elevated)',
-                          border: isSelected
-                            ? '1.5px solid var(--accent-indigo)'
-                            : '1px solid var(--border-ink)',
-                          borderLeft: `4px solid ${track?.color ?? '#2B4C7E'}`,
-                        }}
+                        card={card}
+                        data={data}
+                        disabled={draggingCardId !== null}
+                        onOpenScene={onSelectScene}
+                        onNavigateEntity={onNavigateEntity}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          {card.timeLabel ? (
-                            <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                              {card.timeLabel}
-                            </div>
-                          ) : (
-                            <span />
+                        <div
+                          onClick={() => onSelectScene(card.id)}
+                          onDragStart={() => setDraggingCardId(card.id)}
+                          onDragEnd={() => setDraggingCardId(null)}
+                          className="rounded-lg p-3 cursor-pointer transition"
+                          style={{
+                            background: 'var(--bg-elevated)',
+                            border: isSelected
+                              ? '1.5px solid var(--accent-indigo)'
+                              : '1px solid var(--border-ink)',
+                            borderLeft: `4px solid ${track?.color ?? '#2B4C7E'}`,
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            {card.timeLabel ? (
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                {card.timeLabel}
+                              </div>
+                            ) : (
+                              <span />
+                            )}
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 ${statusMeta?.badgeClass ?? ''}`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <div className="font-serif-editorial font-semibold text-sm mt-0.5">
+                            {card.title}
+                          </div>
+                          {card.summary && (
+                            <p
+                              className="text-xs mt-1 line-clamp-3"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {card.summary}
+                            </p>
                           )}
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 ${statusMeta?.badgeClass ?? ''}`}
-                          >
-                            {statusLabel}
-                          </span>
+                          {card.beats.length > 0 && (
+                            <ul
+                              className="mt-2 space-y-0.5 text-[11px] list-disc list-inside"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {card.beats.slice(0, 2).map((b, i) => (
+                                <li key={i} className="truncate">
+                                  {b}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
-                        <div className="font-serif-editorial font-semibold text-sm mt-0.5">
-                          {card.title}
-                        </div>
-                        {card.summary && (
-                          <p
-                            className="text-xs mt-1 line-clamp-3"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            {card.summary}
-                          </p>
-                        )}
-                        {card.beats.length > 0 && (
-                          <ul
-                            className="mt-2 space-y-0.5 text-[11px] list-disc list-inside"
-                            style={{ color: 'var(--text-faint)' }}
-                          >
-                            {card.beats.slice(0, 2).map((b, i) => (
-                              <li key={i} className="truncate">
-                                {b}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
+                      </SceneHoverPreviewTrigger>
                     );
                   })
                 )}

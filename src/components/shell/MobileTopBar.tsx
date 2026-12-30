@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   BookmarkCheck,
   Menu,
   Redo2,
@@ -12,7 +13,8 @@ import {
 import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
 import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
-import { useI18n } from '../../store/SettingsContext';
+import { DEFAULT_SETTINGS, useI18n, useSettings } from '../../store/SettingsContext';
+import { FontSizeQuickPopover } from './FontSizeQuickPopover';
 
 export interface MobileTopBarProps {
   onOpenDrawer: () => void;
@@ -26,7 +28,10 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
   onOpenSearch,
 }) => {
   const { locale, tr } = useI18n();
+  const { settings } = useSettings();
   const { inspirationTrashRecords, openQuickCapture } = useInspirations();
+  const [fontPopoverOpen, setFontPopoverOpen] = useState(false);
+  const fontBtnRef = useRef<HTMLButtonElement | null>(null);
   const {
     repo,
     switchingBranch,
@@ -39,15 +44,16 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
     redo,
     bookTrashRecords,
   } = useNovelData();
-  const { setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
+  const { viewMode, setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;
 
   const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
+  const isCustomFontSize = settings.fontSize !== DEFAULT_SETTINGS.fontSize;
 
   return (
     <div
-      className="h-11 px-2 border-b flex items-center justify-between gap-1.5 shrink-0 z-20 select-none"
+      className="relative h-11 px-2 border-b flex items-center justify-between gap-1.5 shrink-0 z-30 select-none ink-shell-fixed-font"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-ink)' }}
     >
       <div className="flex items-center gap-1 min-w-0">
@@ -137,6 +143,46 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
           <Search className="w-3.5 h-3.5" />
         </button>
         <button
+          ref={fontBtnRef}
+          type="button"
+          onClick={() => setFontPopoverOpen((v) => !v)}
+          aria-expanded={fontPopoverOpen}
+          aria-haspopup="dialog"
+          aria-label={tr('界面内容字号', 'Interface font size')}
+          className="px-1.5 py-1 rounded-lg font-serif-editorial text-[11.5px] font-semibold leading-none hover:bg-[var(--bg-hover)] cursor-pointer transition"
+          style={
+            fontPopoverOpen || isCustomFontSize
+              ? {
+                  background: 'var(--accent-indigo-soft)',
+                  color: 'var(--accent-text)',
+                }
+              : { color: 'var(--text-muted)' }
+          }
+          title={tr(
+            `界面内容字号（当前 ${settings.fontSize}px）`,
+            `Interface font size (${settings.fontSize}px)`
+          )}
+        >
+          Aa
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('dashboard')}
+          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+          style={
+            viewMode === 'dashboard'
+              ? {
+                  background: 'var(--accent-indigo-soft)',
+                  color: 'var(--accent-text)',
+                }
+              : { color: 'var(--text-muted)' }
+          }
+          title={tr('全书统计看板 (Ctrl+9)', 'Book analytics dashboard (Ctrl+9)')}
+          aria-label={tr('全书统计看板', 'Book analytics dashboard')}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+        </button>
+        <button
           type="button"
           onClick={() => setTrashModalOpen(true)}
           className="relative p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
@@ -191,6 +237,13 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
           <span className="hidden xs:inline">{tr('里程碑', 'Save')}</span>
         </button>
       </div>
+
+      <FontSizeQuickPopover
+        open={fontPopoverOpen}
+        onClose={() => setFontPopoverOpen(false)}
+        triggerRef={fontBtnRef}
+        placement="bottom-right-inset"
+      />
     </div>
   );
 };

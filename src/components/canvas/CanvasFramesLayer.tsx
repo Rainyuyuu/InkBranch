@@ -9,6 +9,7 @@ export interface CanvasFramesLayerProps {
   frames: CanvasFrame[];
   selectedFrameId: string | null;
   draggingFrame: DraggingFrameState | null;
+  dimmedFrameIds?: ReadonlySet<string>;
   onSelectFrame: (frameId: string | null) => void;
   onUpdateFrame: (frameId: string, patch: Partial<CanvasFrame>) => void;
   onDeleteFrame: (frameId: string) => void;
@@ -20,6 +21,7 @@ export const CanvasFramesLayer: React.FC<CanvasFramesLayerProps> = ({
   frames,
   selectedFrameId,
   draggingFrame,
+  dimmedFrameIds,
   onSelectFrame,
   onUpdateFrame,
   onDeleteFrame,
@@ -33,6 +35,7 @@ export const CanvasFramesLayer: React.FC<CanvasFramesLayerProps> = ({
     <>
       {frames.map((frame) => {
         const isSelFrame = selectedFrameId === frame.id;
+        const isDimmedFrame = dimmedFrameIds?.has(frame.id) ?? false;
         const isThisDragging = draggingFrame?.id === frame.id;
         const effX =
           isThisDragging && draggingFrame.mode === 'move'
@@ -77,12 +80,14 @@ export const CanvasFramesLayer: React.FC<CanvasFramesLayerProps> = ({
                 tr(`分组框：${frame.title}`, `Frame: ${frame.title}`)
               )
             }
-            className="absolute rounded-2xl"
+            className="absolute rounded-2xl z-0"
             style={{
               left: effX,
               top: effY,
               width: effW,
               height: effH,
+              opacity: isDimmedFrame ? 0.3 : 1,
+              transition: 'opacity 160ms ease',
               background: `color-mix(in srgb, ${frame.color} 7%, transparent)`,
               border: isSelFrame ? `2px solid ${frame.color}` : `1.5px dashed ${frame.color}`,
             }}

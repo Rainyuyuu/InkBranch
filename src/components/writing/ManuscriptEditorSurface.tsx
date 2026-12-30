@@ -17,8 +17,13 @@ import {
   type ManuscriptMentionCandidate,
   type ManuscriptMentionTrigger,
 } from '../../lib/manuscriptMention';
+import type { WritingChangeSource } from '../../lib/writingMetrics';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, WorldEntry } from '../../types/novel';
+
+export interface ManuscriptChangeMeta {
+  source?: WritingChangeSource;
+}
 
 export interface ManuscriptEditorHandle {
   insertAtCursor: (text: string) => void;
@@ -32,7 +37,7 @@ export interface ManuscriptEditorHandle {
 
 export interface ManuscriptEditorSurfaceProps {
   value: string;
-  onChange: (nextValue: string) => void;
+  onChange: (nextValue: string, meta?: ManuscriptChangeMeta) => void;
   placeholder?: string;
   readOnly?: boolean;
   maxWidth?: number; // 如 680 | 760 | 860，默认 760
@@ -283,6 +288,24 @@ const IGNORED_KEYUP_KEYS = new Set([
   'Meta',
 ]);
 
+const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+const INPUT_SOURCE_HINT_TTL_MS = 500;
+
+function classifyInputType(inputType: string | undefined): WritingChangeSource | null {
+  if (!inputType) return null;
+  if (inputType === 'historyUndo') return 'undo';
+  if (inputType === 'historyRedo') return 'redo';
+  if (
+    inputType === 'insertFromPaste' ||
+    inputType === 'insertFromPasteAsQuotation' ||
+    inputType === 'insertFromDrop' ||
+    inputType === 'insertFromYank'
+  ) {
+    return 'paste';
+  }
+  return null;
+}
+
 /**
  * 零依赖、零 innerHTML 的离屏镜像光标坐标测量。
  * 严格仅使用 textContent / createTextNode / createElement('span')，满足 Obsidian 审核合规要求。
@@ -504,6 +527,10 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     const composingRef = useRef(false);
     const isMouseDownRef = useRef(false);
     const suppressSelectionBarUntilRef = useRef(0);
+    const pendingInputSourceRef = useRef<{
+      source: WritingChangeSource;
+      ts: number;
+    } | null>(null);
     const rafScrollRef = useRef<number | null>(null);
     const mentionItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -799,7 +826,8 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         );
 
         closeMention();
-        onChangeRef.current(nextText);
+        pendingInputSourceRef.current = null;
+        onChangeRef.current(nextText, { source: 'programmatic' });
 
         requestAnimationFrame(() => {
           const target = textareaRef.current;
@@ -856,8 +884,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
         closeMention();
         closeSelectionBar();
+        pendingInputSourceRef.current = null;
         valueRef.current = nextValue;
-        onChangeRef.current(nextValue);
+        onChangeRef.current(nextValue, { source: 'programmatic' });
 
         requestAnimationFrame(() => {
           const target = textareaRef.current;
@@ -931,8 +960,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       onCutSelectionToInspiration(selected);
 
       const nextValue = currentValue.slice(0, start) + currentValue.slice(end);
+      pendingInputSourceRef.current = null;
       valueRef.current = nextValue;
-      onChangeRef.current(nextValue);
+      onChangeRef.current(nextValue, { source: 'programmatic' });
 
       requestAnimationFrame(() => {
         const target = textareaRef.current;
@@ -1058,8 +1088,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
           closeMention();
           closeSelectionBar();
+          pendingInputSourceRef.current = null;
           valueRef.current = nextValue;
-          onChangeRef.current(nextValue);
+          onChangeRef.current(nextValue, { source: 'programmatic' });
 
           requestAnimationFrame(() => {
             const target = textareaRef.current;
@@ -1114,8 +1145,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
           closeMention();
           closeSelectionBar();
+          pendingInputSourceRef.current = null;
           valueRef.current = nextValue;
-          onChangeRef.current(nextValue);
+          onChangeRef.current(nextValue, { source: 'programmatic' });
 
           requestAnimationFrame(() => {
             const target = textareaRef.current;
@@ -1180,8 +1212,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           closeMention();
           closeSelectionBar();
           suppressSelectionBarUntilRef.current = performance.now() + 150;
+          pendingInputSourceRef.current = null;
           valueRef.current = nextValue;
-          onChangeRef.current(nextValue);
+          onChangeRef.current(nextValue, { source: 'programmatic' });
 
           requestAnimationFrame(() => {
             const target = textareaRef.current;
@@ -1206,12 +1239,55 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       [alignCaretTypewriter, closeMention, closeSelectionBar, ensureCaretVisible]
     );
 
+    const markPendingInputSource = useCallback((source: WritingChangeSource) => {
+      pendingInputSourceRef.current = { source, ts: performance.now() };
+    }, []);
+
+    const handleBeforeInput = useCallback(
+      (e: React.FormEvent<HTMLTextAreaElement>) => {
+        const nativeEv = e.nativeEvent as InputEvent | undefined;
+        const inputType = nativeEv?.inputType;
+        const classified = classifyInputType(inputType);
+        if (classified) {
+          markPendingInputSource(classified);
+        } else if (inputType) {
+          // 明确的普通输入/删除事件，清除可能残留的无效快捷键标记（如空撤销栈上的 Ctrl+Z）
+          pendingInputSourceRef.current = null;
+        }
+      },
+      [markPendingInputSource]
+    );
+
+    const handlePaste = useCallback(() => {
+      markPendingInputSource('paste');
+    }, [markPendingInputSource]);
+
+    const handleDrop = useCallback(() => {
+      markPendingInputSource('paste');
+    }, [markPendingInputSource]);
+
     const handleChange = useCallback(
       (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const el = e.currentTarget;
         const nextVal = el.value;
+        const nativeInputType = (e.nativeEvent as InputEvent | undefined)
+          ?.inputType;
+        const directSource = classifyInputType(nativeInputType);
+        const pending = pendingInputSourceRef.current;
+        pendingInputSourceRef.current = null;
+
+        let resolvedSource: WritingChangeSource = 'typing';
+        if (directSource) {
+          resolvedSource = directSource;
+        } else if (
+          pending &&
+          performance.now() - pending.ts <= INPUT_SOURCE_HINT_TTL_MS
+        ) {
+          resolvedSource = pending.source;
+        }
+
         closeSelectionBar();
-        onChange(nextVal);
+        onChange(nextVal, { source: resolvedSource });
         if (!composingRef.current) {
           syncMentionFromTextarea(el, nextVal);
         }
@@ -1222,18 +1298,31 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (
-          (e.ctrlKey || e.metaKey) &&
-          !e.shiftKey &&
-          !e.altKey &&
-          e.key.toLowerCase() === 's'
-        ) {
+        const mod = e.ctrlKey || e.metaKey;
+        const lowerKey = e.key.toLowerCase();
+
+        if (mod && !e.shiftKey && !e.altKey && lowerKey === 's') {
           if (onSaveShortcut) {
             e.preventDefault();
             e.stopPropagation();
             onSaveShortcut();
           }
           return;
+        }
+
+        // 兜底识别撤销 / 重做 / 粘贴快捷键，防止部分 WebView 缺失 InputEvent.inputType
+        if (mod && !e.altKey) {
+          if (lowerKey === 'z') {
+            markPendingInputSource(e.shiftKey ? 'redo' : 'undo');
+          } else if (!e.shiftKey && lowerKey === 'y') {
+            markPendingInputSource('redo');
+          } else if (!e.shiftKey && lowerKey === 'v') {
+            markPendingInputSource('paste');
+          } else if (!MODIFIER_ONLY_KEYS.has(e.key)) {
+            pendingInputSourceRef.current = null;
+          }
+        } else if (!MODIFIER_ONLY_KEYS.has(e.key)) {
+          pendingInputSourceRef.current = null;
         }
 
         const isComposing =
@@ -1324,7 +1413,8 @@ const ManuscriptEditorSurfaceBase = forwardRef<
             currentValue.slice(0, start) + insertText + currentValue.slice(end);
           const nextCaret = start + insertText.length;
 
-          onChangeRef.current(nextValue);
+          pendingInputSourceRef.current = null;
+          onChangeRef.current(nextValue, { source: 'typing' });
 
           requestAnimationFrame(() => {
             const target = textareaRef.current;
@@ -1346,6 +1436,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         closeMention,
         closeSelectionBar,
         ensureCaretVisible,
+        markPendingInputSource,
         onSaveShortcut,
         readOnly,
       ]
@@ -1370,6 +1461,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
     const handleMouseDown = useCallback(() => {
       isMouseDownRef.current = true;
+      pendingInputSourceRef.current = null;
       closeSelectionBar();
       const handleGlobalMouseUp = () => {
         if (!isMouseDownRef.current) return;
@@ -1419,6 +1511,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
 
     const handleBlur = useCallback(() => {
       isMouseDownRef.current = false;
+      pendingInputSourceRef.current = null;
       closeMention();
       closeSelectionBar();
       onBlur?.();
@@ -1452,6 +1545,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         <textarea
           ref={textareaRef}
           value={value}
+          onBeforeInput={handleBeforeInput}
+          onPaste={handlePaste}
+          onDrop={handleDrop}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}

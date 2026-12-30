@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   BookmarkCheck,
   Check,
   ChevronsUpDown,
@@ -25,8 +26,9 @@ import { isSceneUnassigned } from '../../lib/storyAnalytics';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
 import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
-import { useI18n, useSettings } from '../../store/SettingsContext';
+import { DEFAULT_SETTINGS, useI18n, useSettings } from '../../store/SettingsContext';
 import { BranchSwitcherMenu } from './BranchSwitcherMenu';
+import { FontSizeQuickPopover } from './FontSizeQuickPopover';
 import {
   computeNavBadgeCounts,
   getNavBadgeCount,
@@ -58,6 +60,16 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const { locale, isEn, tr } = useI18n();
   const { settings, isDark, cycleLightDark, toggleSidebar, setSettingsOpen } = useSettings();
   const { items: inspirations, inspirationTrashRecords, openQuickCapture } = useInspirations();
+  const [fontPopoverOpen, setFontPopoverOpen] = useState(false);
+  const fontBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (branchMenuOpen) setFontPopoverOpen(false);
+  }, [branchMenuOpen]);
+
+  useEffect(() => {
+    if (isCompact && !mobileDrawerOpen) setFontPopoverOpen(false);
+  }, [isCompact, mobileDrawerOpen]);
   const {
     repo,
     saveStatus,
@@ -83,6 +95,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const badgeCounts = computeNavBadgeCounts(repo, activeInspCount);
   const unassignedSceneCount = data.plotCards.filter((s) => isSceneUnassigned(s, data)).length;
   const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
+  const isCustomFontSize = settings.fontSize !== DEFAULT_SETTINGS.fontSize;
 
   return (
     <>
@@ -97,10 +110,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       <aside
         className={
           isCompact
-            ? `absolute inset-y-0 left-0 z-50 w-[256px] px-2.5 py-2.5 flex flex-col select-none shadow-2xl transition-transform duration-200 ${
+            ? `absolute inset-y-0 left-0 z-50 w-[256px] px-2.5 py-2.5 flex flex-col select-none ink-shell-fixed-font shadow-2xl transition-transform duration-200 ${
                 mobileDrawerOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
               }`
-            : `shrink-0 h-full flex flex-col z-30 transition-[width] duration-150 select-none ${
+            : `shrink-0 h-full flex flex-col z-30 transition-[width] duration-150 select-none ink-shell-fixed-font ${
                 collapsed ? 'w-[62px] px-2 py-2.5' : 'w-[236px] px-2.5 py-2.5'
               }`
         }
@@ -542,17 +555,86 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               </div>
             );
           })}
+
+          {/* Dashboard quick entry (standalone from the 8 primary tabs) */}
+          <div className="pt-2 border-t" style={{ borderColor: 'var(--border-ink)' }}>
+            {collapsed ? (
+              <button
+                type="button"
+                onClick={() => setViewMode('dashboard')}
+                className="w-full h-9 rounded-xl flex items-center justify-center cursor-pointer transition"
+                style={{
+                  background: viewMode === 'dashboard' ? 'var(--bg-elevated)' : 'transparent',
+                  border:
+                    viewMode === 'dashboard'
+                      ? '1px solid var(--border-ink)'
+                      : '1px solid transparent',
+                  boxShadow: viewMode === 'dashboard' ? 'var(--shadow-card)' : 'none',
+                  color: viewMode === 'dashboard' ? 'var(--accent-indigo)' : 'var(--text-muted)',
+                }}
+                title={tr('全书统计看板 (Ctrl+9)', 'Book analytics dashboard (Ctrl+9)')}
+              >
+                <BarChart3 className="w-[17px] h-[17px]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('dashboard');
+                  if (isCompact) onCloseMobileDrawer();
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-[7px] rounded-xl text-[13px] cursor-pointer transition"
+                style={{
+                  background: viewMode === 'dashboard' ? 'var(--bg-elevated)' : 'transparent',
+                  border:
+                    viewMode === 'dashboard'
+                      ? '1px solid var(--border-ink)'
+                      : '1px solid transparent',
+                  boxShadow: viewMode === 'dashboard' ? 'var(--shadow-card)' : 'none',
+                  color: viewMode === 'dashboard' ? 'var(--text-ink)' : 'var(--text-muted)',
+                  fontWeight: viewMode === 'dashboard' ? 600 : 450,
+                }}
+                title={tr(
+                  '全书字数、每日码字趋势、分卷进度与健康度总览 (Ctrl+9)',
+                  'Book word counts, daily trend, act progress & story health (Ctrl+9)'
+                )}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <BarChart3
+                    className="w-4 h-4 shrink-0"
+                    style={{
+                      color:
+                        viewMode === 'dashboard' ? 'var(--accent-indigo)' : 'var(--text-faint)',
+                    }}
+                  />
+                  <span className="truncate">{tr('统计看板', 'Dashboard')}</span>
+                </span>
+                <span
+                  className="text-[10px] font-mono-code shrink-0"
+                  style={{ color: 'var(--text-faint)' }}
+                >
+                  Ctrl+9
+                </span>
+              </button>
+            )}
+          </div>
         </nav>
 
         {/* 4. Bottom utility dock */}
         <div
-          className={`pt-2.5 mt-2 border-t ${
+          className={`relative pt-2.5 mt-2 border-t ${
             collapsed
               ? 'flex flex-col items-center gap-1'
               : 'flex items-center justify-between gap-1'
           }`}
           style={{ borderColor: 'var(--border-ink)' }}
         >
+          <FontSizeQuickPopover
+            open={fontPopoverOpen}
+            onClose={() => setFontPopoverOpen(false)}
+            triggerRef={fontBtnRef}
+            placement="top-left"
+          />
           {collapsed ? (
             <>
               <button
@@ -590,6 +672,29 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 )}
               </button>
               <button
+                ref={fontBtnRef}
+                type="button"
+                onClick={() => setFontPopoverOpen((v) => !v)}
+                aria-expanded={fontPopoverOpen}
+                aria-haspopup="dialog"
+                aria-label={tr('界面内容字号', 'Interface font size')}
+                className="w-9 h-8 rounded-lg flex items-center justify-center font-serif-editorial text-[12px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                style={
+                  fontPopoverOpen || isCustomFontSize
+                    ? {
+                        background: 'var(--accent-indigo-soft)',
+                        color: 'var(--accent-text)',
+                      }
+                    : { color: 'var(--text-muted)' }
+                }
+                title={tr(
+                  `界面内容字号（当前 ${settings.fontSize}px）`,
+                  `Interface font size (${settings.fontSize}px)`
+                )}
+              >
+                Aa
+              </button>
+              <button
                 type="button"
                 onClick={cycleLightDark}
                 className="w-9 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition"
@@ -617,14 +722,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => setVaultModalOpen(true)}
-                className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-hover)] cursor-pointer transition min-w-0 shrink-0"
                 style={{ color: 'var(--text-muted)' }}
                 title={tr('切换 / 新建作品（书架）', 'Switch or create book')}
               >
-                <FolderKanban className="w-3.5 h-3.5" />
-                <span>{tr('书架', 'Books')}</span>
+                <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{tr('书架', 'Books')}</span>
               </button>
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -654,11 +759,34 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   )}
                 </button>
                 <button
+                  ref={fontBtnRef}
+                  type="button"
+                  onClick={() => setFontPopoverOpen((v) => !v)}
+                  aria-expanded={fontPopoverOpen}
+                  aria-haspopup="dialog"
+                  aria-label={tr('界面内容字号', 'Interface font size')}
+                  className="px-1.5 py-1 rounded-lg font-serif-editorial text-[12px] font-semibold leading-none hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  style={
+                    fontPopoverOpen || isCustomFontSize
+                      ? {
+                          background: 'var(--accent-indigo-soft)',
+                          color: 'var(--accent-text)',
+                        }
+                      : { color: 'var(--text-muted)' }
+                  }
+                  title={tr(
+                    `界面内容字号（当前 ${settings.fontSize}px）`,
+                    `Interface font size (${settings.fontSize}px)`
+                  )}
+                >
+                  Aa
+                </button>
+                <button
                   type="button"
                   onClick={() => {
                     void exportCurrentMarkdown();
                   }}
-                  className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  className="p-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
                   style={{ color: 'var(--text-muted)' }}
                   title={tr(
                     '导出当前分支大纲为 Markdown',
@@ -670,7 +798,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <button
                   type="button"
                   onClick={cycleLightDark}
-                  className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  className="p-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
                   style={{ color: 'var(--text-muted)' }}
                   title={
                     isDark
@@ -683,7 +811,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+                  className="p-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
                   style={{ color: 'var(--text-muted)' }}
                   title={tr('设置中心 (Ctrl+,)', 'Settings (Ctrl+,)')}
                 >

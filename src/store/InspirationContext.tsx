@@ -163,9 +163,25 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   useEffect(() => {
     mountedRef.current = true;
+    const flushIfPending = () => {
+      if (pendingSaveRef.current) {
+        void flushPendingSave();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushIfPending();
+      }
+    };
     const unregisterHostFlush = registerBeforeUnloadFlush(() => flushPendingSave());
+    window.addEventListener('beforeunload', flushIfPending);
+    window.addEventListener('pagehide', flushIfPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       unregisterHostFlush();
+      window.removeEventListener('beforeunload', flushIfPending);
+      window.removeEventListener('pagehide', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       mountedRef.current = false;
       void flushPendingSave();
     };

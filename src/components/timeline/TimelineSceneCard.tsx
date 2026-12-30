@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useContext, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -10,10 +10,20 @@ import {
   GripVertical,
 } from 'lucide-react';
 import { getPlotStatusLabel } from '../../lib/storyConstants';
+import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, PlotCard, WorldEntry } from '../../types/novel';
 import { MentionRichText } from '../MentionField';
+import { SceneHoverPreviewTrigger } from '../scenes/SceneHoverPreviewCard';
 import { TIMELINE_STATUS_BADGE_CLASS, type DensityMode } from './types';
+
+export interface TimelineDimContextValue {
+  dimLocked: boolean;
+}
+
+export const TimelineDimContext = React.createContext<TimelineDimContextValue>({
+  dimLocked: false,
+});
 
 export interface TimelineSceneCardProps {
   card: PlotCard;
@@ -58,19 +68,58 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
   onMoveInCell,
 }) => {
   const { locale, tr } = useI18n();
+  const { repo, setInspector } = useNovel();
+  const { dimLocked } = useContext(TimelineDimContext);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const data = repo?.data;
   const statusLabel = getPlotStatusLabel(card.status, locale);
   const statusCls = TIMELINE_STATUS_BADGE_CLASS[card.status];
+  const isDimmedLocked = dimLocked && card.status === 'locked';
+  const dimClass = isDimmedLocked
+    ? 'opacity-25 saturate-50 hover:opacity-85 transition-opacity'
+    : '';
+
+  const handleNavigateEntity = useCallback(
+    (target: { kind: 'character' | 'world'; id: string }) => setInspector(target),
+    [setInspector]
+  );
+
+  const handleDragStart = useCallback(() => {
+    setIsDragging(true);
+    onDragStart(card.id);
+  }, [card.id, onDragStart]);
+
+  const handleDragEnd = useCallback(() => {
+    setIsDragging(false);
+    onDragEnd();
+  }, [onDragEnd]);
+
+  const wrapWithPreview = (node: React.ReactNode) => {
+    if (!data) return node;
+    return (
+      <SceneHoverPreviewTrigger
+        card={card}
+        data={data}
+        disabled={isDragging}
+        onOpenScene={onSelect}
+        onNavigateEntity={handleNavigateEntity}
+      >
+        {node}
+      </SceneHoverPreviewTrigger>
+    );
+  };
 
   /* Mode 1: Ultra-compact single-line directory item */
   if (density === 'line') {
-    return (
+    return wrapWithPreview(
       <div
         draggable
-        onDragStart={() => onDragStart(card.id)}
-        onDragEnd={onDragEnd}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
         onClick={() => onSelect(card.id)}
         onContextMenu={(e) => onContextMenu(e, card)}
-        className="rounded-md px-2 py-1.5 cursor-pointer transition flex items-center gap-1.5 group/card"
+        className={`rounded-md px-2 py-1.5 cursor-pointer transition flex items-center gap-1.5 group/card ${dimClass}`}
         style={{
           background: 'var(--bg-elevated)',
           border: isSelected
@@ -106,16 +155,16 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
   /* Mode 2: Compact & Mode 3: Full */
   const stateChangeCount = card.stateChanges?.length ?? 0;
 
-  return (
+  return wrapWithPreview(
     <div
       draggable
-      onDragStart={() => onDragStart(card.id)}
-      onDragEnd={onDragEnd}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
       onClick={() => onSelect(card.id)}
       onContextMenu={(e) => onContextMenu(e, card)}
       className={`rounded-lg cursor-pointer transition-all group/card relative ${
         density === 'compact' ? 'p-2.5' : 'p-3'
-      }`}
+      } ${dimClass}`}
       style={{
         background: 'var(--bg-elevated)',
         border: isSelected

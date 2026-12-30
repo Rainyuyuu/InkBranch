@@ -12,6 +12,12 @@ import type {
 } from '../types/novel';
 import type { ChapterExternalAssetRefs } from '../types/trash';
 
+export interface VaultAdapterStat {
+  mtime: number;
+  ctime?: number;
+  size?: number;
+}
+
 /**
  * 与 Obsidian `app.vault.adapter` 兼容的最小异步文件系统接口（纯 JS，桌面/手机全端兼容，也便于单测注入内存实现）
  */
@@ -24,7 +30,85 @@ export interface VaultAdapterLike {
   list(normalizedPath: string): Promise<{ files: string[]; folders: string[] }>;
   remove(normalizedPath: string): Promise<void>;
   rename?(normalizedPath: string, normalizedNewPath: string): Promise<void>;
+  stat?(normalizedPath: string): Promise<VaultAdapterStat | null>;
   getResourcePath(normalizedPath: string): string;
+}
+
+export const EXTERNAL_SYNC_CONFLICT_CODE = 'EXTERNAL_SYNC_CONFLICT' as const;
+
+export interface ExternalSyncConflictDetails {
+  code: typeof EXTERNAL_SYNC_CONFLICT_CODE;
+  bookDir: string;
+  backupPath: string;
+  localData: NovelData;
+  externalData: NovelData | null;
+  externalRaw?: string;
+  detectedAt: string;
+}
+
+export class ExternalSyncConflictError extends Error {
+  readonly code = EXTERNAL_SYNC_CONFLICT_CODE;
+  readonly bookDir: string;
+  readonly backupPath: string;
+  readonly localData: NovelData;
+  readonly externalData: NovelData | null;
+  readonly externalRaw?: string;
+  readonly detectedAt: string;
+
+  constructor(details: Omit<ExternalSyncConflictDetails, 'code'>) {
+    super(
+      `检测到外部同步修改了大纲文件（working.json），已阻止静默覆盖并将本地改动备份至 ${details.backupPath}`
+    );
+    this.name = 'ExternalSyncConflictError';
+    this.bookDir = details.bookDir;
+    this.backupPath = details.backupPath;
+    this.localData = details.localData;
+    this.externalData = details.externalData;
+    this.externalRaw = details.externalRaw;
+    this.detectedAt = details.detectedAt;
+  }
+}
+
+export function isExternalSyncConflictError(err: unknown): err is ExternalSyncConflictError {
+  return (
+    err instanceof ExternalSyncConflictError ||
+    (Boolean(err) &&
+      typeof err === 'object' &&
+      (err as { code?: unknown }).code === EXTERNAL_SYNC_CONFLICT_CODE)
+  );
+}
+
+export interface SaveWorkingDataOptions {
+  force?: boolean;
+}
+
+export interface SaveWorkingDataResult {
+  isDirty: boolean;
+  externalBackupPath?: string;
+}
+
+export type ExternalSyncResolveStrategy = 'load-external' | 'keep-local' | 'auto-merge';
+
+export interface ExternalSyncResolveResult {
+  ok: boolean;
+  strategy: ExternalSyncResolveStrategy;
+  snapshot: RepoSnapshot;
+  externalBackupPath?: string;
+  conflictLabels?: string[];
+  message: string;
+}
+
+export interface ExternalSyncHostAPIExtension {
+  saveWorkingData: (
+    dirPath: string,
+    data: NovelData,
+    options?: SaveWorkingDataOptions
+  ) => Promise<SaveWorkingDataResult>;
+  resolveExternalSyncConflict?: (
+    dirPath: string,
+    strategy: ExternalSyncResolveStrategy,
+    localData: NovelData
+  ) => Promise<ExternalSyncResolveResult>;
 }
 
 interface StoredCommitMeta {
@@ -60,8 +144,21 @@ function getCommitCacheLimit(): number {
   return typeof window !== 'undefined' && window.innerWidth < 768 ? 8 : 24;
 }
 
+export function computeContentFingerprint(raw: string): string {
+  return `${raw.length}:${stableHashHex(raw)}`;
+}
+
 function computeNormalizedFingerprint(compactNormalizedJson: string): string {
-  return `${compactNormalizedJson.length}:${stableHashHex(compactNormalizedJson)}`;
+  return computeContentFingerprint(compactNormalizedJson);
+}
+
+export function formatBackupStamp(date = new Date()): string {
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return [
+    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`,
+    `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`,
+    pad(date.getMilliseconds(), 3),
+  ].join('-');
 }
 
 export function normalizeVaultPath(p: string): string {
@@ -150,6 +247,9 @@ export class VaultMiniGit {
   private readonly commitCache = new Map<string, NovelData>();
   private readonly headFingerprintCache = new Map<string, string>();
   private readonly lastWorkingJson = new Map<string, string>();
+  private readonly knownWorkingFingerprintMap = new Map<string, string>();
+  private readonly knownWorkingMtimeMap = new Map<string, number>();
+  private readonly knownWorkingSizeMap = new Map<string, number>();
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly lastWorkingBackupAt = new Map<string, number>();
 
@@ -186,6 +286,135 @@ export class VaultMiniGit {
       });
     this.locks.set(key, tail);
     return next;
+  }
+
+  private async safeStat(filePath: string): Promise<VaultAdapterStat | null> {
+    if (typeof this.adapter.stat !== 'function') return null;
+    try {
+      const st = await this.adapter.stat(filePath);
+      if (st && typeof st.mtime === 'number' && Number.isFinite(st.mtime)) {
+        return st;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async recordKnownWorking(bookDir: string, rawContent: string): Promise<void> {
+    const normDir = normalizeVaultPath(bookDir);
+    const bookKey = normDir.toLowerCase();
+    const workingPath = joinVaultPath(normDir, WORKING_FILE);
+    this.lastWorkingJson.set(bookKey, rawContent);
+    this.knownWorkingFingerprintMap.set(bookKey, computeContentFingerprint(rawContent));
+    const st = await this.safeStat(workingPath);
+    if (st) {
+      this.knownWorkingMtimeMap.set(bookKey, st.mtime);
+      if (typeof st.size === 'number' && Number.isFinite(st.size)) {
+        this.knownWorkingSizeMap.set(bookKey, st.size);
+      } else {
+        this.knownWorkingSizeMap.delete(bookKey);
+      }
+    } else {
+      this.knownWorkingMtimeMap.delete(bookKey);
+      this.knownWorkingSizeMap.delete(bookKey);
+    }
+  }
+
+  private clearKnownWorking(bookDir: string): void {
+    const bookKey = normalizeVaultPath(bookDir).toLowerCase();
+    this.lastWorkingJson.delete(bookKey);
+    this.knownWorkingFingerprintMap.delete(bookKey);
+    this.knownWorkingMtimeMap.delete(bookKey);
+    this.knownWorkingSizeMap.delete(bookKey);
+    this.lastWorkingBackupAt.delete(bookKey);
+  }
+
+  private async buildUniqueBackupPath(bookDir: string, prefix: string): Promise<string> {
+    const normDir = normalizeVaultPath(bookDir);
+    const stamp = formatBackupStamp();
+    let candidate = joinVaultPath(normDir, `${prefix}-${stamp}.json`);
+    let seq = 2;
+    while (await this.adapter.exists(candidate)) {
+      candidate = joinVaultPath(normDir, `${prefix}-${stamp}-${seq}.json`);
+      seq += 1;
+    }
+    return candidate;
+  }
+
+  private async detectExternalWorkingModification(
+    bookDir: string
+  ): Promise<{ modified: false } | { modified: true; diskRaw: string; externalData: NovelData | null }> {
+    const normDir = normalizeVaultPath(bookDir);
+    const bookKey = normDir.toLowerCase();
+    const knownFp = this.knownWorkingFingerprintMap.get(bookKey);
+    if (knownFp === undefined) {
+      return { modified: false };
+    }
+    const workingPath = joinVaultPath(normDir, WORKING_FILE);
+    if (!(await this.adapter.exists(workingPath))) {
+      return { modified: false };
+    }
+
+    const currentStat = await this.safeStat(workingPath);
+    const knownMtime = this.knownWorkingMtimeMap.get(bookKey);
+    const knownSize = this.knownWorkingSizeMap.get(bookKey);
+    if (
+      currentStat &&
+      knownMtime !== undefined &&
+      currentStat.mtime === knownMtime &&
+      (knownSize === undefined || currentStat.size === undefined || currentStat.size === knownSize)
+    ) {
+      return { modified: false };
+    }
+
+    let diskRaw = '';
+    try {
+      diskRaw = await this.adapter.read(workingPath);
+    } catch {
+      return { modified: false };
+    }
+
+    const diskFp = computeContentFingerprint(diskRaw);
+    if (diskFp === knownFp) {
+      if (currentStat) {
+        this.knownWorkingMtimeMap.set(bookKey, currentStat.mtime);
+        if (typeof currentStat.size === 'number' && Number.isFinite(currentStat.size)) {
+          this.knownWorkingSizeMap.set(bookKey, currentStat.size);
+        }
+      }
+      return { modified: false };
+    }
+
+    let externalData: NovelData | null = null;
+    try {
+      if (diskRaw.trim()) {
+        externalData = validateAndNormalizeNovelData(JSON.parse(diskRaw));
+      }
+    } catch {
+      externalData = null;
+    }
+
+    return { modified: true, diskRaw, externalData };
+  }
+
+  private async backupExternalWorkingIfPresent(
+    bookDir: string,
+    skipIfEqualsRaw?: string
+  ): Promise<string | undefined> {
+    const normDir = normalizeVaultPath(bookDir);
+    const workingPath = joinVaultPath(normDir, WORKING_FILE);
+    if (!(await this.adapter.exists(workingPath))) return undefined;
+    try {
+      const diskRaw = await this.adapter.read(workingPath);
+      if (!diskRaw.trim()) return undefined;
+      if (skipIfEqualsRaw !== undefined && diskRaw === skipIfEqualsRaw) return undefined;
+      const backupPath = await this.buildUniqueBackupPath(normDir, 'working.external-backup');
+      await this.adapter.write(backupPath, diskRaw);
+      return backupPath;
+    } catch {
+      return undefined;
+    }
   }
 
   private async ensureDir(dirPath: string): Promise<void> {
@@ -406,7 +635,7 @@ export class VaultMiniGit {
     await this.writeImmutableCommit(normDir, hash, recoveredData, recoveredJson);
     await this.ensureDir(normDir);
     await this.adapter.write(joinVaultPath(normDir, WORKING_FILE), recoveredJson);
-    this.lastWorkingJson.set(normDir.toLowerCase(), recoveredJson);
+    await this.recordKnownWorking(normDir, recoveredJson);
 
     const rebuilt: MiniGitMetaFile = {
       schemaVersion: 1,
@@ -529,23 +758,22 @@ export class VaultMiniGit {
     }
 
     await this.adapter.write(workingPath, nextRaw);
-    this.lastWorkingJson.set(bookKey, nextRaw);
+    await this.recordKnownWorking(normDir, nextRaw);
     return { data: normalized, json: nextRaw };
   }
 
   private async readWorking(bookDir: string, metaHint?: MiniGitMetaFile): Promise<NovelData> {
     const normDir = normalizeVaultPath(bookDir);
-    const bookKey = normDir.toLowerCase();
     const workingPath = joinVaultPath(normDir, WORKING_FILE);
     if (await this.adapter.exists(workingPath)) {
       let raw = '';
       try {
         raw = await this.adapter.read(workingPath);
         const normalized = validateAndNormalizeNovelData(JSON.parse(raw));
-        this.lastWorkingJson.set(bookKey, raw);
+        await this.recordKnownWorking(normDir, raw);
         return normalized;
       } catch {
-        this.lastWorkingJson.delete(bookKey);
+        this.clearKnownWorking(normDir);
         await this.backupCorruptFile(normDir, WORKING_FILE, raw);
       }
     }
@@ -577,7 +805,7 @@ export class VaultMiniGit {
       const best = candidates[0].data;
       const bestJson = JSON.stringify(best);
       await this.adapter.write(workingPath, bestJson);
-      this.lastWorkingJson.set(bookKey, bestJson);
+      await this.recordKnownWorking(normDir, bestJson);
       return best;
     }
 
@@ -971,8 +1199,7 @@ export class VaultMiniGit {
           throw new Error('当前环境不支持重命名目录');
         }
         await this.adapter.rename(oldDir, targetDir);
-        this.lastWorkingJson.delete(oldDir.toLowerCase());
-        this.lastWorkingBackupAt.delete(oldDir.toLowerCase());
+        this.clearKnownWorking(oldDir);
         finalDir = targetDir;
       }
 
@@ -1006,22 +1233,181 @@ export class VaultMiniGit {
     });
   }
 
-  saveWorkingData(bookDir: string, data: NovelData): Promise<{ isDirty: boolean }> {
+  saveWorkingData(
+    bookDir: string,
+    data: NovelData,
+    options?: SaveWorkingDataOptions
+  ): Promise<SaveWorkingDataResult> {
     return this.withBookLock(bookDir, async () => {
       const normDir = normalizeVaultPath(bookDir);
+      const normalizedInput = validateAndNormalizeNovelData(data);
+      const nextInputRaw = JSON.stringify(normalizedInput);
+
+      let externalBackupPath: string | undefined;
+      if (!options?.force) {
+        const externalCheck = await this.detectExternalWorkingModification(normDir);
+        if (externalCheck.modified) {
+          await this.ensureDir(normDir);
+          const backupPath = await this.buildUniqueBackupPath(normDir, 'working.local-backup');
+          await this.adapter.write(backupPath, nextInputRaw);
+          throw new ExternalSyncConflictError({
+            bookDir: normDir,
+            backupPath,
+            localData: normalizedInput,
+            externalData: externalCheck.externalData,
+            externalRaw: externalCheck.diskRaw,
+            detectedAt: new Date().toISOString(),
+          });
+        }
+      } else {
+        const externalCheck = await this.detectExternalWorkingModification(normDir);
+        if (externalCheck.modified) {
+          externalBackupPath = await this.backupExternalWorkingIfPresent(normDir, nextInputRaw);
+        }
+      }
+
       const meta = await this.readMeta(normDir);
-      const { data: normalized, json: nextRaw } = await this.writeWorking(normDir, data);
+      const { data: normalized, json: nextRaw } = await this.writeWorking(
+        normDir,
+        normalizedInput,
+        Boolean(options?.force),
+        { data: normalizedInput, json: nextInputRaw }
+      );
       const nextTitle = normalized.meta?.title?.trim();
       if (nextTitle && meta.bookTitle !== nextTitle) {
         meta.bookTitle = nextTitle;
         await this.writeMeta(normDir, meta);
       }
       if (!meta.headHash) {
-        return { isDirty: false };
+        return {
+          isDirty: false,
+          ...(externalBackupPath ? { externalBackupPath } : {}),
+        };
       }
       const headFp = await this.getHeadFingerprint(normDir, meta.headHash);
       const workingFp = computeNormalizedFingerprint(nextRaw);
-      return { isDirty: workingFp !== headFp };
+      return {
+        isDirty: workingFp !== headFp,
+        ...(externalBackupPath ? { externalBackupPath } : {}),
+      };
+    });
+  }
+
+  resolveExternalSyncConflict(
+    bookDir: string,
+    strategy: ExternalSyncResolveStrategy,
+    localData: NovelData
+  ): Promise<ExternalSyncResolveResult> {
+    return this.withBookLock(bookDir, async () => {
+      const normDir = normalizeVaultPath(bookDir);
+      const meta = await this.readMeta(normDir);
+
+      if (strategy === 'load-external') {
+        const externalWorking = await this.readWorking(normDir, meta);
+        const snapshot = await this.buildSnapshot(normDir, meta, externalWorking);
+        return {
+          ok: true,
+          strategy,
+          snapshot,
+          message: '已加载外部最新大纲（本地未同步改动已保留在备份文件中）。',
+        };
+      }
+
+      const normalizedLocal = validateAndNormalizeNovelData(localData);
+      const localJson = JSON.stringify(normalizedLocal);
+
+      if (strategy === 'keep-local') {
+        const externalBackupPath = await this.backupExternalWorkingIfPresent(normDir, localJson);
+        const { data: savedData } = await this.writeWorking(normDir, normalizedLocal, true, {
+          data: normalizedLocal,
+          json: localJson,
+        });
+        const nextTitle = savedData.meta?.title?.trim();
+        if (nextTitle && meta.bookTitle !== nextTitle) {
+          meta.bookTitle = nextTitle;
+          await this.writeMeta(normDir, meta);
+        }
+        const snapshot = await this.buildSnapshot(normDir, meta, savedData);
+        return {
+          ok: true,
+          strategy,
+          snapshot,
+          ...(externalBackupPath ? { externalBackupPath } : {}),
+          message: externalBackupPath
+            ? `已保留本地大纲覆盖外部文件，外部版本已自动备份至 ${externalBackupPath}。`
+            : '已保留本地大纲并恢复自动保存。',
+        };
+      }
+
+      // strategy === 'auto-merge'
+      const workingPath = joinVaultPath(normDir, WORKING_FILE);
+      const externalData = await this.tryReadValidNovelFile(workingPath);
+      if (!externalData) {
+        const externalBackupPath = await this.backupExternalWorkingIfPresent(normDir);
+        const headData = meta.headHash
+          ? await this.readCommitData(normDir, meta.headHash)
+          : normalizedLocal;
+        const snapshot = await this.buildSnapshot(normDir, meta, normalizedLocal, headData);
+        return {
+          ok: false,
+          strategy,
+          snapshot,
+          ...(externalBackupPath ? { externalBackupPath } : {}),
+          message:
+            '外部大纲文件无法解析（可能仍在云端同步中或已损坏），无法自动合并。建议选择「保留本地（自动备份云端）」。',
+        };
+      }
+
+      const baseData = meta.headHash
+        ? await this.readCommitData(normDir, meta.headHash)
+        : externalData;
+      const { merged, conflicts } = semanticMergeNovelData(
+        baseData,
+        normalizedLocal,
+        externalData
+      );
+
+      if (conflicts.length > 0) {
+        const externalBackupPath = await this.backupExternalWorkingIfPresent(normDir);
+        const labels = conflicts.slice(0, 4).map((c) => `${c.section}「${c.label}」`);
+        const headData = meta.headHash
+          ? await this.readCommitData(normDir, meta.headHash)
+          : normalizedLocal;
+        const snapshot = await this.buildSnapshot(normDir, meta, normalizedLocal, headData);
+        return {
+          ok: false,
+          strategy,
+          snapshot,
+          ...(externalBackupPath ? { externalBackupPath } : {}),
+          conflictLabels: labels,
+          message: `三方自动合并发现 ${conflicts.length} 处同条目冲突（${labels.join('、')}${
+            conflicts.length > 4 ? ' 等' : ''
+          }），已保留本地与外部双份备份，请选择「加载云端最新」或「保留本地（自动备份云端）」。`,
+        };
+      }
+
+      const externalBackupPath = await this.backupExternalWorkingIfPresent(normDir);
+      const mergedNormalized = validateAndNormalizeNovelData(merged);
+      const mergedJson = JSON.stringify(mergedNormalized);
+      await this.writeWorking(normDir, mergedNormalized, true, {
+        data: mergedNormalized,
+        json: mergedJson,
+      });
+      const nextTitle = mergedNormalized.meta?.title?.trim();
+      if (nextTitle && meta.bookTitle !== nextTitle) {
+        meta.bookTitle = nextTitle;
+        await this.writeMeta(normDir, meta);
+      }
+      const snapshot = await this.buildSnapshot(normDir, meta, mergedNormalized);
+      return {
+        ok: true,
+        strategy,
+        snapshot,
+        ...(externalBackupPath ? { externalBackupPath } : {}),
+        message: externalBackupPath
+          ? `已无损自动合并本地与外部修改并落盘，原外部版本已备份至 ${externalBackupPath}。`
+          : '已无损自动合并本地与外部修改并落盘。',
+      };
     });
   }
 

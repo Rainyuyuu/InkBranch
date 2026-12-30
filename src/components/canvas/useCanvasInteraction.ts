@@ -483,6 +483,13 @@ export function useCanvasInteraction({
   );
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
+    if (
+      canvasRef.current &&
+      e.target instanceof Node &&
+      !canvasRef.current.contains(e.target)
+    ) {
+      return;
+    }
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
       const delta = e.deltaY > 0 ? -0.07 : 0.07;
