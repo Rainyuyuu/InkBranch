@@ -81,6 +81,7 @@ export interface AppSettings {
   writingPrompterFontSize: number; // 12..20px
   writingDailyGoal: number; // 200..50000
   writingShowStatusBar: boolean;
+  writingHighlightEntities: boolean;
   webNovelCopyStyle: WebNovelCopyStyle;
   webNovelNormalizeQuotes: boolean;
   webNovelFixPunctuation: boolean;
@@ -99,7 +100,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showCanvasGrid: true,
   defaultTimelineDensity: 'compact',
   defaultStartView: 'scenes',
-  defaultSceneSubView: 'timeline',
+  defaultSceneSubView: 'canvas',
   autoSaveDelayMs: 200,
   confirmBeforeDiscard: true,
   sidebarCollapsed: false,
@@ -111,6 +112,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   writingPrompterFontSize: WRITING_PROMPTER_FONT_SIZE_DEFAULT,
   writingDailyGoal: WRITING_DAILY_GOAL_DEFAULT,
   writingShowStatusBar: true,
+  writingHighlightEntities: true,
   webNovelCopyStyle: 'indent-tight',
   webNovelNormalizeQuotes: true,
   webNovelFixPunctuation: true,
@@ -195,10 +197,17 @@ function loadSettings(): AppSettings {
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings> & { defaultStartView?: string };
     let startView: string | undefined = parsed.defaultStartView;
-    let sceneSubView = parsed.defaultSceneSubView ?? DEFAULT_SETTINGS.defaultSceneSubView;
+    const rawSubView = parsed.defaultSceneSubView as string | undefined;
+    let sceneSubView: SceneSubView =
+      rawSubView === 'canvas' ||
+      rawSubView === 'list' ||
+      rawSubView === 'gantt' ||
+      rawSubView === 'foreshadowing'
+        ? rawSubView
+        : DEFAULT_SETTINGS.defaultSceneSubView;
     if (startView === 'timeline') {
       startView = 'scenes';
-      sceneSubView = 'timeline';
+      sceneSubView = 'canvas';
     } else if (startView === 'canvas') {
       startView = 'scenes';
       sceneSubView = 'canvas';
@@ -245,6 +254,10 @@ function loadSettings(): AppSettings {
         typeof parsed.writingShowStatusBar === 'boolean'
           ? parsed.writingShowStatusBar
           : DEFAULT_SETTINGS.writingShowStatusBar,
+      writingHighlightEntities:
+        typeof parsed.writingHighlightEntities === 'boolean'
+          ? parsed.writingHighlightEntities
+          : DEFAULT_SETTINGS.writingHighlightEntities,
       webNovelCopyStyle:
         typeof parsed.webNovelCopyStyle === 'string' &&
         VALID_WEB_NOVEL_COPY_STYLES.has(parsed.webNovelCopyStyle as WebNovelCopyStyle)
@@ -395,6 +408,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               typeof patch.writingShowStatusBar === 'boolean'
                 ? patch.writingShowStatusBar
                 : prev.writingShowStatusBar,
+          }
+        : {}),
+      ...(patch.writingHighlightEntities !== undefined
+        ? {
+            writingHighlightEntities:
+              typeof patch.writingHighlightEntities === 'boolean'
+                ? patch.writingHighlightEntities
+                : prev.writingHighlightEntities,
           }
         : {}),
     }));

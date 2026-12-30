@@ -299,6 +299,7 @@ export const CharacterHoverPreviewTrigger: React.FC<CharacterHoverPreviewTrigger
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {ch.alias && <span className="truncate">{ch.alias}</span>}
+                  {ch.age && <span className="truncate">{ch.age}</span>}
                   {ch.faction && (
                     <span
                       className="px-1.5 py-0.2 rounded text-[10px]"
@@ -393,6 +394,21 @@ export const CharacterHoverPreviewTrigger: React.FC<CharacterHoverPreviewTrigger
                 </div>
               )}
 
+              {/* Notes */}
+              {ch.notes && (
+                <div
+                  className="p-2.5 rounded-xl space-y-1 text-[11.5px]"
+                  style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
+                >
+                  <div className="text-[10.5px] font-semibold" style={{ color: 'var(--text-faint)' }}>
+                    {tr('备注', 'Notes')}
+                  </div>
+                  <div className="leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    <MentionRichText text={ch.notes} />
+                  </div>
+                </div>
+              )}
+
               {/* Character Relations */}
               {previewData.charRels.length > 0 && (
                 <div className="space-y-1.5">
@@ -482,6 +498,7 @@ export const CharacterHoverPreviewTrigger: React.FC<CharacterHoverPreviewTrigger
                 !ch.motivation &&
                 !ch.flaw &&
                 !ch.arc &&
+                !ch.notes &&
                 previewData.charRels.length === 0 &&
                 previewData.factionRels.length === 0 && (
                   <p className="text-[11px] py-2 text-center" style={{ color: 'var(--text-faint)' }}>

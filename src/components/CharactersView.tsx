@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Dices, LayoutGrid, Link2, Network, Plus, Shield } from 'lucide-react';
+import { Dices, Link2, List, Network, Plus, Shield } from 'lucide-react';
 import { collectFactionSuggestions } from '../lib/characterGraphLayout';
+import type { StoryTimelineSnapshot } from '../lib/storyTimelineSnapshot';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Character } from '../types/novel';
@@ -11,7 +12,19 @@ import { CharacterStateEvolutionModal } from './characters/CharacterStateEvoluti
 import { FactionRelationModal } from './characters/FactionRelationModal';
 import { RelationEditorModal } from './characters/RelationEditorModal';
 
-export const CharactersView: React.FC = () => {
+export interface CharactersViewProps {
+  forcedMode?: 'graph' | 'cards';
+  headerSwitcher?: React.ReactNode;
+  topBanner?: React.ReactNode;
+  timelineSnapshot?: StoryTimelineSnapshot | null;
+}
+
+export const CharactersView: React.FC<CharactersViewProps> = ({
+  forcedMode,
+  headerSwitcher,
+  topBanner,
+  timelineSnapshot,
+}) => {
   const { tr } = useI18n();
   const {
     repo,
@@ -32,6 +45,7 @@ export const CharactersView: React.FC = () => {
   } = useNovel();
 
   const [mode, setMode] = useState<'graph' | 'cards'>('graph');
+  const activeMode = forcedMode ?? mode;
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
 
@@ -69,10 +83,19 @@ export const CharactersView: React.FC = () => {
     return Array.from(set);
   }, [data]);
 
+  const draftCount = useMemo(
+    () => (data?.characters ?? []).filter((c) => (c.tags ?? []).includes('待完善')).length,
+    [data?.characters]
+  );
+
   const filteredChars = useMemo(() => {
     if (!data) return [];
     return data.characters.filter((c) => {
-      if (roleFilter !== 'all' && c.role.trim() !== roleFilter) return false;
+      if (roleFilter === '__draft__') {
+        if (!(c.tags ?? []).includes('待完善')) return false;
+      } else if (roleFilter !== 'all' && c.role.trim() !== roleFilter) {
+        return false;
+      }
       if (search.trim()) {
         const q = search.trim().toLowerCase();
         return (
@@ -80,7 +103,8 @@ export const CharactersView: React.FC = () => {
           c.alias.toLowerCase().includes(q) ||
           c.role.toLowerCase().includes(q) ||
           c.faction.toLowerCase().includes(q) ||
-          c.summary.toLowerCase().includes(q)
+          c.summary.toLowerCase().includes(q) ||
+          c.notes.toLowerCase().includes(q)
         );
       }
       return true;
@@ -122,78 +146,89 @@ export const CharactersView: React.FC = () => {
         style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="flex rounded-xl p-0.5 text-xs shrink-0"
-            style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
-          >
-            <button
-              type="button"
-              onClick={() => setMode('graph')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
-              style={{
-                background: mode === 'graph' ? 'var(--bg-elevated)' : 'transparent',
-                color: mode === 'graph' ? 'var(--text-ink)' : 'var(--text-muted)',
-                boxShadow: mode === 'graph' ? 'var(--shadow-card)' : 'none',
-              }}
+          {headerSwitcher ?? (
+            <div
+              className="flex rounded-xl p-0.5 text-xs shrink-0"
+              style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
             >
-              <Network
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: mode === 'graph' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
-              />
-              {tr('关系网', 'Graph')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('cards')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
-              style={{
-                background: mode === 'cards' ? 'var(--bg-elevated)' : 'transparent',
-                color: mode === 'cards' ? 'var(--text-ink)' : 'var(--text-muted)',
-                boxShadow: mode === 'cards' ? 'var(--shadow-card)' : 'none',
-              }}
-            >
-              <LayoutGrid
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: mode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
-              />
-              {tr('角色档案', 'Profiles')}
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setMode('graph')}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
+                style={{
+                  background: activeMode === 'graph' ? 'var(--bg-elevated)' : 'transparent',
+                  color: activeMode === 'graph' ? 'var(--text-ink)' : 'var(--text-muted)',
+                  boxShadow: activeMode === 'graph' ? 'var(--shadow-card)' : 'none',
+                }}
+              >
+                <Network
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: activeMode === 'graph' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+                />
+                {tr('关系网', 'Graph')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('cards')}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
+                style={{
+                  background: activeMode === 'cards' ? 'var(--bg-elevated)' : 'transparent',
+                  color: activeMode === 'cards' ? 'var(--text-ink)' : 'var(--text-muted)',
+                  boxShadow: activeMode === 'cards' ? 'var(--shadow-card)' : 'none',
+                }}
+              >
+                <List
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: activeMode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+                />
+                {tr('角色档案', 'Profiles')}
+              </button>
+            </div>
+          )}
           <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            {tr(
-              '拖拽编排关系 · 双击人物打开档案 · 点击连线改名与配色',
-              'Drag nodes & pinch-zoom · Double-tap to edit profile · Click line to style'
-            )}
+            {activeMode === 'graph'
+              ? tr(
+                  '拖拽编排关系 · 双击人物打开档案 · 点击连线改名与配色',
+                  'Drag nodes & pinch-zoom · Double-tap to edit profile · Click line to style'
+                )
+              : tr(
+                  '点击展开角色详情 · 支持多角色同屏对照 · 点击编辑打开完整档案',
+                  'Click a row to expand details · Compare multiple profiles · Click edit for full sheet'
+                )}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => openRelationModal()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
-            style={{
-              background: 'var(--bg-subtle)',
-              border: '1px solid var(--border-ink)',
-            }}
-          >
-            <Link2 className="w-3.5 h-3.5 shrink-0" />
-            {tr('新增关系', 'Add link')}
-          </button>
+          {activeMode === 'graph' && (
+            <>
+              <button
+                type="button"
+                onClick={() => openRelationModal()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-ink)',
+                }}
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                {tr('新增关系', 'Add link')}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => openFactionRelationModal()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
-            style={{
-              background: 'var(--bg-subtle)',
-              border: '1px solid var(--border-ink)',
-              color: 'var(--accent-vermilion)',
-            }}
-          >
-            <Shield className="w-3.5 h-3.5 shrink-0" />
-            {tr('势力关系', 'Faction link')}
-          </button>
+              <button
+                type="button"
+                onClick={() => openFactionRelationModal()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--accent-vermilion)',
+                }}
+              >
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                {tr('势力关系', 'Faction link')}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -221,8 +256,10 @@ export const CharactersView: React.FC = () => {
         </div>
       </header>
 
+      {topBanner}
+
       {/* Main Content */}
-      {mode === 'graph' ? (
+      {activeMode === 'graph' ? (
         <CharacterGraphCanvas
           data={data}
           currentBranch={repo?.currentBranch ?? ''}
@@ -243,6 +280,7 @@ export const CharactersView: React.FC = () => {
             openFactionRelationModal(sourceFaction, targetFaction)
           }
           onOpenStateEvolution={(ch) => setStateModalCharId(ch.id)}
+          timelineSnapshot={timelineSnapshot}
         />
       ) : (
         <CharacterProfileGrid
@@ -250,6 +288,7 @@ export const CharactersView: React.FC = () => {
           currentBranch={repo?.currentBranch ?? ''}
           filteredChars={filteredChars}
           uniqueRoles={uniqueRoles}
+          draftCount={draftCount}
           search={search}
           roleFilter={roleFilter}
           onSearchChange={setSearch}
@@ -258,6 +297,7 @@ export const CharactersView: React.FC = () => {
           onInspectCharacter={(charId) => setInspector({ kind: 'character', id: charId })}
           onOpenStateEvolution={(ch) => setStateModalCharId(ch.id)}
           onAddCharacter={() => addCharacter()}
+          timelineSnapshot={timelineSnapshot}
         />
       )}
 

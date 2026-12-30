@@ -39,6 +39,13 @@ export interface CharacterStateChange {
   detail: string;
 }
 
+export interface WorldStateChange {
+  id: string;
+  worldId: string;
+  category: string; // 完全自定义，如：状态、归属、能力、势力格局、规则揭露、损毁
+  detail: string;
+}
+
 export interface SceneReferenceLink {
   id: string;
   url: string;
@@ -62,6 +69,7 @@ export interface PlotCard {
   worldIds: string[];
   tags: string[];
   stateChanges?: CharacterStateChange[];
+  worldStateChanges?: WorldStateChange[];
   images?: string[];
   links?: SceneReferenceLink[];
   linkedNotePath?: string; // Obsidian 关联的正文 Markdown 笔记路径
@@ -71,6 +79,8 @@ export interface PlotCard {
   variantLabel?: string;
   /** 幕后暗线：不在正文直接呈现，但仍参与时间线、因果连线、伏笔与人物状态追踪 */
   isOffscreen?: boolean;
+  /** 父情节 ID：用于不限深度的剧情层级拆解（为空表示顶层情节） */
+  parentId?: string;
   position: Point2D;
 }
 
@@ -81,6 +91,24 @@ export interface PlotEdge {
   label: string;
   color: string;
   dashed?: boolean;
+}
+
+export interface RelationStage {
+  id: string;
+  actId?: string;
+  sceneId?: string;
+  label: string;
+  color?: string;
+  dashed?: boolean;
+  note?: string;
+}
+
+export interface CharacterFactionChange {
+  id: string;
+  actId?: string;
+  sceneId?: string;
+  faction: string;
+  note?: string;
 }
 
 export interface Character {
@@ -94,6 +122,7 @@ export interface Character {
   archetype: string;
   age: string;
   faction: string;
+  factionHistory?: CharacterFactionChange[];
   summary: string;
   motivation: string;
   flaw: string;
@@ -111,6 +140,9 @@ export interface CharacterRelation {
   label: string;
   color: string;
   dashed?: boolean;
+  directed?: boolean;
+  startActId?: string;
+  stages?: RelationStage[];
   description: string;
 }
 
@@ -121,6 +153,9 @@ export interface FactionRelation {
   label: string;
   color: string;
   dashed?: boolean;
+  directed?: boolean;
+  startActId?: string;
+  stages?: RelationStage[];
   description: string;
 }
 
@@ -277,7 +312,9 @@ export interface MergeResult {
   conflictLabels?: string[];
 }
 
-export type SceneSubView = 'list' | 'timeline' | 'canvas';
+export type SceneSubView = 'canvas' | 'list' | 'gantt' | 'foreshadowing';
+
+export type WorldSubView = 'characters' | 'codex' | 'graph' | 'map' | 'overview';
 
 export type ViewMode =
   | 'inspirations'

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Flag, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Flag, Plus, X } from 'lucide-react';
 import {
   FORESHADOWING_KIND_MAP,
   getForeshadowingKindLabel,
@@ -17,6 +17,7 @@ export interface LinkedForeshadowingItem {
 }
 
 export interface SceneForeshadowingSectionProps {
+  cardId?: string;
   linkedMilestones: LinkedForeshadowingItem[];
   allForeshadowings: ForeshadowingThread[];
   inputStyle: React.CSSProperties;
@@ -32,6 +33,7 @@ export interface SceneForeshadowingSectionProps {
 const KIND_ORDER: readonly ForeshadowingKind[] = ['plant', 'hint', 'payoff'];
 
 export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps> = ({
+  cardId,
   linkedMilestones,
   allForeshadowings,
   inputStyle,
@@ -43,6 +45,13 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
   const [foreKind, setForeKind] = useState<ForeshadowingKind>('plant');
   const [foreNote, setForeNote] = useState('');
   const [newForeTitle, setNewForeTitle] = useState('');
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+    setForeNote('');
+    setNewForeTitle('');
+  }, [cardId]);
 
   const handleAttach = () => {
     if (!foreThreadId && !newForeTitle.trim()) return;
@@ -56,6 +65,29 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
     setNewForeTitle('');
   };
 
+  if (linkedMilestones.length === 0 && !expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs cursor-pointer transition hover:bg-[var(--bg-hover)] text-left"
+        style={{
+          background: 'transparent',
+          border: '1px dashed var(--border-ink)',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <span className="flex items-center gap-1.5">
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <span>{tr('挂伏笔（埋坑 / 推进 / 回收）', 'Attach foreshadowing (plant / hint / payoff)')}</span>
+        </span>
+        <span className="text-[10.5px] shrink-0 hidden sm:inline" style={{ color: 'var(--text-faint)' }}>
+          {tr('也可在画布卡片上直接挂', 'Also available on canvas cards')}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <section
       className="p-3.5 rounded-xl space-y-2.5"
@@ -68,7 +100,7 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
         <Flag className="w-3.5 h-3.5" style={{ color: 'var(--accent-vermilion)' }} />
         <span>
           {tr(
-            '本场关联伏笔（埋坑 / 推进 / 回收）',
+            '关联伏笔（埋坑 / 推进 / 回收）',
             'Linked foreshadowing (plant / hint / payoff)'
           )}
         </span>
@@ -114,12 +146,23 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
         <select
           value={foreThreadId}
-          onChange={(e) => setForeThreadId(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            setForeThreadId(nextId);
+            if (!nextId) {
+              setForeKind('plant');
+              return;
+            }
+            const target = allForeshadowings.find((f) => f.id === nextId);
+            setForeKind(
+              target && target.milestones.some((m) => m.kind === 'plant') ? 'hint' : 'plant'
+            );
+          }}
           className="sm:col-span-4 px-2 py-1.5 rounded-lg text-xs outline-none"
           style={inputStyle}
         >
           <option value="">
-            {tr('选择已有伏笔，或右侧直接新建…', 'Select existing thread, or create new...')}
+            {tr('选择已有伏笔，或右侧新建…', 'Select thread or create new...')}
           </option>
           {allForeshadowings.map((f) => (
             <option key={f.id} value={f.id}>
@@ -131,7 +174,7 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
           <input
             value={newForeTitle}
             onChange={(e) => setNewForeTitle(e.target.value)}
-            placeholder={tr('或填新伏笔标题', 'Or new thread title')}
+            placeholder={tr('新伏笔标题', 'New thread title')}
             className="sm:col-span-3 px-2 py-1.5 rounded-lg text-xs outline-none"
             style={inputStyle}
           />
@@ -157,17 +200,21 @@ export const SceneForeshadowingSection: React.FC<SceneForeshadowingSectionProps>
               handleAttach();
             }
           }}
-          placeholder={tr('本场表现备注…', 'How it appears here...')}
-          className={`${foreThreadId ? 'sm:col-span-4' : 'sm:col-span-2'} px-2 py-1.5 rounded-lg text-xs outline-none`}
+          placeholder={tr('本节点备注…', 'How it appears...')}
+          className={
+            foreThreadId
+              ? 'sm:col-span-4 px-2 py-1.5 rounded-lg text-xs outline-none'
+              : 'sm:col-span-1 px-2 py-1.5 rounded-lg text-xs outline-none'
+          }
           style={inputStyle}
         />
         <button
           type="button"
           onClick={handleAttach}
-          className="sm:col-span-1 px-2 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer"
+          className="sm:col-span-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer"
           style={{ background: 'var(--accent-vermilion)' }}
         >
-          {tr('挂入', 'Link')}
+          {tr('挂入', 'Attach')}
         </button>
       </div>
     </section>

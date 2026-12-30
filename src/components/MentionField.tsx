@@ -600,8 +600,8 @@ interface MentionTextareaProps {
 }
 
 /**
- * 增强版文本域：支持输入 @ 或 [[ 弹出角色/设定联想补全，插入 [[名称]] 并自动回调绑定；
- * 下方可展示已识别的词条速查芯片（鼠标悬停预览，点击直达详情）。
+ * 增强版文本域：支持输入 @ 或 [[ 弹出角色/设定联想补全，插入干净纯文本名称并自动回调绑定；
+ * 下方可展示已识别的词条速查芯片（鼠标悬停预览，点击直达详情），并兼容旧数据中的 [[名称]]。
  */
 export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   value,
@@ -700,8 +700,11 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
     const el = textareaRef.current;
     if (!trigger || !el) return;
     const caret = el.selectionStart ?? value.length;
-    const inserted = `[[${cand.label}]]`;
-    const nextVal = value.slice(0, trigger.start) + inserted + value.slice(caret);
+    const inserted = cand.label;
+    const after = value.slice(caret);
+    const cleanAfter =
+      trigger.token === '[[' && after.startsWith(']]') ? after.slice(2) : after;
+    const nextVal = value.slice(0, trigger.start) + inserted + cleanAfter;
     onChange(nextVal);
     onMentionEntity?.(cand.kind, cand.id);
     setTrigger(null);

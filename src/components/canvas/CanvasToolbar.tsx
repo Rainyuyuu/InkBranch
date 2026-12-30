@@ -7,10 +7,7 @@ import {
   Focus,
   FolderPlus,
   Layers,
-  LayoutGrid,
   Maximize2,
-  Network,
-  Plus,
   RotateCcw,
   Wand2,
   ZoomIn,
@@ -19,12 +16,8 @@ import {
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, TimelineTrack } from '../../types/novel';
 
-export type CanvasSubMode = 'canvas' | 'board';
-
 export interface CanvasHeaderBarProps {
   embedded: boolean;
-  subMode: CanvasSubMode;
-  colLabel: string;
   rowLabel: string;
   characters: Character[];
   tracks: TimelineTrack[];
@@ -33,13 +26,10 @@ export interface CanvasHeaderBarProps {
   onFilterCharChange: (charId: string) => void;
   onToggleTrackDim: (trackId: string, solo?: boolean) => void;
   onRestoreAllTracks: () => void;
-  onSubModeChange: (mode: CanvasSubMode) => void;
 }
 
 export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
   embedded,
-  subMode,
-  colLabel,
   rowLabel,
   characters,
   tracks,
@@ -48,7 +38,6 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
   onFilterCharChange,
   onToggleTrackDim,
   onRestoreAllTracks,
-  onSubModeChange,
 }) => {
   const { tr } = useI18n();
   const [trackMenuOpen, setTrackMenuOpen] = useState(false);
@@ -81,7 +70,7 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
         {!embedded && (
           <div className="mr-2">
             <h2 className="font-serif-editorial text-lg font-semibold">
-              {tr('场景自由画布与分栏', 'Scene canvas & board')}
+              {tr('场景自由画布', 'Scene canvas')}
             </h2>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {tr(
@@ -93,71 +82,34 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
         )}
 
         <div
-          className="flex rounded-lg p-0.5"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
           style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
         >
-          <button
-            type="button"
-            onClick={() => onSubModeChange('canvas')}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition whitespace-nowrap"
+          <Filter
+            className="w-3 h-3 shrink-0"
             style={{
-              background: subMode === 'canvas' ? 'var(--bg-elevated)' : 'transparent',
-              color: subMode === 'canvas' ? 'var(--text-ink)' : 'var(--text-muted)',
-              boxShadow: subMode === 'canvas' ? 'var(--shadow-card)' : 'none',
+              color: filterCharId !== 'all' ? 'var(--accent-indigo)' : 'var(--text-faint)',
             }}
-          >
-            <Network
-              className="w-3.5 h-3.5"
-              style={{ color: subMode === 'canvas' ? 'var(--accent-indigo)' : undefined }}
-            />
-            {tr('自由画布', 'Canvas')}
-          </button>
-          <button
-            type="button"
-            onClick={() => onSubModeChange('board')}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition whitespace-nowrap"
+          />
+          <select
+            value={filterCharId}
+            onChange={(e) => onFilterCharChange(e.target.value)}
+            className="bg-transparent text-xs outline-none cursor-pointer border-0 shadow-none"
             style={{
-              background: subMode === 'board' ? 'var(--bg-elevated)' : 'transparent',
-              color: subMode === 'board' ? 'var(--text-ink)' : 'var(--text-muted)',
-              boxShadow: subMode === 'board' ? 'var(--shadow-card)' : 'none',
+              color: filterCharId !== 'all' ? 'var(--accent-indigo)' : 'var(--text-muted)',
             }}
+            aria-label={tr('聚焦人物', 'Focus character')}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            {tr(`按${colLabel}分栏`, `Board by ${colLabel}`)}
-          </button>
+            <option value="all">{tr('聚焦人物…', 'Focus character…')}</option>
+            {characters.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
         </div>
 
-        {subMode === 'canvas' && (
-          <>
-            <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs"
-              style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
-            >
-              <Filter
-                className="w-3 h-3 shrink-0"
-                style={{
-                  color: filterCharId !== 'all' ? 'var(--accent-indigo)' : 'var(--text-faint)',
-                }}
-              />
-              <select
-                value={filterCharId}
-                onChange={(e) => onFilterCharChange(e.target.value)}
-                className="bg-transparent text-xs outline-none cursor-pointer border-0 shadow-none"
-                style={{
-                  color: filterCharId !== 'all' ? 'var(--accent-indigo)' : 'var(--text-muted)',
-                }}
-                aria-label={tr('聚焦人物', 'Focus character')}
-              >
-                <option value="all">{tr('聚焦人物…', 'Focus character…')}</option>
-                {characters.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {tracks.length > 0 && (
+        {tracks.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 {useInlinePills ? (
                   <div
@@ -404,21 +356,14 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
                 )}
               </div>
             )}
-          </>
-        )}
       </div>
 
       {embedded && (
         <p className="text-xs hidden xl:block" style={{ color: 'var(--text-faint)' }}>
-          {subMode === 'canvas'
-            ? tr(
-                '双击空白建点 · 拖圆点连线或长新点 · Tab 发散',
-                'Double-click blank to add · Drag dot to link/spawn · Tab to radiate'
-              )
-            : tr(
-                `按「${colLabel}」分栏纵览 · 点击卡片打开场景工作台`,
-                `Grouped by ${colLabel} · Click a card to open scene workbench`
-              )}
+          {tr(
+            '双击空白建点 · 拖圆点连线或长新点 · Tab 发散',
+            'Double-click blank to add · Drag dot to link/spawn · Tab to radiate'
+          )}
         </p>
       )}
     </div>
@@ -429,7 +374,6 @@ export interface CanvasFloatingDocksProps {
   colLabel: string;
   rowLabel: string;
   hasSelectedEdge: boolean;
-  onAddScene: () => void;
   onAddFrame: () => void;
   newEdgeColor: string;
   onNewEdgeColorChange: (color: string) => void;
@@ -446,7 +390,6 @@ export const CanvasFloatingDocks: React.FC<CanvasFloatingDocksProps> = ({
   colLabel,
   rowLabel,
   hasSelectedEdge,
-  onAddScene,
   onAddFrame,
   newEdgeColor,
   onNewEdgeColorChange,
@@ -471,21 +414,12 @@ export const CanvasFloatingDocks: React.FC<CanvasFloatingDocksProps> = ({
         >
           <button
             type="button"
-            onClick={onAddScene}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl font-medium text-white cursor-pointer transition hover:opacity-95 whitespace-nowrap"
-            style={{ background: 'var(--accent-indigo)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {tr('新场景', 'New scene')}
-          </button>
-          <button
-            type="button"
             onClick={onAddFrame}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
             style={{ color: 'var(--text-ink)' }}
             title={tr(
-              '新建事件区域分组框（拖动框会连带移动框内场景卡）',
-              'Add a group frame (dragging moves enclosed scenes together)'
+              '新建事件区域分组框（拖动框会连带移动框内情节卡）',
+              'Add a group frame (dragging moves enclosed plot cards together)'
             )}
           >
             <FolderPlus className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />

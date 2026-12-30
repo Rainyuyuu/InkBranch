@@ -1,12 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Crosshair,
+  EyeOff,
+  GitCommitHorizontal,
   LayoutGrid,
   Layers,
   Link2,
   Maximize2,
+  Search,
   Shield,
   Sparkles,
   Trash2,
@@ -35,7 +44,12 @@ import {
   type NodeRect,
   type NodeSize,
 } from '../../lib/characterGraphLayout';
+import {
+  resolveCharacterFactionAtSnapshot,
+  resolveRelationAtSnapshot,
+} from '../../lib/relationTimeline';
 import { getStoryAnalyticsIndex } from '../../lib/storyAnalytics';
+import type { StoryTimelineSnapshot } from '../../lib/storyTimelineSnapshot';
 import { useI18n } from '../../store/SettingsContext';
 import type {
   Character,
@@ -47,11 +61,14 @@ import type {
 import { useConfirm } from '../ConfirmDialog';
 import { useContextMenu } from '../ContextMenu';
 import { CharacterHoverPreviewTrigger } from './CharacterHoverPreviewCard';
+import { RelationStagesPopover } from './RelationStagesPopover';
 
 const GRAPH_WORLD_W = 2800;
 const GRAPH_WORLD_H = 2000;
 const GRAPH_MIN_ZOOM = 0.35;
 const GRAPH_MAX_ZOOM = 1.8;
+const COLLAPSED_FACTION_W = 228;
+const COLLAPSED_FACTION_H = 74;
 
 export interface CharacterGraphCanvasProps {
   data: NovelData;
@@ -71,6 +88,7 @@ export interface CharacterGraphCanvasProps {
   onOpenRelationModal: (sourceId: string, targetId?: string) => void;
   onOpenFactionRelationModal: (sourceFaction?: string, targetFaction?: string) => void;
   onOpenStateEvolution: (character: Character) => void;
+  timelineSnapshot?: StoryTimelineSnapshot | null;
 }
 
 export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
@@ -91,6 +109,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   onOpenRelationModal,
   onOpenFactionRelationModal,
   onOpenStateEvolution,
+  timelineSnapshot,
 }) => {
   const { tr } = useI18n();
   const confirm = useConfirm();
@@ -108,6 +127,16 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
 
   const [showFactions, setShowFactions] = useState(true);
   const [focus, setFocus] = useState<CharacterGraphFocus>({ kind: 'none' });
+  const [collapsedFactions, setCollapsedFactions] = useState<Set<string>>(() => new Set());
+  const [hideIsolated, setHideIsolated] = useState(false);
+  const [factionMenuOpen, setFactionMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [stagesTarget, setStagesTarget] = useState<
+    { kind: 'char'; id: string } | { kind: 'faction'; id: string } | null
+  >(null);
+  const factionMenuRef = useRef<HTMLDivElement | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
   const [dragNode, setDragNode] = useState<{
     id: string;
@@ -180,7 +209,12 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (connectSourceId) {
+        if (factionMenuOpen) {
+          setFactionMenuOpen(false);
+        } else if (searchOpen) {
+          setSearchOpen(false);
+          setSearchQuery('');
+        } else if (connectSourceId) {
           setConnectSourceId(null);
           setConnectStartPoint(null);
           setCursorWorld(null);
@@ -192,7 +226,146 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connectSourceId, focus.kind]);
+  }, [connectSourceId, factionMenuOpen, focus.kind, searchOpen]);
+
+  useEffect(() => {
+    if (!factionMenuOpen && !searchOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        factionMenuOpen &&
+        factionMenuRef.current &&
+        !factionMenuRef.current.contains(e.target as Node)
+      ) {
+        setFactionMenuOpen(false);
+      }
+      if (
+        searchOpen &&
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [factionMenuOpen, searchOpen]);
+
+  // Dynamic timeline projection for characters & relations
+  const isSliced = Boolean(timelineSnapshot && !timelineSnapshot.isLatest);
+
+  const effectiveCharactersMeta = useMemo(() => {
+    return data.characters.map((ch) => {
+      const fRes = resolveCharacterFactionAtSnapshot(ch, data, timelineSnapshot);
+      const snap = isSliced ? timelineSnapshot?.charSnapshotById.get(ch.id) : undefined;
+      return {
+        ch: fRes.faction !== ch.faction ? { ...ch, faction: fRes.faction } : ch,
+        factionChangedAtStep: fRes.changedAtStep,
+        hasAppeared: snap ? snap.hasAppeared : true,
+      };
+    });
+  }, [data, isSliced, timelineSnapshot]);
+
+  const effectiveCharacters = useMemo(
+    () => effectiveCharactersMeta.map((m) => m.ch),
+    [effectiveCharactersMeta]
+  );
+
+  const charMetaById = useMemo(
+    () => new Map(effectiveCharactersMeta.map((m) => [m.ch.id, m])),
+    [effectiveCharactersMeta]
+  );
+
+  const effectiveCharRelations = useMemo(() => {
+    return data.relations
+      .map((rel) => {
+        const res = resolveRelationAtSnapshot(rel, data, timelineSnapshot);
+        if (!res.visible) return null;
+        return {
+          rel: {
+            ...rel,
+            label: res.label,
+            color: res.color,
+            dashed: res.dashed,
+            directed: res.directed,
+          },
+          stageCount: res.stageCount,
+          changedAtStep: res.changedAtStep,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [data, timelineSnapshot]);
+
+  const effectiveRelations = useMemo(
+    () => effectiveCharRelations.map((x) => x.rel),
+    [effectiveCharRelations]
+  );
+
+  const effectiveFactionRelationsMeta = useMemo(() => {
+    return factionRelations
+      .map((rel) => {
+        const res = resolveRelationAtSnapshot(rel, data, timelineSnapshot);
+        if (!res.visible) return null;
+        return {
+          rel: {
+            ...rel,
+            label: res.label,
+            color: res.color,
+            dashed: res.dashed,
+            directed: res.directed,
+          },
+          stageCount: res.stageCount,
+          changedAtStep: res.changedAtStep,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [data, factionRelations, timelineSnapshot]);
+
+  const effectiveFactionRelations = useMemo(
+    () => effectiveFactionRelationsMeta.map((x) => x.rel),
+    [effectiveFactionRelationsMeta]
+  );
+
+  // Degree count for hideIsolated filter
+  const isolatedCharIds = useMemo(() => {
+    const deg = new Map<string, number>();
+    for (const r of effectiveRelations) {
+      deg.set(r.sourceId, (deg.get(r.sourceId) ?? 0) + 1);
+      deg.set(r.targetId, (deg.get(r.targetId) ?? 0) + 1);
+    }
+    const set = new Set<string>();
+    for (const ch of effectiveCharacters) {
+      if ((deg.get(ch.id) ?? 0) === 0) set.add(ch.id);
+    }
+    return set;
+  }, [effectiveCharacters, effectiveRelations]);
+
+  const displayCharacters = useMemo(() => {
+    if (!hideIsolated) return effectiveCharacters;
+    return effectiveCharacters.filter((ch) => !isolatedCharIds.has(ch.id));
+  }, [effectiveCharacters, hideIsolated, isolatedCharIds]);
+
+  const visibleCharacterNodes = useMemo(() => {
+    if (!showFactions) return displayCharacters;
+    return displayCharacters.filter((ch) => !collapsedFactions.has(ch.faction.trim()));
+  }, [collapsedFactions, displayCharacters, showFactions]);
+
+  const visibleCharacterIdSet = useMemo(
+    () => new Set(visibleCharacterNodes.map((c) => c.id)),
+    [visibleCharacterNodes]
+  );
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return effectiveCharacters.slice(0, 8);
+    return effectiveCharacters
+      .filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.alias.toLowerCase().includes(q) ||
+          c.faction.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [effectiveCharacters, searchQuery]);
 
   // Clear stale focus if target character/faction was deleted
   useEffect(() => {
@@ -200,11 +373,11 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
       setFocus({ kind: 'none' });
     } else if (
       focus.kind === 'faction' &&
-      !data.characters.some((c) => c.faction.trim() === focus.faction)
+      !effectiveCharacters.some((c) => c.faction.trim() === focus.faction)
     ) {
       setFocus({ kind: 'none' });
     }
-  }, [charMap, data.characters, focus]);
+  }, [charMap, effectiveCharacters, focus]);
 
   const selectedRel = data.relations.find((r) => r.id === selectedRelId) ?? null;
   const selectedFactionRel =
@@ -257,24 +430,33 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     return ch.position;
   };
 
-  const factionClusters = useMemo(
-    () =>
-      showFactions
-        ? computeFactionClusters(
-            data.characters,
-            getEffectiveCharPos,
-            data.worldEntries,
-            (ch) => getNodeSize(ch.id)
-          )
-        : [],
+  const factionClusters = useMemo(() => {
+    if (!showFactions) return [];
+    const base = computeFactionClusters(
+      displayCharacters,
+      getEffectiveCharPos,
+      data.worldEntries,
+      (ch) => getNodeSize(ch.id)
+    );
+    return base.map((fc) => {
+      if (!collapsedFactions.has(fc.name)) return fc;
+      const cx = fc.x + fc.width / 2;
+      const cy = fc.y + fc.height / 2;
+      return {
+        ...fc,
+        x: Math.round(cx - COLLAPSED_FACTION_W / 2),
+        y: Math.round(cy - COLLAPSED_FACTION_H / 2),
+        width: COLLAPSED_FACTION_W,
+        height: COLLAPSED_FACTION_H,
+      };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.characters, data.worldEntries, dragFaction, dragNode, nodeSizes, showFactions]
-  );
+  }, [collapsedFactions, data.worldEntries, displayCharacters, dragFaction, dragNode, nodeSizes, showFactions]);
 
   const allFactionNames = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
-    for (const ch of data.characters) {
+    for (const ch of effectiveCharacters) {
       const f = ch.faction.trim();
       if (f && !seen.has(f)) {
         seen.add(f);
@@ -282,7 +464,20 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
       }
     }
     return list;
-  }, [data.characters]);
+  }, [effectiveCharacters]);
+
+  const allFactionsCollapsed =
+    allFactionNames.length > 0 &&
+    allFactionNames.every((name) => collapsedFactions.has(name));
+
+  const factionMemberCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ch of effectiveCharacters) {
+      const f = ch.faction.trim();
+      if (f) counts.set(f, (counts.get(f) ?? 0) + 1);
+    }
+    return counts;
+  }, [effectiveCharacters]);
 
   const factionClusterMap = useMemo(
     () => new Map(factionClusters.map((fc) => [fc.name, fc])),
@@ -290,23 +485,33 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   );
 
   const focusVis = useMemo(
-    () => computeFocusVisibility(data.characters, data.relations, factionRelations, focus),
-    [data.characters, data.relations, factionRelations, focus]
+    () =>
+      computeFocusVisibility(
+        effectiveCharacters,
+        effectiveRelations,
+        effectiveFactionRelations,
+        focus
+      ),
+    [effectiveCharacters, effectiveFactionRelations, effectiveRelations, focus]
   );
 
   const charEdgeParallelIndex = useMemo(
-    () => indexParallelEdges(data.relations, (r) => [r.sourceId, r.targetId]),
-    [data.relations]
+    () => indexParallelEdges(effectiveRelations, (r) => [r.sourceId, r.targetId]),
+    [effectiveRelations]
   );
 
   const factionEdgeParallelIndex = useMemo(
-    () => indexParallelEdges(factionRelations, (r) => [r.sourceFaction, r.targetFaction]),
-    [factionRelations]
+    () =>
+      indexParallelEdges(effectiveFactionRelations, (r) => [
+        r.sourceFaction,
+        r.targetFaction,
+      ]),
+    [effectiveFactionRelations]
   );
 
   const renderedEdgesBundle = useMemo(() => {
     const allCharRects = new Map<string, NodeRect>();
-    for (const ch of data.characters) {
+    for (const ch of visibleCharacterNodes) {
       const pos = getEffectiveCharPos(ch);
       const size = getNodeSize(ch.id);
       allCharRects.set(ch.id, {
@@ -319,8 +524,11 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
 
     const placedLabels: NodeRect[] = [];
 
-    const charEdges = data.relations
-      .map((rel) => {
+    const charEdges = effectiveCharRelations
+      .map(({ rel, stageCount, changedAtStep }) => {
+        if (!visibleCharacterIdSet.has(rel.sourceId) || !visibleCharacterIdSet.has(rel.targetId)) {
+          return null;
+        }
         const srcRect = allCharRects.get(rel.sourceId);
         const dstRect = allCharRects.get(rel.targetId);
         if (!srcRect || !dstRect) return null;
@@ -336,7 +544,9 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
             obstacles.push(rect);
           }
         }
-        const labelWidth = rel.label ? rel.label.length * 12 + 22 : 0;
+        const badgeText = stageCount > 0 ? ` ⇄${stageCount}` : '';
+        const fullLabel = `${rel.label}${badgeText}`;
+        const labelWidth = fullLabel ? fullLabel.length * 12 + 24 : 0;
         const labelHeight = 22;
         const geom = meta.flipSign
           ? computeObstacleAwareEdgeGeometry(pts.x2, pts.y2, pts.x1, pts.y1, obstacles, {
@@ -358,6 +568,8 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
         }
         return {
           rel,
+          stageCount,
+          changedAtStep,
           lineColor: rel.color || '#2B4C7E',
           ...geom,
           isSel: selectedRelId === rel.id,
@@ -368,8 +580,8 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
 
     const factionEdges = !showFactions
       ? []
-      : factionRelations
-          .map((rel) => {
+      : effectiveFactionRelationsMeta
+          .map(({ rel, stageCount, changedAtStep }) => {
             const srcF = rel.sourceFaction.trim();
             const dstF = rel.targetFaction.trim();
             const srcBox = factionClusterMap.get(srcF);
@@ -392,14 +604,17 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                 });
               }
             }
-            for (const ch of data.characters) {
+            for (const ch of visibleCharacterNodes) {
               const f = ch.faction.trim();
               if (!f) {
                 const r = allCharRects.get(ch.id);
                 if (r) obstacles.push(r);
               }
             }
-            const labelWidth = rel.label ? Math.max(64, (rel.label.length + 2) * 12 + 20) : 0;
+            const badgeText = stageCount > 0 ? ` ⇄${stageCount}` : '';
+            const labelWidth = rel.label
+              ? Math.max(64, (rel.label.length + badgeText.length + 2) * 12 + 20)
+              : 0;
             const labelHeight = 24;
             const geom = meta.flipSign
               ? computeObstacleAwareEdgeGeometry(pts.x2, pts.y2, pts.x1, pts.y1, obstacles, {
@@ -421,6 +636,8 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
             }
             return {
               rel,
+              stageCount,
+              changedAtStep,
               lineColor: rel.color || '#B84333',
               ...geom,
               isSel: selectedFactionRelId === rel.id,
@@ -433,20 +650,78 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     charEdgeParallelIndex,
-    data.characters,
-    data.relations,
     dragFaction,
     dragNode,
+    effectiveCharRelations,
+    effectiveFactionRelationsMeta,
     factionClusterMap,
     factionClusters,
     factionEdgeParallelIndex,
-    factionRelations,
     focusVis,
     nodeSizes,
     selectedFactionRelId,
     selectedRelId,
     showFactions,
+    visibleCharacterIdSet,
+    visibleCharacterNodes,
   ]);
+
+  const arrowColors = useMemo(() => {
+    const colors = new Set<string>();
+    for (const e of renderedEdgesBundle.charEdges) {
+      if (e.rel.directed) colors.add(e.lineColor);
+    }
+    for (const e of renderedEdgesBundle.factionEdges) {
+      if (e.rel.directed) colors.add(e.lineColor);
+    }
+    return Array.from(colors);
+  }, [renderedEdgesBundle]);
+
+  const markerIdForColor = (color: string) => `ib-arrow-${color.replace(/[^a-zA-Z0-9]/g, '')}`;
+
+  const toggleCollapseFaction = (name: string) => {
+    setCollapsedFactions((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const toggleCollapseAllFactions = () => {
+    if (allFactionsCollapsed) {
+      setCollapsedFactions(new Set());
+    } else {
+      setCollapsedFactions(new Set(allFactionNames));
+    }
+  };
+
+  const focusAndCenterCharacter = (targetChar: Character) => {
+    if (hideIsolated && isolatedCharIds.has(targetChar.id)) {
+      setHideIsolated(false);
+    }
+    const fac = targetChar.faction.trim();
+    if (fac && collapsedFactions.has(fac)) {
+      setCollapsedFactions((prev) => {
+        const next = new Set(prev);
+        next.delete(fac);
+        return next;
+      });
+    }
+    setFocus({ kind: 'character', characterId: targetChar.id });
+    setSearchOpen(false);
+    setSearchQuery('');
+    const rect = graphRef.current?.getBoundingClientRect();
+    if (rect) {
+      const size = getNodeSize(targetChar.id);
+      const cx = targetChar.position.x + size.width / 2;
+      const cy = targetChar.position.y + size.height / 2;
+      setGraphPan({
+        x: Math.round(rect.width / 2 - cx * graphZoom),
+        y: Math.round(rect.height / 2 - cy * graphZoom),
+      });
+    }
+  };
 
   const renderedCharEdges = renderedEdgesBundle.charEdges;
   const renderedFactionEdges = renderedEdgesBundle.factionEdges;
@@ -487,10 +762,10 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   };
 
   const handleAutoArrange = () => {
-    if (data.characters.length === 0) return;
-    const nextPositions = computeAutoCharacterLayout(data.characters, data.relations, {
+    if (effectiveCharacters.length === 0) return;
+    const nextPositions = computeAutoCharacterLayout(effectiveCharacters, effectiveRelations, {
       groupByFaction: showFactions && allFactionNames.length > 0,
-      factionRelations,
+      factionRelations: effectiveFactionRelations,
     });
     onBatchUpdateCharacterPositions(nextPositions);
     fitPositionsInView(nextPositions);
@@ -789,7 +1064,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
           data-graph-dock="1"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-3 left-3 z-30 flex items-center gap-1.5 max-w-[calc(100%-24px)]"
+          className="absolute top-3 left-3 z-30 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-24px)]"
         >
           <div className="inline-flex items-center gap-1 rounded-xl p-1 ink-floating-dock text-xs whitespace-nowrap">
             <button
@@ -805,6 +1080,33 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               <Layers className="w-3.5 h-3.5 shrink-0" />
               <span>{tr('势力分区', 'Factions')}</span>
             </button>
+
+            {showFactions && allFactionNames.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleCollapseAllFactions}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
+                style={{
+                  background: allFactionsCollapsed ? 'var(--accent-amber-soft)' : 'transparent',
+                  color: allFactionsCollapsed ? 'var(--accent-amber)' : 'var(--text-muted)',
+                }}
+                title={
+                  allFactionsCollapsed
+                    ? tr('展开全部势力框', 'Expand all factions')
+                    : tr('折叠全部势力为紧凑枢纽卡（宏观格局视图）', 'Collapse all factions into hub cards')
+                }
+              >
+                {allFactionsCollapsed ? (
+                  <ChevronsUpDown className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronsDownUp className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">
+                  {allFactionsCollapsed ? tr('展开势力', 'Expand') : tr('折叠势力', 'Collapse')}
+                </span>
+              </button>
+            )}
+
             <div className="h-3.5 w-px mx-0.5 shrink-0" style={{ background: 'var(--border-ink)' }} />
             <button
               type="button"
@@ -818,37 +1120,183 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               }
             >
               <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              <span>{tr('一键整理', 'Auto layout')}</span>
+              <span className="hidden sm:inline">{tr('一键整理', 'Auto layout')}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setHideIsolated((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition whitespace-nowrap shrink-0"
+              style={{
+                background: hideIsolated ? 'var(--accent-indigo-soft)' : 'transparent',
+                color: hideIsolated ? 'var(--accent-indigo)' : 'var(--text-muted)',
+              }}
+              title={tr('隐藏当前无连线的孤立/路人角色', 'Hide characters with zero visible relations')}
+            >
+              <EyeOff className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {hideIsolated && isolatedCharIds.size > 0
+                  ? tr(`已藏 ${isolatedCharIds.size}`, `Hidden ${isolatedCharIds.size}`)
+                  : tr('藏孤立', 'Declutter')}
+              </span>
+            </button>
+
+            {/* Editorial Custom Faction Filter Dropdown */}
             {allFactionNames.length > 0 && (
               <>
                 <div className="h-3.5 w-px mx-0.5 shrink-0" style={{ background: 'var(--border-ink)' }} />
-                <select
-                  aria-label={tr('聚焦势力筛选', 'Focus faction filter')}
-                  value={focus.kind === 'faction' ? focus.faction : ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setFocus(val ? { kind: 'faction', faction: val } : { kind: 'none' });
-                  }}
-                  className="px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer outline-none max-w-[160px]"
-                  style={{
-                    background:
-                      focus.kind === 'faction' ? 'var(--accent-indigo-soft)' : 'transparent',
-                    color:
-                      focus.kind === 'faction' ? 'var(--accent-indigo)' : 'var(--text-muted)',
-                    border: 'none',
-                  }}
-                >
-                  <option value="">{tr('全部势力', 'All factions')}</option>
-                  {allFactionNames.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <div ref={factionMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setFactionMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition max-w-[160px]"
+                    style={{
+                      background:
+                        focus.kind === 'faction' ? 'var(--accent-indigo-soft)' : 'transparent',
+                      color:
+                        focus.kind === 'faction' ? 'var(--accent-indigo)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <span className="truncate">
+                      {focus.kind === 'faction' ? focus.faction : tr('全部势力', 'All factions')}
+                    </span>
+                    <ChevronDown className="w-3 h-3 shrink-0" />
+                  </button>
+
+                  {factionMenuOpen && (
+                    <div
+                      className="absolute left-0 top-full mt-1.5 min-w-[180px] rounded-xl border p-1 z-50 space-y-0.5"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-float)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocus({ kind: 'none' });
+                          setFactionMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                        style={{
+                          color: focus.kind === 'none' ? 'var(--accent-indigo)' : 'var(--text-ink)',
+                          fontWeight: focus.kind === 'none' ? 600 : 400,
+                        }}
+                      >
+                        <span>{tr('全部势力', 'All factions')}</span>
+                        {focus.kind === 'none' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                      {allFactionNames.map((name) => {
+                        const active = focus.kind === 'faction' && focus.faction === name;
+                        const count = factionMemberCountMap.get(name) ?? 0;
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => {
+                              setFocus({ kind: 'faction', faction: name });
+                              setFactionMenuOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                            style={{
+                              background: active ? 'var(--accent-indigo-soft)' : 'transparent',
+                              color: active ? 'var(--accent-indigo)' : 'var(--text-ink)',
+                              fontWeight: active ? 600 : 400,
+                            }}
+                          >
+                            <span className="truncate">{name}</span>
+                            <span
+                              className="text-[10px] font-mono-code shrink-0"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </>
             )}
+
+            {/* Quick Character Search & Locate */}
+            <div className="h-3.5 w-px mx-0.5 shrink-0" style={{ background: 'var(--border-ink)' }} />
+            <div ref={searchBoxRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: searchOpen ? 'var(--accent-indigo-soft)' : 'transparent',
+                  color: searchOpen ? 'var(--accent-indigo)' : 'var(--text-muted)',
+                }}
+                title={tr('搜人名快速定位并聚焦', 'Find & focus character')}
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+              </button>
+
+              {searchOpen && (
+                <div
+                  className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border p-1.5 z-50 space-y-1"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-strong)',
+                    boxShadow: 'var(--shadow-float)',
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchMatches[0]) {
+                        e.preventDefault();
+                        focusAndCenterCharacter(searchMatches[0]);
+                      }
+                    }}
+                    placeholder={tr('搜姓名、别名或势力…', 'Search name or faction…')}
+                    className="w-full px-2.5 py-1 rounded-lg text-xs outline-none"
+                    style={{
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-ink)',
+                    }}
+                  />
+                  <div className="max-h-48 overflow-y-auto space-y-0.5">
+                    {searchMatches.length === 0 ? (
+                      <div className="py-2 text-center text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                        {tr('无匹配角色', 'No match')}
+                      </div>
+                    ) : (
+                      searchMatches.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => focusAndCenterCharacter(c)}
+                          className="w-full flex items-center gap-2 px-2 py-1 rounded-lg text-xs hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: c.color }}
+                          />
+                          <span className="font-medium truncate flex-1">{c.name}</span>
+                          {c.faction && (
+                            <span
+                              className="text-[10px] truncate max-w-[78px]"
+                              style={{ color: 'var(--text-faint)' }}
+                            >
+                              {c.faction}
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {focus.kind === 'character' && (
@@ -924,6 +1372,42 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => onUpdateRelation(selectedRel.id, { directed: !selectedRel.directed })}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] cursor-pointer"
+              style={{
+                background: selectedRel.directed ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
+                color: selectedRel.directed ? 'var(--accent-indigo)' : 'var(--text-muted)',
+              }}
+              title={tr('切换无箭头 / 单向箭头', 'Toggle undirected / directed arrow')}
+            >
+              <ArrowRight className="w-3 h-3" />
+              <span>{selectedRel.directed ? tr('箭头', 'Directed') : tr('无箭头', 'Flat')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStagesTarget({ kind: 'char', id: selectedRel.id })}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+              style={{
+                background:
+                  (selectedRel.stages?.length ?? 0) > 0
+                    ? 'var(--accent-amber-soft)'
+                    : 'var(--bg-subtle)',
+                color:
+                  (selectedRel.stages?.length ?? 0) > 0
+                    ? 'var(--accent-amber)'
+                    : 'var(--text-ink)',
+              }}
+              title={tr('设置按卷/情节演变的关系阶段', 'Edit evolution stages')}
+            >
+              <GitCommitHorizontal className="w-3 h-3" />
+              <span>
+                {(selectedRel.stages?.length ?? 0) > 0
+                  ? tr(`演变 ${selectedRel.stages!.length}`, `Stages ${selectedRel.stages!.length}`)
+                  : tr('演变', 'Stages')}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 onDeleteRelation(selectedRel.id);
                 setSelectedRelId(null);
@@ -986,6 +1470,46 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               }}
             >
               {selectedFactionRel.dashed ? tr('虚线', 'Dashed') : tr('实线', 'Solid')}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateFactionRelation(selectedFactionRel.id, {
+                  directed: !selectedFactionRel.directed,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] cursor-pointer"
+              style={{
+                background: selectedFactionRel.directed
+                  ? 'var(--accent-indigo-soft)'
+                  : 'var(--bg-subtle)',
+                color: selectedFactionRel.directed ? 'var(--accent-indigo)' : 'var(--text-muted)',
+              }}
+            >
+              <ArrowRight className="w-3 h-3" />
+              <span>{selectedFactionRel.directed ? tr('箭头', 'Directed') : tr('无箭头', 'Flat')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStagesTarget({ kind: 'faction', id: selectedFactionRel.id })}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+              style={{
+                background:
+                  (selectedFactionRel.stages?.length ?? 0) > 0
+                    ? 'var(--accent-amber-soft)'
+                    : 'var(--bg-subtle)',
+                color:
+                  (selectedFactionRel.stages?.length ?? 0) > 0
+                    ? 'var(--accent-amber)'
+                    : 'var(--text-ink)',
+              }}
+            >
+              <GitCommitHorizontal className="w-3 h-3" />
+              <span>
+                {(selectedFactionRel.stages?.length ?? 0) > 0
+                  ? tr(`演变 ${selectedFactionRel.stages!.length}`, `Stages ${selectedFactionRel.stages!.length}`)
+                  : tr('演变', 'Stages')}
+              </span>
             </button>
             <button
               type="button"
@@ -1053,25 +1577,27 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
             height: GRAPH_WORLD_H,
           }}
         >
-          {/* Layer 1: Faction Cluster Zones */}
+          {/* Layer 1: Faction Cluster Zones (or Compact Collapsed Hub Cards) */}
           {showFactions &&
             factionClusters.map((cluster) => {
               const dimmed =
                 focusVis.active && !focusVis.highlightedFactionNames.has(cluster.name);
               const isFocused = focus.kind === 'faction' && focus.faction === cluster.name;
+              const isCollapsed = collapsedFactions.has(cluster.name);
 
               return (
                 <div
                   key={cluster.name}
                   data-faction-box="1"
-                  className="absolute rounded-2xl transition-opacity duration-200"
+                  className="absolute rounded-2xl transition-opacity duration-200 overflow-hidden"
                   style={{
                     left: cluster.x,
                     top: cluster.y,
                     width: cluster.width,
                     height: cluster.height,
-                    background: `${cluster.color}0D`,
-                    border: `${isFocused ? 2 : 1.5}px dashed ${cluster.color}${isFocused ? 'AA' : '55'}`,
+                    background: isCollapsed ? 'var(--bg-elevated)' : `${cluster.color}0D`,
+                    border: `${isFocused || isCollapsed ? 2 : 1.5}px ${isCollapsed ? 'solid' : 'dashed'} ${cluster.color}${isFocused ? 'CC' : isCollapsed ? '99' : '55'}`,
+                    boxShadow: isCollapsed ? 'var(--shadow-card)' : undefined,
                     opacity: dimmed ? 0.2 : 1,
                     pointerEvents: 'none',
                   }}
@@ -1099,16 +1625,39 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                       });
                     }}
                     onClick={(e) => e.stopPropagation()}
-                    className="pointer-events-auto flex items-center justify-between gap-2 px-3 py-1.5 rounded-t-2xl cursor-move"
+                    className={`pointer-events-auto flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-move ${
+                      isCollapsed ? '' : 'rounded-t-2xl'
+                    }`}
                     style={{ background: `${cluster.color}14` }}
                     title={tr(
                       '拖拽标题栏整组移动该势力成员 · 单击聚焦此势力',
                       'Drag header to move group · Click to focus faction'
                     )}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <button
+                        type="button"
+                        data-faction-action="1"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleCollapseFaction(cluster.name);
+                        }}
+                        className="p-0.5 rounded hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+                        style={{ color: cluster.color }}
+                        title={
+                          isCollapsed
+                            ? tr('展开此势力成员', 'Expand faction members')
+                            : tr('折叠为紧凑枢纽卡', 'Collapse into hub card')
+                        }
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-2 h-2 rounded-full shrink-0"
                         style={{ background: cluster.color }}
                       />
                       <span
@@ -1159,12 +1708,74 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {isCollapsed && (
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 text-[10.5px]">
+                      <div className="flex items-center -space-x-1">
+                        {cluster.characterIds.slice(0, 5).map((cid) => {
+                          const mc = charMap.get(cid);
+                          if (!mc) return null;
+                          return (
+                            <span
+                              key={cid}
+                              className="w-5 h-5 rounded-full flex items-center justify-center text-[9.5px] font-bold text-white border"
+                              style={{
+                                background: mc.color,
+                                borderColor: 'var(--bg-elevated)',
+                              }}
+                              title={mc.name}
+                            >
+                              {mc.name.slice(0, 1)}
+                            </span>
+                          );
+                        })}
+                        {cluster.characterIds.length > 5 && (
+                          <span
+                            className="pl-2 text-[10px]"
+                            style={{ color: 'var(--text-faint)' }}
+                          >
+                            +{cluster.characterIds.length - 5}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        data-faction-action="1"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleCollapseFaction(cluster.name);
+                        }}
+                        className="pointer-events-auto text-[10.5px] font-medium cursor-pointer hover:underline shrink-0"
+                        style={{ color: cluster.color }}
+                      >
+                        {tr('展开', 'Expand')}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
 
           {/* Layer 2: SVG Edges (Faction lines + Character lines, without labels) */}
           <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+            {arrowColors.length > 0 && (
+              <defs>
+                {arrowColors.map((col) => (
+                  <marker
+                    key={col}
+                    id={markerIdForColor(col)}
+                    viewBox="0 0 10 10"
+                    refX="8.5"
+                    refY="5"
+                    markerWidth="6.5"
+                    markerHeight="6.5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill={col} />
+                  </marker>
+                ))}
+              </defs>
+            )}
             {/* Faction edges */}
             {renderedFactionEdges.map(({ rel, lineColor, pathD, isSel, isHighlighted }) => {
               const dimmed = focusVis.active && !isHighlighted;
@@ -1188,6 +1799,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                     stroke={lineColor}
                     strokeWidth={isSel ? 4.2 : 3}
                     strokeDasharray={rel.dashed ? '9 6' : undefined}
+                    markerEnd={rel.directed ? `url(#${markerIdForColor(lineColor)})` : undefined}
                     opacity={isSel ? 1 : 0.72}
                   />
                 </g>
@@ -1217,6 +1829,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                     stroke={lineColor}
                     strokeWidth={isSel ? 3.2 : 2}
                     strokeDasharray={rel.dashed ? '6 4' : undefined}
+                    markerEnd={rel.directed ? `url(#${markerIdForColor(lineColor)})` : undefined}
                     opacity={isSel ? 1 : 0.85}
                   />
                 </g>
@@ -1239,10 +1852,14 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
           </svg>
 
           {/* Layer 3: Draggable Character Nodes */}
-          {data.characters.map((ch) => {
+          {visibleCharacterNodes.map((ch) => {
             const isSelected = selectedCharId === ch.id;
             const isFocusCenter = focus.kind === 'character' && focus.characterId === ch.id;
-            const isDimmed = focusVis.active && !focusVis.highlightedCharIds.has(ch.id);
+            const meta = charMetaById.get(ch.id);
+            const notYetAppeared = isSliced && meta && !meta.hasAppeared;
+            const factionShiftedNow = Boolean(isSliced && meta?.factionChangedAtStep);
+            const isDimmed =
+              (focusVis.active && !focusVis.highlightedCharIds.has(ch.id)) || notYetAppeared;
             const isConnectSrc = connectSourceId === ch.id;
             const isConnectHover =
               connectSourceId !== null &&
@@ -1362,22 +1979,26 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                 }
                 className="relative w-[156px] rounded-xl p-3 cursor-move transition-[opacity,box-shadow] duration-200 group"
                 style={{
-                  opacity: isDimmed ? 0.22 : 1,
+                  opacity: isDimmed ? (notYetAppeared ? 0.38 : 0.22) : 1,
                   background: 'var(--bg-elevated)',
                   border: isConnectHover
                     ? '2.5px solid var(--accent-indigo)'
                     : isConnectSrc
                       ? '2px solid var(--accent-vermilion)'
-                      : isFocusCenter || isSelected
-                        ? `2px solid ${ch.color}`
-                        : '1px solid var(--border-ink)',
+                      : factionShiftedNow
+                        ? '2px solid var(--accent-amber)'
+                        : isFocusCenter || isSelected
+                          ? `2px solid ${ch.color}`
+                          : '1px solid var(--border-ink)',
                   boxShadow: isConnectHover
                     ? '0 0 0 5px var(--accent-indigo-soft)'
-                    : isFocusCenter
-                      ? `0 0 0 4px ${ch.color}28, var(--shadow-float)`
-                      : isSelected
-                        ? 'var(--shadow-float)'
-                        : 'var(--shadow-card)',
+                    : factionShiftedNow
+                      ? '0 0 0 4px var(--accent-amber-soft), var(--shadow-float)'
+                      : isFocusCenter
+                        ? `0 0 0 4px ${ch.color}28, var(--shadow-float)`
+                        : isSelected
+                          ? 'var(--shadow-float)'
+                          : 'var(--shadow-card)',
                 }}
               >
                 {/* Right & Left quick-connect port dots */}
@@ -1460,91 +2081,146 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
 
           {/* Layer 4: Upper Edge Labels (above nodes & lines to prevent occlusion) */}
           <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-20">
-            {renderedCharEdges.map(({ rel, lineColor, labelX, labelY, isSel, isHighlighted }) => {
-              if (!rel.label) return null;
-              const dimmed = focusVis.active && !isHighlighted;
-              const halfW = rel.label.length * 6 + 11;
-              return (
-                <g
-                  key={`clbl-${rel.id}`}
-                  data-graph-edge="1"
-                  transform={`translate(${labelX}, ${labelY})`}
-                  className="pointer-events-auto cursor-pointer transition-opacity duration-200"
-                  style={{ opacity: dimmed ? 0.16 : 1 }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedFactionRelId(null);
-                    setSelectedRelId(rel.id);
-                  }}
-                >
-                  <rect
-                    x={-halfW}
-                    y={-11}
-                    width={halfW * 2}
-                    height={22}
-                    rx={11}
-                    fill="var(--bg-elevated)"
-                    stroke={isSel ? lineColor : 'var(--border-ink)'}
-                    strokeWidth={isSel ? 1.8 : 1}
-                  />
-                  <text
-                    textAnchor="middle"
-                    dy="4"
-                    fontSize="11"
-                    fill="var(--text-ink)"
-                    fontWeight="500"
+            {renderedCharEdges.map(
+              ({ rel, stageCount, changedAtStep, lineColor, labelX, labelY, isSel, isHighlighted }) => {
+                if (!rel.label) return null;
+                const dimmed = focusVis.active && !isHighlighted;
+                const text = stageCount > 0 ? `${rel.label} ⇄${stageCount}` : rel.label;
+                const halfW = text.length * 6 + 12;
+                return (
+                  <g
+                    key={`clbl-${rel.id}`}
+                    data-graph-edge="1"
+                    transform={`translate(${labelX}, ${labelY})`}
+                    className="pointer-events-auto cursor-pointer transition-opacity duration-200"
+                    style={{ opacity: dimmed ? 0.16 : 1 }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedFactionRelId(null);
+                      setSelectedRelId(rel.id);
+                    }}
                   >
-                    {rel.label}
-                  </text>
-                </g>
-              );
-            })}
+                    <rect
+                      x={-halfW}
+                      y={-11}
+                      width={halfW * 2}
+                      height={22}
+                      rx={11}
+                      fill={changedAtStep ? 'var(--accent-amber-soft)' : 'var(--bg-elevated)'}
+                      stroke={
+                        changedAtStep
+                          ? 'var(--accent-amber)'
+                          : isSel
+                            ? lineColor
+                            : 'var(--border-ink)'
+                      }
+                      strokeWidth={changedAtStep || isSel ? 1.8 : 1}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dy="4"
+                      fontSize="11"
+                      fill={changedAtStep ? 'var(--accent-amber)' : 'var(--text-ink)'}
+                      fontWeight={changedAtStep ? '600' : '500'}
+                    >
+                      {text}
+                    </text>
+                  </g>
+                );
+              }
+            )}
 
-            {renderedFactionEdges.map(({ rel, lineColor, labelX, labelY, isSel, isHighlighted }) => {
-              if (!rel.label) return null;
-              const dimmed = focusVis.active && !isHighlighted;
-              const textLen = rel.label.length + 2;
-              const halfW = Math.max(32, textLen * 6 + 10);
-              return (
-                <g
-                  key={`flbl-${rel.id}`}
-                  data-graph-edge="1"
-                  transform={`translate(${labelX}, ${labelY})`}
-                  className="pointer-events-auto cursor-pointer transition-opacity duration-200"
-                  style={{ opacity: dimmed ? 0.16 : 1 }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedRelId(null);
-                    setSelectedFactionRelId(rel.id);
-                  }}
-                >
-                  <rect
-                    x={-halfW}
-                    y={-12}
-                    width={halfW * 2}
-                    height={24}
-                    rx={6}
-                    fill={lineColor}
-                    stroke={isSel ? 'var(--text-ink)' : 'var(--bg-elevated)'}
-                    strokeWidth={isSel ? 2 : 1.5}
-                  />
-                  <text
-                    textAnchor="middle"
-                    dy="4"
-                    fontSize="11"
-                    fill="#FFFFFF"
-                    fontWeight="600"
+            {renderedFactionEdges.map(
+              ({ rel, stageCount, changedAtStep, lineColor, labelX, labelY, isSel, isHighlighted }) => {
+                if (!rel.label) return null;
+                const dimmed = focusVis.active && !isHighlighted;
+                const text = stageCount > 0 ? `⚔ ${rel.label} ⇄${stageCount}` : `⚔ ${rel.label}`;
+                const halfW = Math.max(32, text.length * 6 + 10);
+                return (
+                  <g
+                    key={`flbl-${rel.id}`}
+                    data-graph-edge="1"
+                    transform={`translate(${labelX}, ${labelY})`}
+                    className="pointer-events-auto cursor-pointer transition-opacity duration-200"
+                    style={{ opacity: dimmed ? 0.16 : 1 }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedRelId(null);
+                      setSelectedFactionRelId(rel.id);
+                    }}
                   >
-                    {`⚔ ${rel.label}`}
-                  </text>
-                </g>
-              );
-            })}
+                    <rect
+                      x={-halfW}
+                      y={-12}
+                      width={halfW * 2}
+                      height={24}
+                      rx={6}
+                      fill={lineColor}
+                      stroke={
+                        changedAtStep
+                          ? 'var(--accent-amber)'
+                          : isSel
+                            ? 'var(--text-ink)'
+                            : 'var(--bg-elevated)'
+                      }
+                      strokeWidth={changedAtStep || isSel ? 2.2 : 1.5}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dy="4"
+                      fontSize="11"
+                      fill="#FFFFFF"
+                      fontWeight="600"
+                    >
+                      {text}
+                    </text>
+                  </g>
+                );
+              }
+            )}
           </svg>
         </div>
       </div>
+
+      {/* Relation Evolution Stages Modal */}
+      {stagesTarget &&
+        stagesTarget.kind === 'char' &&
+        (() => {
+          const targetRel = data.relations.find((r) => r.id === stagesTarget.id);
+          if (!targetRel) return null;
+          const title = `${charMap.get(targetRel.sourceId)?.name ?? '?'} ↔ ${
+            charMap.get(targetRel.targetId)?.name ?? '?'
+          }`;
+          return (
+            <RelationStagesPopover
+              open
+              title={title}
+              relation={targetRel}
+              data={data}
+              onUpdate={(patch) => onUpdateRelation(targetRel.id, patch)}
+              onClose={() => setStagesTarget(null)}
+            />
+          );
+        })()}
+
+      {stagesTarget &&
+        stagesTarget.kind === 'faction' &&
+        (() => {
+          const targetRel = factionRelations.find((r) => r.id === stagesTarget.id);
+          if (!targetRel) return null;
+          return (
+            <RelationStagesPopover
+              open
+              title={`${targetRel.sourceFaction} ↔ ${targetRel.targetFaction}`}
+              relation={targetRel}
+              data={data}
+              onUpdate={(patch) => onUpdateFactionRelation(targetRel.id, patch)}
+              onClose={() => setStagesTarget(null)}
+            />
+          );
+        })()}
     </div>
   );
 };

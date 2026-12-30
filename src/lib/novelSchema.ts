@@ -1,8 +1,14 @@
 import type {
   Chapter,
   ChapterSceneDirective,
+  Character,
+  CharacterFactionChange,
+  CharacterRelation,
+  FactionRelation,
   NovelData,
   PlotCard,
+  RelationStage,
+  WorldStateChange,
 } from '../types/novel';
 
 /**
@@ -41,11 +47,29 @@ function dedupeById<T extends { id?: unknown }>(list: unknown[]): T[] {
   return out;
 }
 
+export function stripLegacyWikiBrackets(text: string): string {
+  if (!text.includes('[[')) return text;
+  return text.replace(/\[\[([^[\]]+)\]\]/g, (_, inner: string) => {
+    const pipeIdx = inner.indexOf('|');
+    return (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : inner).trim();
+  });
+}
+
 function normalizePlotCards(list: unknown[]): PlotCard[] {
   const deduped = dedupeById<PlotCard>(list);
-  return deduped.map((raw) => {
+  const validIds = new Set(deduped.map((c) => c.id));
+
+  const normalizedList = deduped.map((raw) => {
     const rec = raw as unknown as Record<string, unknown>;
-    const normalized: PlotCard = { ...raw };
+    const normalized: PlotCard = {
+      ...raw,
+      summary:
+        typeof raw.summary === 'string' ? stripLegacyWikiBrackets(raw.summary) : raw.summary,
+      notes: typeof raw.notes === 'string' ? stripLegacyWikiBrackets(raw.notes) : raw.notes,
+      beats: Array.isArray(raw.beats)
+        ? raw.beats.map((b) => (typeof b === 'string' ? stripLegacyWikiBrackets(b) : b))
+        : raw.beats,
+    };
 
     if (rec.isOffscreen === true) {
       normalized.isOffscreen = true;
@@ -53,8 +77,60 @@ function normalizePlotCards(list: unknown[]): PlotCard[] {
       delete normalized.isOffscreen;
     }
 
+    if (Array.isArray(rec.worldStateChanges)) {
+      const cleanedWsc: WorldStateChange[] = [];
+      const seenWsc = new Set<string>();
+      for (const item of rec.worldStateChanges) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
+        const worldId = typeof item.worldId === 'string' ? item.worldId.trim() : '';
+        const detail =
+          typeof item.detail === 'string' ? stripLegacyWikiBrackets(item.detail).trim() : '';
+        if (!id || !worldId || !detail || seenWsc.has(id)) continue;
+        seenWsc.add(id);
+        const category =
+          typeof item.category === 'string' && item.category.trim()
+            ? item.category.trim()
+            : '状态';
+        cleanedWsc.push({ id, worldId, category, detail });
+      }
+      normalized.worldStateChanges = cleanedWsc;
+    }
+
+    if (
+      typeof rec.parentId === 'string' &&
+      rec.parentId.trim() &&
+      rec.parentId.trim() !== normalized.id &&
+      validIds.has(rec.parentId.trim())
+    ) {
+      normalized.parentId = rec.parentId.trim();
+    } else {
+      delete normalized.parentId;
+    }
+
     return normalized;
   });
+
+  // Cycle healing: walk ancestors for each card and sever any cycle-closing link
+  const byId = new Map<string, PlotCard>();
+  for (const c of normalizedList) {
+    byId.set(c.id, c);
+  }
+  for (const c of normalizedList) {
+    if (!c.parentId) continue;
+    const visited = new Set<string>([c.id]);
+    let cur: PlotCard | undefined = byId.get(c.parentId);
+    while (cur) {
+      if (visited.has(cur.id)) {
+        delete c.parentId;
+        break;
+      }
+      visited.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+  }
+
+  return normalizedList;
 }
 
 function normalizeChapters(list: unknown[]): Chapter[] {
@@ -137,6 +213,79 @@ function normalizeChapters(list: unknown[]): Chapter[] {
   });
 }
 
+function normalizeRelationStages(raw: unknown): RelationStage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RelationStage[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const label = typeof item.label === 'string' ? item.label.trim() : '';
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    const stage: RelationStage = { id, label };
+    if (typeof item.actId === 'string' && item.actId.trim()) stage.actId = item.actId.trim();
+    if (typeof item.sceneId === 'string' && item.sceneId.trim()) stage.sceneId = item.sceneId.trim();
+    if (typeof item.color === 'string' && item.color.trim()) stage.color = item.color.trim();
+    if (item.dashed === true) stage.dashed = true;
+    else if (item.dashed === false) stage.dashed = false;
+    if (typeof item.note === 'string' && item.note.trim()) stage.note = item.note.trim();
+    out.push(stage);
+  }
+  return out;
+}
+
+function normalizeCharacters(list: unknown[]): Character[] {
+  return dedupeById<Character>(list).map((raw) => {
+    const rec = raw as unknown as Record<string, unknown>;
+    const normalized: Character = { ...raw };
+    if (Array.isArray(rec.factionHistory)) {
+      const cleaned: CharacterFactionChange[] = [];
+      const seen = new Set<string>();
+      for (const item of rec.factionHistory) {
+        if (!isRecord(item)) continue;
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const entry: CharacterFactionChange = {
+          id,
+          faction: typeof item.faction === 'string' ? item.faction.trim() : '',
+        };
+        if (typeof item.actId === 'string' && item.actId.trim()) entry.actId = item.actId.trim();
+        if (typeof item.sceneId === 'string' && item.sceneId.trim()) entry.sceneId = item.sceneId.trim();
+        if (typeof item.note === 'string' && item.note.trim()) entry.note = item.note.trim();
+        cleaned.push(entry);
+      }
+      normalized.factionHistory = cleaned;
+    }
+    return normalized;
+  });
+}
+
+function normalizeRelationList<T extends CharacterRelation | FactionRelation>(list: unknown[]): T[] {
+  return dedupeById<T>(list).map((raw) => {
+    const rec = raw as unknown as Record<string, unknown>;
+    const normalized: T = { ...raw };
+    if (typeof rec.startActId === 'string' && rec.startActId.trim()) {
+      normalized.startActId = rec.startActId.trim();
+    } else {
+      delete normalized.startActId;
+    }
+    if (rec.directed === true) {
+      normalized.directed = true;
+    } else {
+      delete normalized.directed;
+    }
+    const stages = normalizeRelationStages(rec.stages);
+    if (stages !== undefined) {
+      normalized.stages = stages;
+    } else {
+      delete normalized.stages;
+    }
+    return normalized;
+  });
+}
+
 /**
  * 校验并规范化从磁盘或 Git 合并读取出的 NovelData：
  * - 防止损坏 JSON 或缺失字段导致整个页面白屏
@@ -188,10 +337,10 @@ export function validateAndNormalizeNovelData(raw: unknown): NovelData {
     canvasFrames: Array.isArray(raw.canvasFrames) ? dedupeById(raw.canvasFrames) : [],
     chapters: Array.isArray(raw.chapters) ? normalizeChapters(raw.chapters) : [],
     foreshadowings: Array.isArray(raw.foreshadowings) ? dedupeById(raw.foreshadowings) : [],
-    characters: Array.isArray(raw.characters) ? dedupeById(raw.characters) : [],
-    relations: Array.isArray(raw.relations) ? dedupeById(raw.relations) : [],
+    characters: Array.isArray(raw.characters) ? normalizeCharacters(raw.characters) : [],
+    relations: Array.isArray(raw.relations) ? normalizeRelationList<CharacterRelation>(raw.relations) : [],
     factionRelations: Array.isArray(raw.factionRelations)
-      ? dedupeById(raw.factionRelations)
+      ? normalizeRelationList<FactionRelation>(raw.factionRelations)
       : [],
     worldEntries: Array.isArray(raw.worldEntries) ? dedupeById(raw.worldEntries) : [],
   };

@@ -9,7 +9,11 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Lightbulb, Scissors, Search } from 'lucide-react';
+import { Activity, BookOpen, Flag, Lightbulb, Scissors, Search, UserPlus } from 'lucide-react';
+import {
+  compileEntityUnderlineMatcher,
+  segmentManuscriptForUnderlines,
+} from '../../lib/manuscriptHighlight';
 import {
   applyManuscriptMentionSelection,
   detectManuscriptMentionTrigger,
@@ -17,6 +21,7 @@ import {
   type ManuscriptMentionCandidate,
   type ManuscriptMentionTrigger,
 } from '../../lib/manuscriptMention';
+import { extractContextSentence } from '../../lib/priorMentionSearch';
 import type { WritingChangeSource } from '../../lib/writingMetrics';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, WorldEntry } from '../../types/novel';
@@ -52,6 +57,12 @@ export interface ManuscriptEditorSurfaceProps {
   onSaveSelectionToInspiration?: (selectedText: string) => void;
   onCutSelectionToInspiration?: (selectedText: string) => void;
   onInspectMatchedEntity?: (target: { kind: 'character' | 'world'; id: string }) => void;
+  onQuickCaptureCharacter?: (selectedText: string, contextSentence: string) => void;
+  onQuickCaptureWorld?: (selectedText: string, contextSentence: string) => void;
+  onQuickCaptureForeshadowing?: (selectedText: string, contextSentence: string) => void;
+  onQuickCaptureStateChange?: (selectedText: string, contextSentence: string) => void;
+  onSearchPriorMentions?: (selectedText: string) => void;
+  highlightEntities?: boolean;
 }
 
 export interface CaretCoords {
@@ -517,12 +528,19 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       onSaveSelectionToInspiration,
       onCutSelectionToInspiration,
       onInspectMatchedEntity,
+      onQuickCaptureCharacter,
+      onQuickCaptureWorld,
+      onQuickCaptureForeshadowing,
+      onQuickCaptureStateChange,
+      onSearchPriorMentions,
+      highlightEntities = true,
     },
     ref
   ) => {
     const { tr } = useI18n();
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const mirrorRef = useRef<HTMLDivElement | null>(null);
+    const backdropRef = useRef<HTMLDivElement | null>(null);
     const selectionBarRef = useRef<HTMLDivElement | null>(null);
     const composingRef = useRef(false);
     const isMouseDownRef = useRef(false);
@@ -747,6 +765,44 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       [closeMention, closeSelectionBar]
     );
 
+    const underlineMatcher = useMemo(
+      () =>
+        highlightEntities
+          ? compileEntityUnderlineMatcher(mentionCharacters, mentionWorldEntries)
+          : null,
+      [highlightEntities, mentionCharacters, mentionWorldEntries]
+    );
+
+    const underlineSegments = useMemo(
+      () => (underlineMatcher ? segmentManuscriptForUnderlines(value, underlineMatcher) : null),
+      [underlineMatcher, value]
+    );
+
+    const syncBackdrop = useCallback(() => {
+      const el = textareaRef.current;
+      const backdrop = backdropRef.current;
+      if (!el || !backdrop) return;
+      backdrop.style.width = `${el.clientWidth}px`;
+      backdrop.scrollTop = el.scrollTop;
+      backdrop.scrollLeft = el.scrollLeft;
+    }, []);
+
+    useLayoutEffect(() => {
+      if (!highlightEntities) return;
+      syncBackdrop();
+    }, [highlightEntities, value, resolvedMaxWidth, typewriterMode, syncBackdrop]);
+
+    useEffect(() => {
+      if (!highlightEntities) return;
+      const el = textareaRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => {
+        syncBackdrop();
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [highlightEntities, syncBackdrop]);
+
     const alignCaretTypewriter = useCallback((el: HTMLTextAreaElement) => {
       const mirror = mirrorRef.current;
       if (!mirror) return;
@@ -775,8 +831,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
       } else {
         el.scrollTop = targetScrollTop;
+        syncBackdrop();
       }
-    }, []);
+    }, [syncBackdrop]);
 
     const ensureCaretVisible = useCallback((el: HTMLTextAreaElement) => {
       const mirror = mirrorRef.current;
@@ -796,7 +853,8 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       } else if (caretTop < el.scrollTop + margin) {
         el.scrollTop = Math.max(0, caretTop - margin);
       }
-    }, []);
+      syncBackdrop();
+    }, [syncBackdrop]);
 
     const scheduleTypewriterSync = useCallback(() => {
       if (!typewriterModeRef.current || composingRef.current) return;
@@ -992,6 +1050,76 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         id: matchedSelectionEntity.id,
       });
     }, [closeSelectionBar, matchedSelectionEntity, onInspectMatchedEntity]);
+
+    const readActiveSelection = useCallback((): {
+      text: string;
+      trimmed: string;
+      sentence: string;
+    } | null => {
+      const el = textareaRef.current;
+      const activeBar = selectionBarStateRef.current;
+      const currentValue = valueRef.current;
+      const rawStart =
+        el && el.selectionEnd > el.selectionStart
+          ? el.selectionStart
+          : activeBar?.start;
+      const rawEnd =
+        el && el.selectionEnd > el.selectionStart
+          ? el.selectionEnd
+          : activeBar?.end;
+      if (
+        typeof rawStart !== 'number' ||
+        typeof rawEnd !== 'number' ||
+        rawEnd <= rawStart
+      ) {
+        return null;
+      }
+      const start = Math.max(0, Math.min(currentValue.length, rawStart));
+      const end = Math.max(start, Math.min(currentValue.length, rawEnd));
+      const text = currentValue.slice(start, end);
+      const trimmed = text.trim();
+      if (!trimmed) return null;
+      return {
+        text,
+        trimmed,
+        sentence: extractContextSentence(currentValue, start, end),
+      };
+    }, []);
+
+    const handleQuickCaptureCharacterClick = useCallback(() => {
+      if (!onQuickCaptureCharacter) return;
+      const sel = readActiveSelection();
+      closeSelectionBar();
+      if (sel) onQuickCaptureCharacter(sel.trimmed, sel.sentence);
+    }, [closeSelectionBar, onQuickCaptureCharacter, readActiveSelection]);
+
+    const handleQuickCaptureWorldClick = useCallback(() => {
+      if (!onQuickCaptureWorld) return;
+      const sel = readActiveSelection();
+      closeSelectionBar();
+      if (sel) onQuickCaptureWorld(sel.trimmed, sel.sentence);
+    }, [closeSelectionBar, onQuickCaptureWorld, readActiveSelection]);
+
+    const handleQuickCaptureForeshadowingClick = useCallback(() => {
+      if (!onQuickCaptureForeshadowing) return;
+      const sel = readActiveSelection();
+      closeSelectionBar();
+      if (sel) onQuickCaptureForeshadowing(sel.trimmed, sel.sentence);
+    }, [closeSelectionBar, onQuickCaptureForeshadowing, readActiveSelection]);
+
+    const handleQuickCaptureStateChangeClick = useCallback(() => {
+      if (!onQuickCaptureStateChange) return;
+      const sel = readActiveSelection();
+      closeSelectionBar();
+      if (sel) onQuickCaptureStateChange(sel.trimmed, sel.sentence);
+    }, [closeSelectionBar, onQuickCaptureStateChange, readActiveSelection]);
+
+    const handleSearchPriorMentionsClick = useCallback(() => {
+      if (!onSearchPriorMentions) return;
+      const sel = readActiveSelection();
+      closeSelectionBar();
+      if (sel) onSearchPriorMentions(sel.trimmed);
+    }, [closeSelectionBar, onSearchPriorMentions, readActiveSelection]);
 
     useEffect(() => {
       if (readOnly) {
@@ -1233,6 +1361,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         setScrollTop: (top: number) => {
           if (textareaRef.current) {
             textareaRef.current.scrollTop = top;
+            syncBackdrop();
           }
         },
       }),
@@ -1505,9 +1634,10 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     );
 
     const handleScroll = useCallback(() => {
+      syncBackdrop();
       closeMention();
       closeSelectionBar();
-    }, [closeMention, closeSelectionBar]);
+    }, [closeMention, closeSelectionBar, syncBackdrop]);
 
     const handleBlur = useCallback(() => {
       isMouseDownRef.current = false;
@@ -1531,10 +1661,32 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       [scheduleTypewriterSync, syncMentionFromTextarea]
     );
 
+    const selectedTrimmed = selectionBarState?.text.trim() ?? '';
+    const showSearchPriorBtn = Boolean(
+      onSearchPriorMentions && selectedTrimmed.length >= 1 && selectedTrimmed.length <= 24 && !selectedTrimmed.includes('\n')
+    );
+    const showQuickCharBtn = Boolean(
+      onQuickCaptureCharacter && selectedTrimmed.length >= 1 && selectedTrimmed.length <= 16 && !selectedTrimmed.includes('\n')
+    );
+    const showQuickWorldBtn = Boolean(
+      onQuickCaptureWorld && selectedTrimmed.length >= 1 && selectedTrimmed.length <= 20 && !selectedTrimmed.includes('\n')
+    );
+    const showQuickForeBtn = Boolean(
+      onQuickCaptureForeshadowing && selectedTrimmed.length >= 2
+    );
+    const showQuickStateBtn = Boolean(
+      onQuickCaptureStateChange && selectedTrimmed.length >= 2
+    );
+
     const hasSecondarySelectionActions = Boolean(
       onSaveSelectionToInspiration ||
         onCutSelectionToInspiration ||
-        (onInspectMatchedEntity && matchedSelectionEntity)
+        (onInspectMatchedEntity && matchedSelectionEntity) ||
+        showSearchPriorBtn ||
+        showQuickCharBtn ||
+        showQuickWorldBtn ||
+        showQuickForeBtn ||
+        showQuickStateBtn
     );
 
     return (
@@ -1542,6 +1694,46 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         className="flex-1 min-h-0 flex flex-col relative overflow-hidden"
         style={{ background: 'var(--bg-surface)' }}
       >
+        {highlightEntities && underlineSegments && (
+          <div
+            ref={backdropRef}
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute top-0 left-0 bottom-0 z-0 overflow-hidden font-serif-editorial whitespace-pre-wrap break-words"
+            style={{
+              paddingTop: '36px',
+              paddingBottom: typewriterMode ? '45vh' : '25vh',
+              paddingInline: `max(clamp(16px, 4.5%, 24px), calc((100% - ${resolvedMaxWidth}px) / 2))`,
+              fontSize: 'var(--editor-font-size, 16px)',
+              lineHeight: 'var(--editor-line-height, 1.85)',
+              color: 'transparent',
+              boxSizing: 'border-box',
+            }}
+          >
+            {underlineSegments.map((seg, i) =>
+              seg.kind === 'text' ? (
+                <React.Fragment key={i}>{seg.text}</React.Fragment>
+              ) : (
+                <span
+                  key={i}
+                  style={{
+                    color: 'transparent',
+                    textDecorationLine: 'underline',
+                    textDecorationStyle: 'wavy',
+                    textDecorationColor:
+                      seg.kind === 'character'
+                        ? `color-mix(in srgb, ${seg.color} 72%, transparent)`
+                        : 'color-mix(in srgb, var(--accent-amber) 75%, transparent)',
+                    textDecorationThickness: '1.25px',
+                    textUnderlineOffset: '3px',
+                  }}
+                >
+                  {seg.text}
+                </span>
+              )
+            )}
+            {value.endsWith('\n') ? '\u200b' : null}
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           value={value}
@@ -1561,7 +1753,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           onCompositionEnd={handleCompositionEnd}
           placeholder={placeholder}
           readOnly={readOnly}
-          className="w-full h-full flex-1 min-h-0 resize-none border-0 outline-none overflow-y-auto bg-transparent font-serif-editorial placeholder:text-[var(--text-faint)]"
+          className="relative z-10 w-full h-full flex-1 min-h-0 resize-none border-0 outline-none overflow-y-auto bg-transparent font-serif-editorial placeholder:text-[var(--text-faint)]"
           style={{
             paddingTop: '36px',
             paddingBottom: typewriterMode ? '45vh' : '25vh',
@@ -1688,7 +1880,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
                   )}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleInspectMatchedEntity}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition whitespace-nowrap"
                   style={{
                     background: 'var(--accent-indigo-soft)',
                     color: 'var(--accent-indigo)',
@@ -1696,6 +1888,99 @@ const ManuscriptEditorSurfaceBase = forwardRef<
                 >
                   <Search className="w-3.5 h-3.5 shrink-0" />
                   <span>{tr('查词条', 'Inspect')}</span>
+                </button>
+              )}
+
+              {showSearchPriorBtn && (
+                <button
+                  type="button"
+                  title={tr(
+                    `在前面章节检索「${selectedTrimmed}」`,
+                    `Search prior chapters for "${selectedTrimmed}"`
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleSearchPriorMentionsClick}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
+                  <span>{tr('查前文', 'History')}</span>
+                </button>
+              )}
+
+              {(showQuickCharBtn || showQuickWorldBtn || showQuickForeBtn || showQuickStateBtn) && (
+                <span
+                  aria-hidden="true"
+                  className="w-px h-3.5 mx-0.5 shrink-0"
+                  style={{ background: 'var(--border-ink)' }}
+                />
+              )}
+
+              {showQuickCharBtn && (
+                <button
+                  type="button"
+                  title={tr(
+                    '不打断写作，静默建角色草稿（带当前语境句）',
+                    'Silently create draft character with context sentence'
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleQuickCaptureCharacterClick}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <UserPlus className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-sage)' }} />
+                  <span>{tr('人物', 'Cast')}</span>
+                </button>
+              )}
+
+              {showQuickWorldBtn && (
+                <button
+                  type="button"
+                  title={tr(
+                    '不打断写作，静默存设定草稿（带当前语境句）',
+                    'Silently create draft world entry with context sentence'
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleQuickCaptureWorldClick}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <BookOpen className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-amber)' }} />
+                  <span>{tr('设定', 'Lore')}</span>
+                </button>
+              )}
+
+              {showQuickForeBtn && (
+                <button
+                  type="button"
+                  title={tr(
+                    '不打断写作，静默记为待回收伏笔（自动挂当前情节）',
+                    'Silently create open foreshadowing linked to current plot'
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleQuickCaptureForeshadowingClick}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <Flag className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-vermilion)' }} />
+                  <span>{tr('伏笔', 'Clue')}</span>
+                </button>
+              )}
+
+              {showQuickStateBtn && (
+                <button
+                  type="button"
+                  title={tr(
+                    '不打断写作，快速记入人物或设定词条的状态变动',
+                    'Quickly log a character or world lore state change'
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleQuickCaptureStateChangeClick}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium leading-none cursor-pointer transition hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+                  style={{ color: 'var(--text-ink)' }}
+                >
+                  <Activity className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
+                  <span>{tr('变动', 'Delta')}</span>
                 </button>
               )}
             </div>,

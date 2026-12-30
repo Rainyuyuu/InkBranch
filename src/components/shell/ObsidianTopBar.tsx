@@ -3,10 +3,11 @@ import {
   AlertTriangle,
   BarChart3,
   BookmarkCheck,
-  Check,
   ChevronsUpDown,
   Feather,
+  GitBranch,
   Loader2,
+  MoreHorizontal,
   Redo2,
   Search,
   Settings,
@@ -41,11 +42,34 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
   const { settings, setSettingsOpen } = useSettings();
   const { items: inspirations, inspirationTrashRecords, openQuickCapture } = useInspirations();
   const [fontPopoverOpen, setFontPopoverOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const fontBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (branchMenuOpen) setFontPopoverOpen(false);
+    if (branchMenuOpen) {
+      setFontPopoverOpen(false);
+      setMoreMenuOpen(false);
+    }
   }, [branchMenuOpen]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreMenuOpen]);
   const {
     repo,
     saveStatus,
@@ -69,10 +93,20 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
   const badgeCounts = computeNavBadgeCounts(repo, activeInspCount);
   const totalTrashCount = bookTrashRecords.length + inspirationTrashRecords.length;
   const isCustomFontSize = settings.fontSize !== DEFAULT_SETTINGS.fontSize;
+  const showBranchPill =
+    repo.branches.length > 1 ||
+    (repo.currentBranch !== 'main' && repo.currentBranch !== 'master');
+  const primaryNavItems = NAV_ITEMS.filter(
+    (item) =>
+      item.id !== 'branches' &&
+      item.id !== 'foreshadowing' &&
+      item.id !== 'chapters' &&
+      item.id !== 'characters'
+  );
 
   return (
     <div
-      className="h-11 px-2.5 lg:px-3 border-b flex items-center justify-between gap-1.5 lg:gap-2 shrink-0 z-30 select-none ink-shell-fixed-font"
+      className="relative h-11 px-2.5 lg:px-3 border-b flex items-center justify-between gap-1.5 lg:gap-2 shrink-0 z-40 select-none ink-shell-fixed-font"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-ink)' }}
     >
       {/* Left: Book switcher + flush inline nav tabs */}
@@ -93,9 +127,10 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
         <div className="w-px h-4 mx-0.5 lg:mx-1 shrink-0" style={{ background: 'var(--border-ink)' }} />
 
         <nav className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
-          {NAV_ITEMS.map((item) => {
+          {primaryNavItems.map((item) => {
             const Icon = item.icon;
-            const active = viewMode === item.id;
+            const active =
+              viewMode === item.id || (item.id === 'world' && viewMode === 'characters');
             const badge = getNavBadgeCount(item.id, badgeCounts);
             const shortLabel = isEn ? item.shortEn : item.shortZh;
             const fullLabel = isEn ? item.enLabel : item.label;
@@ -151,7 +186,7 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
         </nav>
       </div>
 
-      {/* Right: Auto-save status + branch switcher + milestone + quick capture + tools */}
+      {/* Right: Conditional save status & branch pill + Search + Aa + More menu */}
       <div className="flex items-center gap-1 shrink-0">
         {saveStatus === 'error' ? (
           <button
@@ -166,220 +201,81 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
             <AlertTriangle className="w-3 h-3 shrink-0" />
             <span>{tr('重试保存', 'Retry save')}</span>
           </button>
-        ) : (
+        ) : saveStatus === 'saving' ? (
           <span
-            className="hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] shrink-0"
             style={{ color: 'var(--text-faint)' }}
-            title={tr(
-              '所有编辑实时自动保存到本地文件，按 Ctrl+S 可立即校验落盘',
-              'All edits are auto-saved locally. Press Ctrl+S to flush immediately.'
-            )}
+            title={tr('正在自动保存到本地文件…', 'Auto-saving locally…')}
           >
-            {saveStatus === 'saving' ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>{tr('保存中…', 'Saving…')}</span>
-              </>
-            ) : (
-              <>
-                <Check className="w-3 h-3" style={{ color: 'var(--accent-sage)' }} />
-                <span>{tr('已自动保存', 'Auto-saved')}</span>
-              </>
-            )}
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span className="hidden xl:inline">{tr('保存中…', 'Saving…')}</span>
           </span>
+        ) : null}
+
+        {showBranchPill && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setFontPopoverOpen(false);
+                setMoreMenuOpen(false);
+                onToggleBranchMenu();
+              }}
+              className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[120px] xl:max-w-[140px]"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-ink)',
+                color: 'var(--text-ink)',
+              }}
+              title={tr(
+                '切换平行剧情线（各线草稿自动独立保留）',
+                'Switch story branch (each branch keeps its own draft automatically)'
+              )}
+            >
+              {switchingBranch ? (
+                <Loader2
+                  className="w-3 h-3 shrink-0 animate-spin"
+                  style={{ color: 'var(--accent-indigo)' }}
+                />
+              ) : (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    background: repo.isDirty ? 'var(--accent-amber)' : 'var(--accent-sage)',
+                  }}
+                />
+              )}
+              <span className="truncate">
+                {formatBranchDisplayName(switchingBranch || repo.currentBranch, locale)}
+              </span>
+            </button>
+
+            <BranchSwitcherMenu
+              open={branchMenuOpen}
+              onClose={onCloseBranchMenu}
+              align="right"
+            />
+          </div>
         )}
 
-        <div className="relative">
-          <button
-            type="button"
-            onClick={onToggleBranchMenu}
-            className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:bg-[var(--bg-hover)] transition max-w-[120px] xl:max-w-[140px]"
-            style={{
-              background: 'var(--bg-subtle)',
-              border: '1px solid var(--border-ink)',
-              color: 'var(--text-ink)',
-            }}
-            title={tr(
-              '切换平行剧情线（各线草稿自动独立保留）',
-              'Switch story branch (each branch keeps its own draft automatically)'
-            )}
-          >
-            {switchingBranch ? (
-              <Loader2
-                className="w-3 h-3 shrink-0 animate-spin"
-                style={{ color: 'var(--accent-indigo)' }}
-              />
-            ) : (
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{
-                  background: repo.isDirty ? 'var(--accent-amber)' : 'var(--accent-sage)',
-                }}
-              />
-            )}
-            <span className="truncate">
-              {formatBranchDisplayName(switchingBranch || repo.currentBranch, locale)}
-            </span>
-          </button>
-
-          <BranchSwitcherMenu
-            open={branchMenuOpen}
-            onClose={onCloseBranchMenu}
-            align="right"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenCommitModal}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:opacity-90"
-          style={{
-            background: repo.isDirty ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
-            color: repo.isDirty ? 'var(--accent-text)' : 'var(--text-muted)',
-            border: repo.isDirty ? '1px solid var(--accent-indigo)' : '1px solid transparent',
-          }}
-          title={
-            repo.isDirty
-              ? tr(
-                  '当前草稿已自动保存 · 点击存一个历史里程碑快照以便随时回溯或对比 (Ctrl+Shift+S)',
-                  'Draft is auto-saved · Click to save a named milestone snapshot for history/comparison (Ctrl+Shift+S)'
-                )
-              : tr(
-                  '当前内容已存为最新里程碑快照 (Ctrl+Shift+S)',
-                  'Current state matches latest milestone snapshot (Ctrl+Shift+S)'
-                )
-          }
-        >
-          <BookmarkCheck className="w-3 h-3 shrink-0" />
-          <span className="hidden xl:inline">{tr('存里程碑', 'Milestone')}</span>
-          {repo.isDirty && (
-            <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ background: 'var(--accent-amber)' }}
-            />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openQuickCapture()}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer hover:opacity-90 transition"
-          style={{
-            background: 'var(--accent-amber-soft)',
-            color: 'var(--accent-amber)',
-          }}
-          title={tr(
-            '随手记一条跨作品灵感 (Ctrl+Shift+N)',
-            'Quick capture spark or material (Ctrl+Shift+N)'
-          )}
-        >
-          <Sparkles className="w-3 h-3" />
-          <span className="hidden xl:inline">{tr('记灵感', 'Spark')}</span>
-        </button>
-
-        <div className="w-px h-4 mx-0.5" style={{ background: 'var(--border-ink)' }} />
-
-        <button
-          type="button"
-          onClick={undo}
-          disabled={!canUndo}
-          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-30"
-          style={{ color: 'var(--text-muted)' }}
-          title={
-            canUndo
-              ? tr(`撤销 (Ctrl+Z · ${undoCount})`, `Undo (Ctrl+Z · ${undoCount})`)
-              : tr('暂无可撤销操作', 'Nothing to undo')
-          }
-        >
-          <Undo2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={redo}
-          disabled={!canRedo}
-          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-30"
-          style={{ color: 'var(--text-muted)' }}
-          title={
-            canRedo
-              ? tr(`重做 (Ctrl+Y · ${redoCount})`, `Redo (Ctrl+Y · ${redoCount})`)
-              : tr('暂无可重做操作', 'Nothing to redo')
-          }
-        >
-          <Redo2 className="w-3.5 h-3.5" />
-        </button>
         <button
           type="button"
           onClick={onOpenSearch}
-          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
           style={{ color: 'var(--text-muted)' }}
           title={tr('全局搜索与命令面板 (Ctrl+K)', 'Global search and command palette (Ctrl+K)')}
+          aria-label={tr('全局搜索', 'Search')}
         >
           <Search className="w-3.5 h-3.5" />
         </button>
-        <button
-          type="button"
-          onClick={() => setViewMode('dashboard')}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition shrink-0 whitespace-nowrap hover:bg-[var(--bg-hover)]"
-          style={
-            viewMode === 'dashboard'
-              ? {
-                  background: 'var(--accent-indigo-soft)',
-                  color: 'var(--accent-text)',
-                  border: '1px solid var(--accent-indigo)',
-                }
-              : {
-                  background: 'var(--bg-subtle)',
-                  color: 'var(--text-muted)',
-                  border: '1px solid var(--border-ink)',
-                }
-          }
-          title={tr('全书统计看板 (Ctrl+9)', 'Book analytics dashboard (Ctrl+9)')}
-          aria-label={tr('全书统计看板', 'Book analytics dashboard')}
-          aria-current={viewMode === 'dashboard' ? 'page' : undefined}
-        >
-          <BarChart3 className="w-3 h-3 shrink-0" />
-          <span className="hidden lg:inline">{tr('统计', 'Stats')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTrashModalOpen(true)}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition shrink-0 whitespace-nowrap ${
-            totalTrashCount > 0 ? 'hover:opacity-90' : 'hover:bg-[var(--bg-hover)]'
-          }`}
-          style={
-            totalTrashCount > 0
-              ? {
-                  background: 'var(--accent-amber-soft)',
-                  color: 'var(--accent-amber)',
-                  border: '1px solid var(--border-ink)',
-                }
-              : {
-                  background: 'var(--bg-subtle)',
-                  color: 'var(--text-muted)',
-                  border: '1px solid var(--border-ink)',
-                }
-          }
-          title={
-            totalTrashCount > 0
-              ? tr(`废稿箱（${totalTrashCount} 条）`, `Trash & Scraps (${totalTrashCount})`)
-              : tr('废稿箱', 'Trash & Scraps')
-          }
-          aria-label={tr('废稿箱', 'Trash & Scraps')}
-        >
-          <Trash2 className="w-3 h-3 shrink-0" />
-          <span className="hidden lg:inline">{tr('废稿箱', 'Trash')}</span>
-          {totalTrashCount > 0 && (
-            <span className="text-[10.5px] font-mono-code leading-none">
-              {totalTrashCount > 99 ? '99+' : totalTrashCount}
-            </span>
-          )}
-        </button>
+
         <div className="relative">
           <button
             ref={fontBtnRef}
             type="button"
             onClick={() => {
               if (branchMenuOpen) onCloseBranchMenu();
+              setMoreMenuOpen(false);
               setFontPopoverOpen((v) => !v);
             }}
             aria-expanded={fontPopoverOpen}
@@ -393,11 +289,13 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
             style={
               fontPopoverOpen || isCustomFontSize
                 ? {
-                    background: 'var(--accent-indigo-soft)',
-                    color: 'var(--accent-text)',
+                    background: 'var(--bg-elevated)',
+                    color: 'var(--text-ink)',
+                    border: '1px solid var(--border-ink)',
                   }
                 : {
                     color: 'var(--text-muted)',
+                    border: '1px solid transparent',
                   }
             }
             title={tr(
@@ -414,15 +312,241 @@ export const ObsidianTopBar: React.FC<ObsidianTopBarProps> = ({
             placement="bottom-right"
           />
         </div>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
-          style={{ color: 'var(--text-muted)' }}
-          title={tr('墨枝设置 (Ctrl+,)', 'InkBranch settings (Ctrl+,)')}
-        >
-          <Settings className="w-3.5 h-3.5" />
-        </button>
+
+        <div ref={moreMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              if (branchMenuOpen) onCloseBranchMenu();
+              setFontPopoverOpen(false);
+              setMoreMenuOpen((v) => !v);
+            }}
+            aria-expanded={moreMenuOpen}
+            aria-haspopup="menu"
+            aria-label={tr('更多工具与设置', 'More tools & settings')}
+            title={tr('更多工具与设置', 'More tools & settings')}
+            className="relative p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
+            style={
+              moreMenuOpen || viewMode === 'dashboard' || viewMode === 'branches'
+                ? {
+                    background: 'var(--bg-elevated)',
+                    color: 'var(--text-ink)',
+                    border: '1px solid var(--border-ink)',
+                  }
+                : {
+                    color: 'var(--text-muted)',
+                    border: '1px solid transparent',
+                  }
+            }
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+            {(repo.isDirty || totalTrashCount > 0) && !moreMenuOpen && (
+              <span
+                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+                style={{ background: 'var(--accent-amber)' }}
+              />
+            )}
+          </button>
+
+          {moreMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full mt-1.5 w-60 rounded-xl p-1.5 z-50 border"
+              style={{
+                background: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-float)',
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setViewMode('dashboard');
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={
+                  viewMode === 'dashboard'
+                    ? { background: 'var(--bg-subtle)', color: 'var(--text-ink)', fontWeight: 600 }
+                    : { color: 'var(--text-ink)' }
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <BarChart3 className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  {tr('统计看板', 'Stats dashboard')}
+                </span>
+                <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                  Ctrl+9
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setTrashModalOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={{ color: 'var(--text-ink)' }}
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2
+                    className="w-3.5 h-3.5"
+                    style={{
+                      color: totalTrashCount > 0 ? 'var(--accent-amber)' : 'var(--text-muted)',
+                    }}
+                  />
+                  {tr('废稿箱', 'Trash & Scraps')}
+                </span>
+                {totalTrashCount > 0 && (
+                  <span
+                    className="text-[10px] font-mono-code px-1.5 py-0.5 rounded-md"
+                    style={{
+                      background: 'var(--accent-amber-soft)',
+                      color: 'var(--accent-amber)',
+                    }}
+                  >
+                    {totalTrashCount > 99 ? '99+' : totalTrashCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  openQuickCapture();
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={{ color: 'var(--text-ink)' }}
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />
+                  {tr('快速记灵感', 'Quick spark')}
+                </span>
+                <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                  Ctrl+Shift+N
+                </span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-ink)' }} />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenCommitModal();
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={{ color: 'var(--text-ink)' }}
+              >
+                <span className="flex items-center gap-2">
+                  <BookmarkCheck className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  {tr('存里程碑快照', 'Save milestone')}
+                  {repo.isDirty && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ background: 'var(--accent-amber)' }}
+                    />
+                  )}
+                </span>
+                <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                  Ctrl+Shift+S
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setViewMode('branches');
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={
+                  viewMode === 'branches'
+                    ? { background: 'var(--bg-subtle)', color: 'var(--text-ink)', fontWeight: 600 }
+                    : { color: 'var(--text-ink)' }
+                }
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <GitBranch className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <span className="truncate">{tr('剧情分支与对比', 'Branches & compare')}</span>
+                </span>
+                <span className="text-[10px] font-mono-code shrink-0" style={{ color: 'var(--text-faint)' }}>
+                  {formatBranchDisplayName(repo.currentBranch, locale)} · {repo.branches.length}
+                </span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-ink)' }} />
+
+              <div className="flex items-center gap-1 px-0.5 py-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canUndo}
+                  onClick={() => {
+                    undo();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed transition"
+                  style={{ color: 'var(--text-ink)' }}
+                  title={tr('撤销 (Ctrl+Z)', 'Undo (Ctrl+Z)')}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>{tr('撤销', 'Undo')}</span>
+                  {undoCount > 0 && (
+                    <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                      {undoCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canRedo}
+                  onClick={() => {
+                    redo();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed transition"
+                  style={{ color: 'var(--text-ink)' }}
+                  title={tr('重做 (Ctrl+Y)', 'Redo (Ctrl+Y)')}
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                  <span>{tr('重做', 'Redo')}</span>
+                  {redoCount > 0 && (
+                    <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                      {redoCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-ink)' }} />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                style={{ color: 'var(--text-ink)' }}
+              >
+                <span className="flex items-center gap-2">
+                  <Settings className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  {tr('插件设置', 'Plugin settings')}
+                </span>
+                <span className="text-[10px] font-mono-code" style={{ color: 'var(--text-faint)' }}>
+                  Ctrl+,
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

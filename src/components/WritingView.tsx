@@ -7,7 +7,9 @@ import React, {
   useState,
 } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -19,17 +21,20 @@ import {
   Feather,
   GitBranch,
   GitFork,
+  LayoutList,
   Loader2,
   Maximize2,
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
+  PenLine,
   PencilLine,
   Plus,
   Save,
   Search,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -53,8 +58,13 @@ import {
   type ManuscriptEntityScanResult,
 } from '../lib/manuscriptScanner';
 import {
+  searchPriorMentions,
+  type PriorMentionChapterResult,
+} from '../lib/priorMentionSearch';
+import {
   analyzeManuscriptWords,
   countManuscriptWords,
+  formatChapterOutlineForWriting,
   resolveChapterActId,
   type ManuscriptWordStats,
 } from '../lib/storyAnalytics';
@@ -98,13 +108,29 @@ import {
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
 import {
+  createCharacterEntity,
+  createForeshadowingEntity,
+  createPlotCardEntity,
+  createWorldEntryEntity,
+  mutateAddCharacter,
+  mutateAddForeshadowing,
+  mutateAddPlotCard,
+  mutateAddSceneToChapter,
+  mutateAddWorldEntry,
+} from '../store/novelMutations';
+import { useWorkbenchUI } from '../store/WorkbenchUIContext';
+import {
   clampWritingSidebarRatio,
   useSettings,
   WRITING_SIDEBAR_RATIO_DEFAULT,
   WRITING_SIDEBAR_RATIO_MAX,
   WRITING_SIDEBAR_RATIO_MIN,
 } from '../store/SettingsContext';
-import type { Chapter, Character, RepoSnapshot } from '../types/novel';
+import type { Chapter, Character, PlotCard, RepoSnapshot } from '../types/novel';
+
+const LazyChaptersView = React.lazy(() =>
+  import('./ChaptersView').then((m) => ({ default: m.ChaptersView }))
+);
 import {
   ManuscriptEditorSurface,
   type ManuscriptChangeMeta,
@@ -311,14 +337,20 @@ export const WritingView: React.FC = () => {
     repo,
     activeWriteChapterId,
     setActiveWriteChapterId,
-    setViewMode,
     setInspector,
     addChapter,
     updateChapter,
+    updateNovel,
+    updatePlotCard,
+    addSceneToChapter,
+    addSceneStateChange,
+    addSceneWorldStateChange,
     readRefData,
     flushSaveNow,
     notify,
   } = useNovel();
+  const { writingSubView, setWritingSubView, openScenesView, focusViewItem } =
+    useWorkbenchUI();
   const { settings, updateSettings, locale, tr } = useSettings();
   const { addInspiration } = useInspirations();
 
@@ -584,7 +616,6 @@ export const WritingView: React.FC = () => {
   const isTwoRowToolbar = leftDocked ? editorPaneWidth < 460 : editorPaneWidth < 620;
   const isUltraCompactToolbar = editorPaneWidth < 460;
   const showSharedBranchInline = editorPaneWidth >= 1120;
-  const showGitToolbarLabel = editorPaneWidth >= 740;
 
   const cleanupSidebarDrag = useCallback(() => {
     if (dragCleanupRef.current) {
@@ -2981,6 +3012,389 @@ export const WritingView: React.FC = () => {
     [setInspector]
   );
 
+  // Zero-interruption silent capture & prior-mention search states
+  const [prevChapterTail, setPrevChapterTail] = useState<{
+    chapterId: string;
+    chapterTitle: string;
+    tailText: string;
+    hook?: string;
+  } | null>(null);
+  const [priorSearch, setPriorSearch] = useState<{
+    query: string;
+    loading: boolean;
+    results: PriorMentionChapterResult[];
+  } | null>(null);
+  const priorSearchSeqRef = useRef(0);
+  const chapterTextCacheRef = useRef<Map<string, { mtime: number; content: string }>>(new Map());
+
+  const handleQuickCaptureCharacter = useCallback(
+    (selectedText: string, contextSentence: string) => {
+      const name = selectedText.trim();
+      const curData = repoRef.current?.data;
+      if (!name || !curData) return;
+      const existing = curData.characters.find(
+        (c) => c.name.trim().toLowerCase() === name.toLowerCase()
+      );
+      if (existing) {
+        notify(
+          tr(`角色「${existing.name}」已存在`, `Character "${existing.name}" already exists`),
+          'info',
+          {
+            label: tr('查看档案', 'View'),
+            onClick: () => setInspector({ kind: 'character', id: existing.id }),
+          }
+        );
+        return;
+      }
+      const created = createCharacterEntity(curData, {
+        name,
+        role: tr('配角', 'Supporting'),
+        summary: contextSentence.trim(),
+        tags: [tr('待完善', 'Needs detail')],
+      });
+      updateNovel((d) => mutateAddCharacter(d, created));
+      notify(
+        tr(`已静默建角色草稿「${name}」`, `Draft character "${name}" saved`),
+        'success',
+        {
+          label: tr('补详情', 'Edit'),
+          onClick: () => setInspector({ kind: 'character', id: created.id }),
+        }
+      );
+    },
+    [notify, setInspector, tr, updateNovel]
+  );
+
+  const handleQuickCaptureWorld = useCallback(
+    (selectedText: string, contextSentence: string) => {
+      const title = selectedText.trim();
+      const curData = repoRef.current?.data;
+      if (!title || !curData) return;
+      const existing = curData.worldEntries.find(
+        (w) => w.title.trim().toLowerCase() === title.toLowerCase()
+      );
+      if (existing) {
+        notify(
+          tr(`设定「${existing.title}」已存在`, `Lore entry "${existing.title}" already exists`),
+          'info',
+          {
+            label: tr('查看词条', 'View'),
+            onClick: () => setInspector({ kind: 'world', id: existing.id }),
+          }
+        );
+        return;
+      }
+      const created = createWorldEntryEntity({
+        title,
+        category: tr('设定', 'Lore'),
+        summary: contextSentence.trim(),
+        tags: [tr('待完善', 'Needs detail')],
+      });
+      updateNovel((d) => mutateAddWorldEntry(d, created));
+      notify(
+        tr(`已静默存设定草稿「${title}」`, `Draft lore "${title}" saved`),
+        'success',
+        {
+          label: tr('补详情', 'Edit'),
+          onClick: () => setInspector({ kind: 'world', id: created.id }),
+        }
+      );
+    },
+    [notify, setInspector, tr, updateNovel]
+  );
+
+  const handleQuickCaptureForeshadowing = useCallback(
+    (selectedText: string, contextSentence: string) => {
+      const curData = repoRef.current?.data;
+      const chap = activeChapter;
+      if (!curData) return;
+      const cleaned = selectedText
+        .trim()
+        .replace(/^[“”"'「」『』《》【】]+/, '')
+        .replace(/[“”"'「」『』《》【】，。！？；：、,.!?;:]+$/, '')
+        .trim();
+      const titleBase = cleaned || selectedText.trim();
+      if (!titleBase) return;
+      const title = titleBase.length > 28 ? `${titleBase.slice(0, 28)}…` : titleBase;
+      const anchorSceneId = chap?.sceneIds?.[0];
+      const created = createForeshadowingEntity(curData, {
+        title,
+        summary: contextSentence.trim(),
+        status: 'open',
+        milestones: anchorSceneId
+          ? [
+              {
+                id: makeId('fm'),
+                sceneId: anchorSceneId,
+                kind: 'plant',
+                note: selectedText.trim().slice(0, 120),
+              },
+            ]
+          : [],
+      });
+      updateNovel((d) => mutateAddForeshadowing(d, created));
+      notify(
+        tr(`已静默挂入待回收伏笔「${title}」`, `Open clue "${title}" saved`),
+        'success',
+        {
+          label: tr('去伏笔页', 'Open Clues'),
+          onClick: () => {
+            focusViewItem('foreshadowing', created.id);
+            openScenesView('foreshadowing');
+          },
+        }
+      );
+    },
+    [activeChapter, focusViewItem, notify, openScenesView, tr, updateNovel]
+  );
+
+  // Quick 1-second state-change capture from prose selection bar
+  const [stateCaptureDraft, setStateCaptureDraft] = useState<{
+    targetKind: 'world' | 'character';
+    entityId: string;
+    category: string;
+    detail: string;
+    sceneId: string;
+  } | null>(null);
+
+  const handleQuickCaptureStateChange = useCallback(
+    (selectedText: string, contextSentence: string) => {
+      const curData = repoRef.current?.data;
+      const chap = activeChapter;
+      if (!curData || !chap) return;
+
+      const selScan = scanManuscriptEntities(selectedText, curData);
+      const ctxScan = scanManuscriptEntities(contextSentence, curData);
+
+      let targetKind: 'world' | 'character' = 'world';
+      let entityId = '';
+
+      if (selScan.worldIds.length > 0) {
+        targetKind = 'world';
+        entityId = selScan.worldIds[0];
+      } else if (selScan.characterIds.length > 0) {
+        targetKind = 'character';
+        entityId = selScan.characterIds[0];
+      } else if (ctxScan.worldIds.length > 0) {
+        targetKind = 'world';
+        entityId = ctxScan.worldIds[0];
+      } else if (ctxScan.characterIds.length > 0) {
+        targetKind = 'character';
+        entityId = ctxScan.characterIds[0];
+      } else {
+        const chapFirstWorld = chap.sceneIds
+          .map((sid) => curData.plotCards.find((p) => p.id === sid))
+          .flatMap((p) => p?.worldIds ?? [])
+          .find((wid) => curData.worldEntries.some((w) => w.id === wid));
+        if (chapFirstWorld) {
+          targetKind = 'world';
+          entityId = chapFirstWorld;
+        } else if (curData.worldEntries.length > 0) {
+          targetKind = 'world';
+          entityId = curData.worldEntries[0].id;
+        } else if (curData.characters.length > 0) {
+          targetKind = 'character';
+          entityId = curData.characters[0].id;
+        }
+      }
+
+      const defaultSceneId =
+        chap.sceneIds.length > 0
+          ? chap.sceneIds[chap.sceneIds.length - 1]
+          : '';
+
+      setStateCaptureDraft({
+        targetKind,
+        entityId,
+        category: tr('状态', 'Status'),
+        detail: selectedText.trim(),
+        sceneId: defaultSceneId,
+      });
+    },
+    [activeChapter, tr]
+  );
+
+  const closeStateCaptureDraft = useCallback(() => {
+    setStateCaptureDraft(null);
+    requestAnimationFrame(() => editorRef.current?.focus());
+  }, []);
+
+  const commitStateCaptureDraft = useCallback(
+    (createSceneIfMissing = false) => {
+      const draft = stateCaptureDraft;
+      const curData = repoRef.current?.data;
+      const chap = activeChapter;
+      if (!draft || !curData || !chap) return;
+      const detail = draft.detail.trim();
+      if (!detail || !draft.entityId) return;
+
+      let targetSceneId = draft.sceneId;
+      if (!targetSceneId) {
+        if (!createSceneIfMissing) return;
+        const createdPlot = createPlotCardEntity(curData, {
+          title: chap.title.trim() || tr('本章情节', 'Chapter plot'),
+          actId: chap.actId ?? '',
+        });
+        targetSceneId = createdPlot.id;
+        updateNovel((d) =>
+          mutateAddSceneToChapter(
+            mutateAddPlotCard(d, createdPlot),
+            createdPlot.id,
+            chap.id
+          )
+        );
+      }
+
+      const cat = draft.category.trim() || tr('状态', 'Status');
+      if (draft.targetKind === 'world') {
+        addSceneWorldStateChange(targetSceneId, draft.entityId, cat, detail);
+        const w = curData.worldEntries.find((e) => e.id === draft.entityId);
+        notify(
+          tr(
+            `已记设定变动：「${w?.title || '设定'} · ${cat}」`,
+            `Lore change saved: "${w?.title || 'Lore'} · ${cat}"`
+          ),
+          'success',
+          {
+            label: tr('查看情节', 'Open plot'),
+            onClick: () => setInspector({ kind: 'plot', id: targetSceneId }),
+          }
+        );
+      } else {
+        addSceneStateChange(targetSceneId, draft.entityId, cat, detail);
+        const ch = curData.characters.find((c) => c.id === draft.entityId);
+        notify(
+          tr(
+            `已记角色变动：「${ch?.name || '角色'} · ${cat}」`,
+            `Cast change saved: "${ch?.name || 'Cast'} · ${cat}"`
+          ),
+          'success',
+          {
+            label: tr('查看情节', 'Open plot'),
+            onClick: () => setInspector({ kind: 'plot', id: targetSceneId }),
+          }
+        );
+      }
+
+      setStateCaptureDraft(null);
+      requestAnimationFrame(() => editorRef.current?.focus());
+    },
+    [
+      activeChapter,
+      addSceneStateChange,
+      addSceneWorldStateChange,
+      notify,
+      setInspector,
+      stateCaptureDraft,
+      tr,
+      updateNovel,
+    ]
+  );
+
+  const handleSearchPriorMentions = useCallback(
+    (rawTerm: string) => {
+      const term = rawTerm.trim();
+      if (!term) return;
+      const currentRepo = repoRef.current;
+      if (!currentRepo || !activeChapter) return;
+      if (canDockLeft) {
+        updateSettings({ writingPrompterOpen: true });
+      } else {
+        setLeftDrawerOpen(true);
+      }
+      const seq = (priorSearchSeqRef.current += 1);
+      setPriorSearch({ query: term, loading: true, results: [] });
+
+      const otherChapters = [...(currentRepo.data.chapters ?? [])]
+        .filter((c) => c.id !== activeChapter.id)
+        .sort((a, b) => a.order - b.order);
+      const curOrder = activeChapter.order;
+
+      void (async () => {
+        const loaded: Array<{ id: string; title: string; order: number; content: string }> = [];
+        for (const ch of otherChapters) {
+          let content = '';
+          try {
+            const path = resolveChapterPath(ch, currentRepo);
+            if (path) {
+              const snap = await bridgeRef.current.readManuscript(path);
+              if (snap.exists && snap.content) {
+                content = snap.content;
+                chapterTextCacheRef.current.set(ch.id, { mtime: snap.mtime, content });
+              }
+            }
+          } catch {
+            const cached = chapterTextCacheRef.current.get(ch.id);
+            if (cached) content = cached.content;
+          }
+          if (!content.trim() && ch.draft?.trim()) {
+            content = ch.draft;
+          }
+          loaded.push({ id: ch.id, title: ch.title, order: ch.order, content });
+        }
+        if (priorSearchSeqRef.current !== seq) return;
+        const results = searchPriorMentions(term, loaded, curOrder);
+        setPriorSearch({ query: term, loading: false, results });
+      })();
+    },
+    [activeChapter, canDockLeft, resolveChapterPath, updateSettings]
+  );
+
+  const handleClearPriorSearch = useCallback(() => {
+    priorSearchSeqRef.current += 1;
+    setPriorSearch(null);
+  }, []);
+
+  const handleUpdatePlotCardInPrompter = useCallback(
+    (sceneId: string, patch: Partial<PlotCard>) => {
+      updatePlotCard(sceneId, patch);
+    },
+    [updatePlotCard]
+  );
+
+  const handleAttachPlotToChapter = useCallback(
+    (sceneId: string) => {
+      if (!activeChapterId) return;
+      addSceneToChapter(sceneId, activeChapterId);
+      notify(tr('已挂入本章细纲', 'Attached plot to this chapter'), 'success');
+    },
+    [activeChapterId, addSceneToChapter, notify, tr]
+  );
+
+  const handleCreatePlotInChapter = useCallback(
+    (title: string) => {
+      const trimmed = title.trim();
+      const chap = activeChapter;
+      const curData = repoRef.current?.data;
+      if (!trimmed || !chap || !curData) return;
+      const actId = resolveChapterActId(chap, curData) ?? curData.acts[0]?.id ?? '';
+      const created = createPlotCardEntity(curData, { title: trimmed, actId });
+      updateNovel((d) => mutateAddSceneToChapter(mutateAddPlotCard(d, created), created.id, chap.id));
+      notify(tr(`已新建并挂入情节「${trimmed}」`, `Created and attached "${trimmed}"`), 'success');
+    },
+    [activeChapter, notify, tr, updateNovel]
+  );
+
+  const handleCopyChapterBrief = useCallback(() => {
+    const curData = repoRef.current?.data;
+    if (!activeChapter || !curData) return;
+    const text = formatChapterOutlineForWriting(activeChapter, curData);
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        notify(
+          tr(
+            `已复制「${activeChapter.title}」写作简报，可直接交给写作/代笔参考`,
+            `Copied handoff brief for "${activeChapter.title}"`
+          ),
+          'success'
+        );
+      })
+      .catch(() => {
+        notify(tr('复制失败，请检查剪贴板权限', 'Copy failed'), 'error');
+      });
+  }, [activeChapter, notify, tr]);
+
   // Derive real-time Git dirty state from in-memory body (zero disk IO during typing)
   const effectiveGitSnapshot = useMemo<ManuscriptRepoSnapshot | null>(() => {
     if (!gitSnapshot) return null;
@@ -3332,8 +3746,9 @@ export const WritingView: React.FC = () => {
   }, [handleAddChapter]);
 
   const handleJumpToChaptersDocked = useCallback(() => {
-    setViewMode('chapters');
-  }, [setViewMode]);
+    void flushNow();
+    setWritingSubView('compose');
+  }, [flushNow, setWritingSubView]);
 
   const handleCloseDockedSidebar = useCallback(() => {
     updateSettings({ writingPrompterOpen: false });
@@ -3341,8 +3756,9 @@ export const WritingView: React.FC = () => {
 
   const handleJumpToChaptersDrawer = useCallback(() => {
     setLeftDrawerOpen(false);
-    setViewMode('chapters');
-  }, [setViewMode]);
+    void flushNow();
+    setWritingSubView('compose');
+  }, [flushNow, setWritingSubView]);
 
   const handleCloseDrawerSidebar = useCallback(() => {
     setLeftDrawerOpen(false);
@@ -3436,10 +3852,80 @@ export const WritingView: React.FC = () => {
       ? chapters[activeChapterIdx + 1]
       : null;
 
+  useEffect(() => {
+    if (!prevChapter || !repo) {
+      setPrevChapterTail(null);
+      return;
+    }
+    let cancelled = false;
+    const chap = prevChapter;
+    const currentRepo = repo;
+    void (async () => {
+      let raw = '';
+      try {
+        const path = resolveChapterPath(chap, currentRepo);
+        if (path) {
+          const snap = await bridgeRef.current.readManuscript(path);
+          if (snap.exists && snap.content) raw = snap.content;
+        }
+      } catch {
+        // Fallback to chapter draft below
+      }
+      if (!raw.trim() && chap.draft?.trim()) {
+        raw = chap.draft;
+      }
+      const cleanBody = splitFrontmatter(raw).body.trim();
+      let tailText = cleanBody;
+      if (cleanBody.length > 320) {
+        const slice = cleanBody.slice(cleanBody.length - 320);
+        const breakIdx = slice.search(/[\n。！？!?]/);
+        tailText =
+          breakIdx >= 0 && breakIdx < 120
+            ? `…${slice.slice(breakIdx + 1).trimStart()}`
+            : `…${slice.trimStart()}`;
+      }
+      if (!cancelled) {
+        setPrevChapterTail(
+          tailText || chap.hook?.trim()
+            ? {
+                chapterId: chap.id,
+                chapterTitle: chap.title,
+                tailText,
+                hook: chap.hook?.trim() || undefined,
+              }
+            : null
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [prevChapter?.id, prevChapter?.title, prevChapter?.hook, prevChapter?.draft, repo, resolveChapterPath]);
+
   const sidebarIsOpen = canDockLeft ? settings.writingPrompterOpen : leftDrawerOpen;
 
   if (!repo || !data) {
     return null;
+  }
+
+  if (writingSubView === 'compose') {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="h-full w-full flex items-center justify-center text-xs" style={{ color: 'var(--text-faint)' }}>
+            {tr('正在加载章节编排…', 'Loading chapter composer…')}
+          </div>
+        }
+      >
+        <LazyChaptersView
+          embedded
+          onSwitchToWrite={(chapId) => {
+            if (chapId) setActiveWriteChapterId(chapId);
+            setWritingSubView('write');
+          }}
+        />
+      </React.Suspense>
+    );
   }
 
   // Gentle empty state when book has no chapters
@@ -3551,6 +4037,39 @@ export const WritingView: React.FC = () => {
   // Shared toolbar pieces used across single-row (>= 620px) and two-row (< 620px) layouts
   const toolbarLeftCluster = (
     <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {!isCompactToolbar && (
+        <div
+          className="inline-flex items-center rounded-lg p-0.5 text-[11.5px] shrink-0"
+          style={{
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-ink)',
+          }}
+        >
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold cursor-default whitespace-nowrap"
+            style={{
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-ink)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <PenLine className="w-3 h-3" style={{ color: 'var(--accent-indigo)' }} />
+            <span>{tr('正文', 'Write')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleJumpToChaptersDocked}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium cursor-pointer transition hover:text-[var(--text-ink)] whitespace-nowrap"
+            style={{ color: 'var(--text-muted)' }}
+            title={tr('切换到章节编排（拖拽情节组章与调序）', 'Switch to chapter composer')}
+          >
+            <LayoutList className="w-3 h-3" />
+            <span>{tr('编排', 'Compose')}</span>
+          </button>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={handleToggleSidebar}
@@ -3578,7 +4097,7 @@ export const WritingView: React.FC = () => {
         ) : (
           <PanelLeftOpen className="w-4 h-4 shrink-0" />
         )}
-        {!isCompactToolbar && <span>{tr('目录与作战台', 'Sidebar')}</span>}
+        {!isCompactToolbar && <span>{tr('作战台', 'Desk')}</span>}
       </button>
 
       {/* Lightweight chapter switcher capsule when unified left sidebar is not docked */}
@@ -3918,17 +4437,28 @@ export const WritingView: React.FC = () => {
         void handleManualSave();
       }}
       className={`inline-flex items-center justify-center gap-1 ${
-        isCompactToolbar ? 'w-7 h-7 p-0' : 'px-2 py-1'
-      } rounded-lg text-[11px] font-medium cursor-pointer transition hover:opacity-90 shrink-0 whitespace-nowrap`}
-      style={{
-        background: saveIndicator.bg,
-        color: saveIndicator.color,
-      }}
+        saveState === 'saved' || isCompactToolbar ? 'w-7 h-7 p-0' : 'px-2 py-1'
+      } rounded-lg text-[11px] font-medium cursor-pointer transition shrink-0 whitespace-nowrap ${
+        saveState === 'saved' ? 'hover:bg-[var(--bg-hover)]' : 'hover:opacity-90'
+      }`}
+      style={
+        saveState === 'saved'
+          ? {
+              background: 'transparent',
+              color: 'var(--text-faint)',
+            }
+          : {
+              background: saveIndicator.bg,
+              color: saveIndicator.color,
+            }
+      }
       title={`${saveIndicator.label} · ${tr('点击立即保存 (Ctrl+S)', 'Click to save now (Ctrl+S)')}`}
       aria-label={`${saveIndicator.label} · ${tr('立即保存正文', 'Save manuscript now')}`}
     >
-      {isCompactToolbar ? saveIndicator.compactIcon : saveIndicator.icon}
-      {!isCompactToolbar && <span>{saveIndicator.label}</span>}
+      {saveState === 'saved' || isCompactToolbar
+        ? saveIndicator.compactIcon
+        : saveIndicator.icon}
+      {saveState !== 'saved' && !isCompactToolbar && <span>{saveIndicator.label}</span>}
     </button>
   );
 
@@ -4094,13 +4624,11 @@ export const WritingView: React.FC = () => {
         )}
       </div>
 
-      {/* Single-chapter Git Versions button */}
+      {/* Single-chapter Git Versions button (quiet icon-only) */}
       <button
         type="button"
         onClick={() => setGitDrawerOpen((v) => !v)}
-        className={`inline-flex items-center justify-center gap-1 ${
-          showGitToolbarLabel ? 'px-2 py-1' : 'p-1.5'
-        } rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap`}
+        className="relative inline-flex items-center justify-center gap-1 p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
         style={{
           background: gitDrawerOpen ? 'var(--accent-indigo-soft)' : 'transparent',
           color: gitDrawerOpen
@@ -4110,7 +4638,7 @@ export const WritingView: React.FC = () => {
               : 'var(--text-muted)',
           border: gitDrawerOpen
             ? '1px solid color-mix(in srgb, var(--accent-indigo) 30%, transparent)'
-            : '1px solid var(--border-ink)',
+            : '1px solid transparent',
         }}
         title={
           effectiveGitSnapshot?.initialized
@@ -4136,15 +4664,12 @@ export const WritingView: React.FC = () => {
         aria-expanded={gitDrawerOpen}
       >
         <GitBranch className="w-3.5 h-3.5 shrink-0" />
-        {showGitToolbarLabel && (
-          <span className="truncate max-w-[92px]">
-            {effectiveGitSnapshot?.initialized
-              ? `${
-                  effectiveGitSnapshot.currentBranch === 'main'
-                    ? tr('主稿', 'Main')
-                    : effectiveGitSnapshot.currentBranch
-                } (${effectiveGitSnapshot.commits.length})`
-              : tr('版本', 'Versions')}
+        {effectiveGitSnapshot?.initialized && effectiveGitSnapshot.commits.length > 0 && (
+          <span
+            className="text-[10px] font-mono-code leading-none"
+            style={{ color: gitDrawerOpen ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+          >
+            {effectiveGitSnapshot.commits.length}
           </span>
         )}
         {effectiveGitSnapshot?.isDirty && (
@@ -4188,6 +4713,7 @@ export const WritingView: React.FC = () => {
             typewriterMode={settings.writingTypewriterMode}
             autoIndent={settings.writingAutoIndent}
             showStatusBar={settings.writingShowStatusBar}
+            showEntityUnderlines={settings.writingHighlightEntities}
             onChange={updateSettings}
             onChangePrompterFontSize={(size) =>
               updateSettings({ writingPrompterFontSize: size })
@@ -4195,42 +4721,39 @@ export const WritingView: React.FC = () => {
             onToggleShowStatusBar={(v) =>
               updateSettings({ writingShowStatusBar: v })
             }
+            onToggleEntityUnderlines={(v) =>
+              updateSettings({ writingHighlightEntities: v })
+            }
             onClose={() => setAaMenuOpen(false)}
             tr={tr}
           />
         )}
       </div>
 
-      {/* Obsidian native open OR Web download .md */}
+      {/* Obsidian native open OR Web download .md (icon-only) */}
       {bridge.openInNativePane ? (
         <button
           type="button"
           onClick={() => {
             void handleOpenInNativePane();
           }}
-          className={`inline-flex items-center justify-center gap-1 ${
-            isCompactToolbar ? 'p-1.5' : 'px-2 py-1'
-          } rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap`}
+          className="inline-flex items-center justify-center p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
           style={{ color: 'var(--text-muted)' }}
           title={tr('原生打开：在 Obsidian 原生分屏中打开该 Markdown 文件', 'Open in native Obsidian pane')}
           aria-label={tr('原生打开', 'Open native')}
         >
           <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-          {!isCompactToolbar && <span>{tr('原生打开', 'Open native')}</span>}
         </button>
       ) : (
         <button
           type="button"
           onClick={handleDownloadMarkdown}
-          className={`inline-flex items-center justify-center gap-1 ${
-            isCompactToolbar ? 'p-1.5' : 'px-2 py-1'
-          } rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap`}
+          className="inline-flex items-center justify-center p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
           style={{ color: 'var(--text-muted)' }}
           title={tr('下载 .md：导出本章正文为 Markdown 文件', 'Download chapter as .md')}
           aria-label={tr('下载 .md', 'Download .md')}
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          {!isCompactToolbar && <span>{tr('下载 .md', 'Download .md')}</span>}
         </button>
       )}
 
@@ -4289,6 +4812,14 @@ export const WritingView: React.FC = () => {
             onSetInspector={setInspector}
             onJumpToChapters={handleJumpToChaptersDocked}
             onClose={handleCloseDockedSidebar}
+            prevChapterTail={prevChapterTail}
+            priorSearch={priorSearch}
+            onClearPriorSearch={handleClearPriorSearch}
+            onSearchPriorMentions={handleSearchPriorMentions}
+            onUpdatePlotCard={handleUpdatePlotCardInPrompter}
+            onAttachPlotToChapter={handleAttachPlotToChapter}
+            onCreatePlotInChapter={handleCreatePlotInChapter}
+            onCopyChapterBrief={handleCopyChapterBrief}
             fontSize={settings.writingPrompterFontSize}
           />
         </div>
@@ -4807,6 +5338,12 @@ export const WritingView: React.FC = () => {
             onSaveSelectionToInspiration={handleSaveSelectionToInspiration}
             onCutSelectionToInspiration={handleCutSelectionToInspiration}
             onInspectMatchedEntity={handleInspectMatchedEntity}
+            onQuickCaptureCharacter={handleQuickCaptureCharacter}
+            onQuickCaptureWorld={handleQuickCaptureWorld}
+            onQuickCaptureForeshadowing={handleQuickCaptureForeshadowing}
+            onQuickCaptureStateChange={handleQuickCaptureStateChange}
+            onSearchPriorMentions={handleSearchPriorMentions}
+            highlightEntities={settings.writingHighlightEntities}
           />
         </div>
 
@@ -4859,6 +5396,14 @@ export const WritingView: React.FC = () => {
               onSetInspector={setInspector}
               onJumpToChapters={handleJumpToChaptersDrawer}
               onClose={handleCloseDrawerSidebar}
+              prevChapterTail={prevChapterTail}
+              priorSearch={priorSearch}
+              onClearPriorSearch={handleClearPriorSearch}
+              onSearchPriorMentions={handleSearchPriorMentions}
+              onUpdatePlotCard={handleUpdatePlotCardInPrompter}
+              onAttachPlotToChapter={handleAttachPlotToChapter}
+              onCreatePlotInChapter={handleCreatePlotInChapter}
+              onCopyChapterBrief={handleCopyChapterBrief}
               fontSize={settings.writingPrompterFontSize}
             />
           </div>
@@ -4911,6 +5456,305 @@ export const WritingView: React.FC = () => {
         onClose={() => setSensitiveModalOpen(false)}
         onSave={handleSaveSensitiveBank}
       />
+
+      {/* Quick 1-Second State Change Capture Modal */}
+      {stateCaptureDraft && (() => {
+        const chapterScenes = activeChapter.sceneIds
+          .map((sid) => data.plotCards.find((p) => p.id === sid))
+          .filter((p): p is NonNullable<typeof p> => Boolean(p));
+        const quickCats =
+          stateCaptureDraft.targetKind === 'world'
+            ? locale === 'en'
+              ? ['Status', 'Owner', 'Ability', 'Faction', 'Rule', 'Damaged']
+              : ['状态', '归属', '能力', '势力格局', '规则揭露', '损毁']
+            : locale === 'en'
+              ? ['Realm', 'Item', 'Injury', 'Bond', 'Secret']
+              : ['境界', '持有物', '伤势', '关系', '秘密'];
+
+        const orderedWorlds = [
+          ...data.worldEntries.filter((w) => priorityWorldIds.has(w.id)),
+          ...data.worldEntries.filter((w) => !priorityWorldIds.has(w.id)),
+        ];
+        const orderedChars = [
+          ...data.characters.filter((c) => priorityCharacterIds.has(c.id)),
+          ...data.characters.filter((c) => !priorityCharacterIds.has(c.id)),
+        ];
+
+        const hasScene = Boolean(stateCaptureDraft.sceneId);
+        const canSubmit =
+          Boolean(stateCaptureDraft.detail.trim()) &&
+          Boolean(stateCaptureDraft.entityId);
+
+        return (
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/30 backdrop-blur-[1px]"
+            onClick={closeStateCaptureDraft}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={tr('快速记入状态变动', 'Quick log state change')}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeStateCaptureDraft();
+                }
+              }}
+              className="paper-elevated w-full max-w-md rounded-2xl border overflow-hidden"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div
+                className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
+                style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Activity className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
+                  <span>{tr('1 秒记状态变动', 'Quick state change')}</span>
+                </div>
+                <div
+                  className="inline-flex rounded-lg p-0.5 text-[11px]"
+                  style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextEntity =
+                        orderedWorlds[0]?.id ?? '';
+                      setStateCaptureDraft((prev) =>
+                        prev
+                          ? { ...prev, targetKind: 'world', entityId: nextEntity }
+                          : null
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium cursor-pointer transition"
+                    style={
+                      stateCaptureDraft.targetKind === 'world'
+                        ? {
+                            background: 'var(--bg-elevated)',
+                            color: 'var(--accent-amber)',
+                            boxShadow: 'var(--shadow-card)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    {tr('设定词条', 'Lore')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextEntity =
+                        orderedChars[0]?.id ?? '';
+                      setStateCaptureDraft((prev) =>
+                        prev
+                          ? { ...prev, targetKind: 'character', entityId: nextEntity }
+                          : null
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium cursor-pointer transition"
+                    style={
+                      stateCaptureDraft.targetKind === 'character'
+                        ? {
+                            background: 'var(--bg-elevated)',
+                            color: 'var(--accent-indigo)',
+                            boxShadow: 'var(--shadow-card)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    <Users className="w-3 h-3" />
+                    {tr('人物', 'Cast')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 space-y-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <select
+                    value={stateCaptureDraft.entityId}
+                    onChange={(e) =>
+                      setStateCaptureDraft((prev) =>
+                        prev ? { ...prev, entityId: e.target.value } : null
+                      )
+                    }
+                    className="sm:col-span-7 px-2.5 py-1.5 rounded-lg outline-none"
+                    style={{
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-ink)',
+                    }}
+                  >
+                    {stateCaptureDraft.targetKind === 'world' ? (
+                      orderedWorlds.length === 0 ? (
+                        <option value="">{tr('暂无设定词条', 'No lore entries')}</option>
+                      ) : (
+                        orderedWorlds.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.category ? `${w.title}（${w.category}）` : w.title}
+                          </option>
+                        ))
+                      )
+                    ) : orderedChars.length === 0 ? (
+                      <option value="">{tr('暂无人物', 'No characters')}</option>
+                    ) : (
+                      orderedChars.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <input
+                    value={stateCaptureDraft.category}
+                    onChange={(e) =>
+                      setStateCaptureDraft((prev) =>
+                        prev ? { ...prev, category: e.target.value } : null
+                      )
+                    }
+                    placeholder={tr('类别（如 状态）', 'Category')}
+                    className="sm:col-span-5 px-2.5 py-1.5 rounded-lg outline-none"
+                    style={{
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-ink)',
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {quickCats.map((cat) => {
+                    const active = stateCaptureDraft.category === cat;
+                    const isWorld = stateCaptureDraft.targetKind === 'world';
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() =>
+                          setStateCaptureDraft((prev) =>
+                            prev ? { ...prev, category: cat } : null
+                          )
+                        }
+                        className="px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition"
+                        style={
+                          active
+                            ? {
+                                background: isWorld
+                                  ? 'var(--accent-amber-soft)'
+                                  : 'var(--accent-indigo-soft)',
+                                color: isWorld
+                                  ? 'var(--accent-amber)'
+                                  : 'var(--accent-indigo)',
+                                fontWeight: 600,
+                              }
+                            : {
+                                background: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }
+                        }
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <input
+                  autoFocus
+                  value={stateCaptureDraft.detail}
+                  onChange={(e) =>
+                    setStateCaptureDraft((prev) =>
+                      prev ? { ...prev, detail: e.target.value } : null
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter' && canSubmit) {
+                      e.preventDefault();
+                      commitStateCaptureDraft(!hasScene);
+                    }
+                  }}
+                  placeholder={tr('简述这一刻发生了什么变化…', 'Describe what changed…')}
+                  className="w-full px-3 py-2 rounded-lg outline-none"
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-input)',
+                    color: 'var(--text-ink)',
+                  }}
+                />
+
+                {chapterScenes.length > 1 && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                      {tr('挂入情节：', 'Plot:')}
+                    </span>
+                    <select
+                      value={stateCaptureDraft.sceneId}
+                      onChange={(e) =>
+                        setStateCaptureDraft((prev) =>
+                          prev ? { ...prev, sceneId: e.target.value } : null
+                        )
+                      }
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] outline-none"
+                      style={{
+                        background: 'var(--bg-input)',
+                        border: '1px solid var(--border-input)',
+                        color: 'var(--text-ink)',
+                      }}
+                    >
+                      {chapterScenes.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {!hasScene && (
+                  <p className="text-[11px]" style={{ color: 'var(--accent-amber)' }}>
+                    {tr(
+                      '本章暂无挂入情节，确认后将自动为本章新建情节并记录此变动。',
+                      'This chapter has no plot yet — confirming will create one and attach this change.'
+                    )}
+                  </p>
+                )}
+              </div>
+
+              <div
+                className="px-4 py-2.5 border-t flex items-center justify-end gap-2"
+                style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+              >
+                <button
+                  type="button"
+                  onClick={closeStateCaptureDraft}
+                  className="px-3 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {tr('取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canSubmit}
+                  onClick={() => commitStateCaptureDraft(!hasScene)}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-40 transition hover:opacity-90"
+                  style={{
+                    background:
+                      stateCaptureDraft.targetKind === 'world'
+                        ? 'var(--accent-amber)'
+                        : 'var(--accent-indigo)',
+                  }}
+                >
+                  {hasScene
+                    ? tr('记入变动', 'Save change')
+                    : tr('新建情节并记入', 'Create plot & save')}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

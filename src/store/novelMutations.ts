@@ -18,6 +18,7 @@ import type {
   TimelineAct,
   TimelineTrack,
   WorldEntry,
+  WorldStateChange,
 } from '../types/novel';
 
 // Custom axis labels (horizontal columns & vertical rows)
@@ -79,6 +80,9 @@ export function mutateDeleteAct(d: NovelData, id: string): NovelData {
     ...d,
     acts: remaining,
     plotCards: d.plotCards.map((c) => (c.actId === id ? { ...c, actId: fallbackActId } : c)),
+    chapters: (d.chapters ?? []).map((ch) =>
+      ch.actId === id ? { ...ch, actId: undefined } : ch
+    ),
   };
 }
 
@@ -154,7 +158,7 @@ export function createPlotCardEntity(current: NovelData, partial?: Partial<PlotC
 
   const card: PlotCard = {
     id: makeId('plot'),
-    title: partial?.title ?? '新场景',
+    title: partial?.title ?? '新情节',
     summary: partial?.summary ?? '',
     beats: partial?.beats ?? [],
     notes: partial?.notes ?? '',
@@ -167,6 +171,7 @@ export function createPlotCardEntity(current: NovelData, partial?: Partial<PlotC
     worldIds: partial?.worldIds ?? [],
     tags: partial?.tags ?? [],
     stateChanges: partial?.stateChanges ?? [],
+    ...(partial?.worldStateChanges ? { worldStateChanges: partial.worldStateChanges } : {}),
     images: partial?.images ?? [],
     links: partial?.links ?? [],
     position: partial?.position ?? defaultPos,
@@ -174,6 +179,7 @@ export function createPlotCardEntity(current: NovelData, partial?: Partial<PlotC
   if (partial?.tension !== undefined) card.tension = partial.tension;
   if (partial?.linkedNotePath !== undefined) card.linkedNotePath = partial.linkedNotePath;
   if (partial?.isOffscreen) card.isOffscreen = true;
+  if (partial?.parentId?.trim()) card.parentId = partial.parentId.trim();
   return card;
 }
 
@@ -205,8 +211,19 @@ function cleanupSingletonVariantGroup(cards: PlotCard[], groupId?: string): Plot
 
 export function mutateDeletePlotCard(d: NovelData, id: string): NovelData {
   const target = d.plotCards.find((c) => c.id === id);
+  const promotedParentId = target?.parentId?.trim() || undefined;
   const remainingCards = cleanupSingletonVariantGroup(
-    d.plotCards.filter((c) => c.id !== id),
+    d.plotCards
+      .filter((c) => c.id !== id)
+      .map((c) => {
+        if (c.parentId !== id) return c;
+        if (promotedParentId && promotedParentId !== c.id) {
+          return { ...c, parentId: promotedParentId };
+        }
+        const next = { ...c };
+        delete next.parentId;
+        return next;
+      }),
     target?.variantGroupId
   );
   return {
@@ -274,6 +291,14 @@ export function mutateCreateSceneVariant(
       ...sc,
       id: makeId('sc'),
     })),
+    ...(source.worldStateChanges && source.worldStateChanges.length > 0
+      ? {
+          worldStateChanges: source.worldStateChanges.map((wsc) => ({
+            ...wsc,
+            id: makeId('wsc'),
+          })),
+        }
+      : {}),
     images: [...(source.images ?? [])],
     links: (source.links ?? []).map((lk) => ({
       ...lk,
@@ -282,6 +307,7 @@ export function mutateCreateSceneVariant(
     variantGroupId: groupId,
     variantLabel,
     ...(source.isOffscreen ? { isOffscreen: true } : {}),
+    ...(source.parentId ? { parentId: source.parentId } : {}),
     position: {
       x: (source.position?.x ?? 100) + 46,
       y: (source.position?.y ?? 100) + 40,
@@ -641,6 +667,14 @@ export function mutateForkAndUpdateSceneInChapter(
       ...sc,
       id: makeId('sc'),
     })),
+    ...(source.worldStateChanges && source.worldStateChanges.length > 0
+      ? {
+          worldStateChanges: source.worldStateChanges.map((wsc) => ({
+            ...wsc,
+            id: makeId('wsc'),
+          })),
+        }
+      : {}),
     images: [...(source.images ?? [])],
     links: (source.links ?? []).map((lk) => ({
       ...lk,
@@ -922,6 +956,9 @@ export function mutateDeleteWorldEntry(d: NovelData, id: string): NovelData {
     plotCards: d.plotCards.map((p) => ({
       ...p,
       worldIds: p.worldIds.filter((wid) => wid !== id),
+      ...(p.worldStateChanges
+        ? { worldStateChanges: p.worldStateChanges.filter((c) => c.worldId !== id) }
+        : {}),
     })),
   };
 }
@@ -1092,6 +1129,73 @@ export function mutateDeleteSceneStateChange(
   };
 }
 
+// Scene World State Changes
+export function mutateAddSceneWorldStateChange(
+  d: NovelData,
+  sceneId: string,
+  worldId: string,
+  category: string,
+  detail: string
+): NovelData {
+  const change: WorldStateChange = {
+    id: makeId('wsc'),
+    worldId,
+    category: category.trim() || '状态',
+    detail: detail.trim(),
+  };
+  return {
+    ...d,
+    plotCards: d.plotCards.map((p) => {
+      if (p.id !== sceneId) return p;
+      const hasWorld = p.worldIds.includes(worldId);
+      return {
+        ...p,
+        worldIds: hasWorld ? p.worldIds : [...p.worldIds, worldId],
+        worldStateChanges: [...(p.worldStateChanges ?? []), change],
+      };
+    }),
+  };
+}
+
+export function mutateUpdateSceneWorldStateChange(
+  d: NovelData,
+  sceneId: string,
+  changeId: string,
+  patch: Partial<WorldStateChange>
+): NovelData {
+  return {
+    ...d,
+    plotCards: d.plotCards.map((p) =>
+      p.id === sceneId
+        ? {
+            ...p,
+            worldStateChanges: (p.worldStateChanges ?? []).map((c) =>
+              c.id === changeId ? { ...c, ...patch } : c
+            ),
+          }
+        : p
+    ),
+  };
+}
+
+export function mutateDeleteSceneWorldStateChange(
+  d: NovelData,
+  sceneId: string,
+  changeId: string
+): NovelData {
+  return {
+    ...d,
+    plotCards: d.plotCards.map((p) =>
+      p.id === sceneId
+        ? {
+            ...p,
+            worldStateChanges: (p.worldStateChanges ?? []).filter((c) => c.id !== changeId),
+          }
+        : p
+    ),
+  };
+}
+
 // Canvas Frames
 export function createCanvasFrameEntity(
   current: NovelData,
@@ -1164,6 +1268,7 @@ export function mutateRadiatePlotCard(
     title: options.title ?? defaultTitle,
     status: 'idea',
     ...(source.isOffscreen ? { isOffscreen: true } : {}),
+    ...(source.parentId ? { parentId: source.parentId } : {}),
     position: options.position,
   });
 
@@ -1207,11 +1312,15 @@ export function mutateInsertBridgeCardOnEdge(
     y: Math.max(24, Math.round((src.position.y + dst.position.y) / 2)),
   };
 
+  const sharedParentId =
+    src.parentId && src.parentId === dst.parentId ? src.parentId : undefined;
+
   const card = createPlotCardEntity(d, {
     actId,
     trackId,
     title: options?.title ?? '过渡情节',
     status: 'idea',
+    ...(sharedParentId ? { parentId: sharedParentId } : {}),
     position: pos,
   });
 
@@ -1249,5 +1358,91 @@ export function mutateInsertBridgeCardOnEdge(
     },
     card,
     edges: [edge1, edge2],
+  };
+}
+
+/**
+ * 在指定父情节下创建子情节，默认继承父节点的卷/线/幕后属性并整齐排布在子画布中。
+ */
+export function mutateAddChildPlotCard(
+  d: NovelData,
+  parentId: string,
+  partial?: Partial<PlotCard>
+): { data: NovelData; card: PlotCard | null } {
+  const parent = d.plotCards.find((c) => c.id === parentId);
+  if (!parent) return { data: d, card: null };
+
+  const siblings = d.plotCards.filter((c) => c.parentId === parentId);
+  const idx = siblings.length;
+  const defaultChildPos = {
+    x: 80 + (idx % 3) * 300,
+    y: 100 + Math.floor(idx / 3) * 210,
+  };
+
+  const card = createPlotCardEntity(d, {
+    actId: partial?.actId !== undefined ? partial.actId : parent.actId,
+    trackId: partial?.trackId !== undefined ? partial.trackId : parent.trackId,
+    title: partial?.title ?? '新子情节',
+    status: partial?.status ?? 'idea',
+    order: partial?.order ?? idx,
+    parentId,
+    ...(partial?.isOffscreen !== undefined
+      ? partial.isOffscreen
+        ? { isOffscreen: true }
+        : {}
+      : parent.isOffscreen
+        ? { isOffscreen: true }
+        : {}),
+    position: partial?.position ?? defaultChildPos,
+  });
+
+  return {
+    data: {
+      ...d,
+      plotCards: [...d.plotCards, card],
+    },
+    card,
+  };
+}
+
+/**
+ * 调整情节的所属上级情节（自动拦截自引用与成环引用）。
+ */
+export function mutateReparentPlotCard(
+  d: NovelData,
+  cardId: string,
+  nextParentId: string | null
+): NovelData {
+  const trimmed = nextParentId?.trim() || null;
+  if (trimmed === cardId) return d;
+
+  const byId = new Map(d.plotCards.map((c) => [c.id, c]));
+  const target = byId.get(cardId);
+  if (!target) return d;
+
+  if (trimmed) {
+    if (!byId.has(trimmed)) return d;
+    // Walk ancestors of candidate parent to block cycles
+    let cur: PlotCard | undefined = byId.get(trimmed);
+    const seen = new Set<string>();
+    while (cur) {
+      if (cur.id === cardId || seen.has(cur.id)) return d;
+      seen.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+  }
+
+  const currentParentId = target.parentId?.trim() || null;
+  if (currentParentId === trimmed) return d;
+
+  return {
+    ...d,
+    plotCards: d.plotCards.map((c) => {
+      if (c.id !== cardId) return c;
+      if (trimmed) return { ...c, parentId: trimmed };
+      const next = { ...c };
+      delete next.parentId;
+      return next;
+    }),
   };
 }

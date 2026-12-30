@@ -1,9 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   BookMarked,
   Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   CopyPlus,
   FilePenLine,
@@ -12,6 +16,7 @@ import {
   Layers,
   PenLine,
   Plus,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,9 +35,11 @@ import type {
   TimelineAct,
   TimelineTrack,
 } from '../../types/novel';
+import { ActFilterDropdown } from '../ActFilterDropdown';
 import { useConfirm } from '../ConfirmDialog';
 import { useContextMenu } from '../ContextMenu';
 import { MentionRichText } from '../MentionField';
+import { ActManagerPopover } from './ActManagerPopover';
 
 export type ChapterDragPayload =
   | { kind: 'pool-scene'; sceneId: string }
@@ -140,6 +147,44 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
   const hasObsidianHost = Boolean(getObsidianHost());
   const [visibleCount, setVisibleCount] = useState(CHAPTER_PAGE_SIZE);
   const [actFilter, setActFilter] = useState<string>(ACT_FILTER_ALL);
+  const [expandedChapterIds, setExpandedChapterIds] = useState<Set<string>>(() => new Set());
+  const [actMgrOpen, setActMgrOpen] = useState(false);
+  const actMgrRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!actMgrOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (actMgrRef.current && !actMgrRef.current.contains(e.target as Node)) {
+        setActMgrOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActMgrOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [actMgrOpen]);
+
+  const toggleChapterExpanded = useCallback((chapterId: string) => {
+    setExpandedChapterIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+  }, []);
+
+  const expandAllChapters = useCallback(() => {
+    setExpandedChapterIds(new Set(chapters.map((c) => c.id)));
+  }, [chapters]);
+
+  const collapseAllChapters = useCallback(() => {
+    setExpandedChapterIds(new Set());
+  }, []);
 
   const novelData = data ?? repo?.data ?? null;
 
@@ -263,11 +308,11 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
       title: tr('删除章节', 'Delete chapter'),
       message: detailedMsg
         ? tr(
-            `确定删除章节「${chap.title}」？（里面的场景不会丢失，仍保留在场景库及其他章节）`,
+            `确定删除章节「${chap.title}」？（里面的情节不会丢失，仍保留在情节库及其他章节）`,
             `Delete chapter "${chap.title}"? (Scenes remain in the scene pool and other chapters.)`
           )
         : tr(
-            `确定删除章节「${chap.title}」吗？（场景不会被删除）`,
+            `确定删除章节「${chap.title}」吗？（情节不会被删除）`,
             `Delete chapter "${chap.title}"? (Scenes will not be deleted.)`
           ),
       confirmText: tr('删除', 'Delete'),
@@ -295,7 +340,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
           </p>
           <p className="text-xs mt-1 mb-4" style={{ color: 'var(--text-muted)' }}>
             {tr(
-              '点击「新建章节」，然后把左侧写好的场景拖进章节里组合成正文目录',
+              '点击「新建章节」，然后把左侧写好的情节拖进章节里组合成正文目录',
               'Click "New chapter", then drag scenes from the pool on the left to build your table of contents.'
             )}
           </p>
@@ -308,84 +353,76 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
           </button>
         </div>
       ) : (
-        <div className="max-w-4xl mx-auto space-y-4">
-          {/* Lightweight Act Filter Pill Bar */}
-          {sortedActs.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className="max-w-4xl mx-auto space-y-2">
+          {/* Single-Line Volume Filter & Management Bar + Expand/Collapse All */}
+          <div className="relative z-20 flex flex-wrap items-center gap-1.5 pb-1 overflow-visible">
+            {sortedActs.length > 0 && (
+              <ActFilterDropdown
+                acts={sortedActs}
+                value={actFilter}
+                onChange={setActFilter}
+                totalCount={chapters.length}
+                actCounts={actChapterCounts}
+                unassignedCount={unassignedActCount}
+                unassignedValue={ACT_FILTER_UNASSIGNED}
+                align="left"
+              />
+            )}
+
+            <div ref={actMgrRef} className="relative shrink-0">
               <button
                 type="button"
-                onClick={() => setActFilter(ACT_FILTER_ALL)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition"
-                style={{
-                  background:
-                    actFilter === ACT_FILTER_ALL ? 'var(--accent-indigo)' : 'var(--bg-surface)',
-                  color: actFilter === ACT_FILTER_ALL ? '#ffffff' : 'var(--text-muted)',
-                  border:
-                    actFilter === ACT_FILTER_ALL
-                      ? '1px solid var(--accent-indigo)'
-                      : '1px solid var(--border-ink)',
-                }}
+                onClick={() => setActMgrOpen((v) => !v)}
+                aria-expanded={actMgrOpen}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition whitespace-nowrap"
+                style={
+                  actMgrOpen
+                    ? {
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        color: 'var(--text-ink)',
+                      }
+                    : {
+                        background: 'var(--bg-surface)',
+                        border: '1px solid var(--border-ink)',
+                        color: 'var(--text-muted)',
+                      }
+                }
+                title={tr('新建、改名、排序或删除分卷', 'Create, rename, reorder, or delete volumes')}
               >
-                <span>{tr('全部', 'All')}</span>
-                <span className="font-mono-code text-[11px] opacity-80">{chapters.length}</span>
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>{tr('管理分卷', 'Volumes')}</span>
               </button>
-
-              {sortedActs.map((act) => {
-                const meta = actMetaMap.get(act.id);
-                const count = actChapterCounts.get(act.id) ?? 0;
-                const isSelected = actFilter === act.id;
-                return (
-                  <button
-                    key={act.id}
-                    type="button"
-                    onClick={() => setActFilter(act.id)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition max-w-full"
-                    style={{
-                      background: isSelected ? 'var(--accent-indigo)' : 'var(--bg-surface)',
-                      color: isSelected ? '#ffffff' : 'var(--text-muted)',
-                      border: isSelected
-                        ? '1px solid var(--accent-indigo)'
-                        : '1px solid var(--border-ink)',
-                    }}
-                    title={act.name}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        background: isSelected ? '#ffffff' : meta?.color ?? 'var(--accent-indigo)',
-                      }}
-                    />
-                    <span className="truncate max-w-[140px]">{act.name}</span>
-                    <span className="font-mono-code text-[11px] opacity-80 shrink-0">{count}</span>
-                  </button>
-                );
-              })}
-
-              {unassignedActCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActFilter(ACT_FILTER_UNASSIGNED)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition"
-                  style={{
-                    background:
-                      actFilter === ACT_FILTER_UNASSIGNED
-                        ? 'var(--accent-indigo)'
-                        : 'var(--bg-surface)',
-                    color: actFilter === ACT_FILTER_UNASSIGNED ? '#ffffff' : 'var(--text-muted)',
-                    border:
-                      actFilter === ACT_FILTER_UNASSIGNED
-                        ? '1px solid var(--accent-indigo)'
-                        : '1px solid var(--border-ink)',
-                  }}
-                >
-                  <span>{tr('未分卷', 'Unassigned')}</span>
-                  <span className="font-mono-code text-[11px] opacity-80">
-                    {unassignedActCount}
-                  </span>
-                </button>
+              {actMgrOpen && (
+                <div className="absolute left-0 top-full mt-1.5 z-50">
+                  <ActManagerPopover />
+                </div>
               )}
             </div>
-          )}
+
+            {chapters.length > 0 && (
+              <div className="ml-auto flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={expandAllChapters}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <ChevronsUpDown className="w-3 h-3" />
+                  <span>{tr('全部展开', 'Expand')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={collapseAllChapters}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <ChevronsDownUp className="w-3 h-3" />
+                  <span>{tr('全部收起', 'Collapse')}</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {displayedChapterEntries.length === 0 ? (
             <div
@@ -507,7 +544,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         },
                         { type: 'divider' },
                         {
-                          label: tr('删除章节（保留内部场景）', 'Delete chapter (keep scenes)'),
+                          label: tr('删除章节（保留内部情节）', 'Delete chapter (keep plots)'),
                           danger: true,
                           icon: <Trash2 className="w-3.5 h-3.5" />,
                           onClick: () => confirmDeleteChapter(chap, false),
@@ -561,8 +598,14 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         ? sceneDropIndicator.insertIndex
                         : scenes.length;
                     onDropScene(chap.id, insertIdx, e.ctrlKey || e.altKey || e.metaKey);
+                    setExpandedChapterIds((prev) => {
+                      if (prev.has(chap.id)) return prev;
+                      const next = new Set(prev);
+                      next.add(chap.id);
+                      return next;
+                    });
                   }}
-                  className="paper-surface rounded-xl p-4 transition-all space-y-3"
+                  className="group/chap paper-surface rounded-xl px-3 py-2 transition-all"
                   style={{
                     opacity: isBeingDraggedChap ? 0.55 : 1,
                     border: isSceneDropChapter
@@ -575,11 +618,15 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                       : 'var(--bg-surface)',
                   }}
                 >
-                  {/* Chapter Header */}
-                  <div className="flex flex-wrap items-center gap-2.5 justify-between">
-                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                  {/* Compact Chapter Header (click row to toggle expand/collapse) */}
+                  <div
+                    onClick={() => toggleChapterExpanded(chap.id)}
+                    className="flex items-center gap-2 justify-between cursor-pointer select-none min-w-0"
+                  >
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
                       <span
                         draggable
+                        onClick={(e) => e.stopPropagation()}
                         onDragStart={(e) => {
                           e.stopPropagation();
                           e.dataTransfer.effectAllowed = 'move';
@@ -591,23 +638,40 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         style={{ color: 'var(--text-faint)' }}
                         title={tr('拖动调整章节顺序', 'Drag to reorder chapter')}
                       >
-                        <GripVertical className="w-4 h-4" />
+                        <GripVertical className="w-3.5 h-3.5" />
                       </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleChapterExpanded(chap.id);
+                        }}
+                        className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label={expandedChapterIds.has(chap.id) ? tr('收起章节', 'Collapse chapter') : tr('展开章节', 'Expand chapter')}
+                      >
+                        {expandedChapterIds.has(chap.id) ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <BookMarked
-                        className="w-4 h-4 shrink-0"
+                        className="w-3.5 h-3.5 shrink-0"
                         style={{
                           color: isSelectedChap ? 'var(--accent-indigo)' : 'var(--text-muted)',
                         }}
                       />
                       <input
                         value={chap.title}
+                        onClick={(e) => e.stopPropagation()}
                         onChange={(e) => onUpdateChapter(chap.id, { title: e.target.value })}
-                        className="font-serif-editorial font-semibold text-base bg-transparent outline-none flex-1 border-b border-transparent focus:border-[var(--border-strong)]"
+                        className="font-serif-editorial font-semibold text-sm bg-transparent outline-none min-w-[100px] max-w-[240px] border-b border-transparent focus:border-[var(--border-strong)] truncate"
                         style={{ color: 'var(--text-ink)' }}
                       />
                       {actMeta && (
                         <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] shrink-0 max-w-[130px]"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] shrink-0 max-w-[108px]"
                           style={{
                             background: 'var(--bg-subtle)',
                             color: 'var(--text-muted)',
@@ -616,7 +680,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                             chap.actId
                               ? tr(`归属卷：${actMeta.act.name}`, `Act: ${actMeta.act.name}`)
                               : tr(
-                                  `归属卷（由场景推导）：${actMeta.act.name}`,
+                                  `归属卷（由情节推导）：${actMeta.act.name}`,
                                   `Act (from scenes): ${actMeta.act.name}`
                                 )
                           }
@@ -625,19 +689,28 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                             className="w-1.5 h-1.5 rounded-full shrink-0"
                             style={{ background: actMeta.color }}
                           />
-                          <span className="truncate">{actMeta.act.name}</span>
+                          <span className="truncate">{actMeta.act.name.split('·')[0].trim()}</span>
+                        </span>
+                      )}
+                      {!expandedChapterIds.has(chap.id) && scenes.length > 0 && (
+                        <span
+                          className="hidden lg:inline truncate text-[11px] min-w-0 flex-1"
+                          style={{ color: 'var(--text-faint)' }}
+                          title={scenes.map((s) => s.title).join(' · ')}
+                        >
+                          {scenes.map((s) => s.title).join(' · ')}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                       <span
-                        className="text-[11px] font-mono-code mr-1"
+                        className="text-[10.5px] font-mono-code mr-0.5 whitespace-nowrap"
                         style={{ color: 'var(--text-faint)' }}
                       >
                         {tr(
                           `${scenes.length} 场${chapWords > 0 ? ` · ${chapWords} 字` : ''}`,
-                          `${scenes.length} scenes${chapWords > 0 ? ` · ${chapWords} chars` : ''}`
+                          `${scenes.length}p${chapWords > 0 ? ` · ${chapWords}c` : ''}`
                         )}
                       </span>
 
@@ -647,50 +720,42 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                           e.stopPropagation();
                           onOpenInWriter(chap.id);
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition hover:opacity-90 shadow-xs text-white"
+                        className="px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 cursor-pointer transition hover:opacity-90 text-white whitespace-nowrap"
                         style={{
                           background: 'var(--accent-indigo)',
                         }}
                         title={tr(
-                          '在插件内置写作工作台打开本章正文，边看提词边码字',
-                          'Open this chapter in the built-in Manuscript studio to write prose'
+                          '在写作工作台打开本章正文',
+                          'Open this chapter in Writer'
                         )}
                       >
                         <PenLine className="w-3 h-3" />
-                        {chap.linkedNotePath
-                          ? tr('打开正文', 'Open prose')
-                          : tr('写正文', 'Write prose')}
+                        <span>{tr('写正文', 'Write')}</span>
                       </button>
 
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           void onCopyChapterBrief(chap);
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer transition"
+                        className="p-1 rounded-md cursor-pointer transition opacity-55 group-hover/chap:opacity-100 hover:bg-[var(--bg-hover)]"
                         style={{
-                          background:
-                            copiedChapId === chap.id
-                              ? 'var(--accent-sage-soft)'
-                              : 'var(--accent-indigo-soft)',
                           color:
                             copiedChapId === chap.id
                               ? 'var(--accent-sage)'
-                              : 'var(--accent-indigo)',
+                              : 'var(--text-muted)',
                         }}
                         title={tr(
-                          '复制本章全部场景细纲、人物状态与伏笔提醒到剪贴板，方便去写作软件码字',
-                          'Copy full chapter scene outlines, character states, and foreshadowing reminders to clipboard'
+                          '复制整章简报（含情节细纲、人物状态与伏笔提醒）',
+                          'Copy full chapter brief'
                         )}
                       >
                         {copiedChapId === chap.id ? (
-                          <Check className="w-3 h-3" />
+                          <Check className="w-3.5 h-3.5" />
                         ) : (
-                          <Copy className="w-3 h-3" />
+                          <Copy className="w-3.5 h-3.5" />
                         )}
-                        {copiedChapId === chap.id
-                          ? tr('已复制细纲', 'Brief copied')
-                          : tr('复制整章细纲', 'Copy brief')}
                       </button>
 
                       <select
@@ -698,7 +763,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         onChange={(e) =>
                           onUpdateChapter(chap.id, { status: e.target.value as PlotStatus })
                         }
-                        className={`px-2 py-0.5 rounded text-[11px] font-medium outline-none cursor-pointer ${statusMeta.badgeClass} ${
+                        className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium outline-none cursor-pointer ${statusMeta.badgeClass} ${
                           chap.status === 'cut' ? 'line-through' : ''
                         }`}
                       >
@@ -709,45 +774,52 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         ))}
                       </select>
 
-                      {chapIdx > 0 && (
+                      <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover/chap:opacity-100 transition">
+                        {chapIdx > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveChapter(chap.id, -1);
+                            }}
+                            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                            title={tr('章序上移', 'Move chapter up')}
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                        )}
+                        {chapIdx < chapters.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveChapter(chap.id, 1);
+                            }}
+                            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                            title={tr('章序下移', 'Move chapter down')}
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        )}
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onMoveChapter(chap.id, -1);
+                            confirmDeleteChapter(chap, true);
                           }}
-                          className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                          title={tr('章序上移', 'Move chapter up')}
+                          className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
+                          title={tr('删除章节（情节保留）', 'Delete chapter (keep plots)')}
                         >
-                          <ArrowUp className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         </button>
-                      )}
-                      {chapIdx < chapters.length - 1 && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onMoveChapter(chap.id, 1);
-                          }}
-                          className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                          title={tr('章序下移', 'Move chapter down')}
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          confirmDeleteChapter(chap, true);
-                        }}
-                        className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
-                        title={tr('删除章节（场景保留）', 'Delete chapter (keep scenes)')}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Composed Scenes inside this Chapter */}
-                  <div className="space-y-2">
+                  {/* Expanded Body: Composed Plots & Note */}
+                  {expandedChapterIds.has(chap.id) && (
+                  <div className="space-y-1.5 pt-2 mt-2 border-t" style={{ borderColor: 'var(--border-ink)' }}>
+                  <div className="space-y-1.5">
                     {scenes.length === 0 ? (
                       <div
                         className="py-4 px-3 rounded-lg border border-dashed text-center text-xs"
@@ -757,7 +829,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                         }}
                       >
                         {tr(
-                          '将左侧场景或其他章节中的场景拖拽到此处，组成本章内容',
+                          '将左侧情节或其他章节中的情节拖拽到此处，组成本章内容',
                           'Drag scenes from the left pool or another chapter here'
                         )}
                       </div>
@@ -856,7 +928,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                   e,
                                   [
                                     {
-                                      label: tr('打开场景工作台编辑', 'Edit in scene workbench'),
+                                      label: tr('打开情节工作台编辑', 'Edit in plot workbench'),
                                       icon: <FilePenLine className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
                                       onClick: () => onInspectScene(sc.id),
                                     },
@@ -907,10 +979,10 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       onClick: () => onRemoveSceneFromChapter(sc.id, chap.id),
                                     },
                                   ],
-                                  tr(`场景：${sc.title}`, `Scene: ${sc.title}`)
+                                  tr(`情节：${sc.title}`, `Plot: ${sc.title}`)
                                 );
                               }}
-                              className="rounded-lg px-3 py-2.5 flex items-start gap-2 group/sc cursor-grab active:cursor-grabbing transition-opacity"
+                              className="rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 group/sc cursor-grab active:cursor-grabbing transition-opacity"
                               style={{
                                 opacity: isBeingDraggedScene ? 0.45 : 1,
                                 background: 'var(--bg-elevated)',
@@ -957,7 +1029,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                         color: 'var(--accent-indigo)',
                                       }}
                                       title={tr(
-                                        `同一场景同时出现在：${linkedChaps.map((c) => c.title).join('、')}`,
+                                        `同一情节同时出现在：${linkedChaps.map((c) => c.title).join('、')}`,
                                         `Same scene appears in: ${linkedChaps.map((c) => c.title).join(', ')}`
                                       )}
                                     >
@@ -980,7 +1052,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                         color: 'var(--accent-amber)',
                                       }}
                                       title={tr(
-                                        `平行场景（共 ${variantMembers.length} 版：${variantMembers
+                                        `平行情节（共 ${variantMembers.length} 版：${variantMembers
                                           .map((m) => m.variantLabel || m.title)
                                           .join(' / ')}）· 点击平行对比`,
                                         `Parallel versions (${variantMembers.length}) · Click to compare`
@@ -1010,7 +1082,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                 </div>
                                 {sc.summary && (
                                   <div
-                                    className="text-xs mt-1 line-clamp-2"
+                                    className="text-[11px] mt-0.5 line-clamp-1"
                                     style={{ color: 'var(--text-muted)' }}
                                   >
                                     <MentionRichText text={sc.summary} />
@@ -1041,7 +1113,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       onReorderSceneInChapter(chap.id, sc.id, -1);
                                     }}
                                     className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                                    title={tr('场景上移', 'Move scene up')}
+                                    title={tr('情节上移', 'Move plot up')}
                                   >
                                     <ArrowUp className="w-3 h-3" />
                                   </button>
@@ -1053,7 +1125,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                       onReorderSceneInChapter(chap.id, sc.id, 1);
                                     }}
                                     className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                                    title={tr('场景下移', 'Move scene down')}
+                                    title={tr('情节下移', 'Move plot down')}
                                   >
                                     <ArrowDown className="w-3 h-3" />
                                   </button>
@@ -1065,7 +1137,7 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                                   }}
                                   className="p-1 rounded hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] cursor-pointer"
                                   title={tr(
-                                    '仅从本章移出（保留场景及在其他章节中的编排）',
+                                    '仅从本章移出（保留情节及在其他章节中的编排）',
                                     'Remove from this chapter only'
                                   )}
                                 >
@@ -1094,13 +1166,15 @@ export const ChapterListSidebar: React.FC<ChapterListSidebarProps> = ({
                       '备注（记一下本章节奏、章末卡点或修改想法…）',
                       'Notes (pacing, cliffhanger, or revision ideas…)'
                     )}
-                    className="w-full px-3 py-1.5 rounded-lg text-xs outline-none"
+                    className="w-full px-2.5 py-1 rounded-lg text-[11px] outline-none"
                     style={{
                       background: 'var(--bg-canvas)',
                       border: '1px solid var(--border-ink)',
                       color: 'var(--text-ink)',
                     }}
                   />
+                  </div>
+                  )}
                 </div>
 
                 {showChapDropAfter && (

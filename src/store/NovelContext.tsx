@@ -52,6 +52,7 @@ import {
   mutateAddRelation,
   mutateAddSceneStateChange,
   mutateAddSceneToChapter,
+  mutateAddSceneWorldStateChange,
   mutateAddTrack,
   mutateAddWorldEntry,
   mutateAssignSceneToChapter,
@@ -65,6 +66,7 @@ import {
   mutateDeletePlotEdge,
   mutateDeleteRelation,
   mutateDeleteSceneStateChange,
+  mutateDeleteSceneWorldStateChange,
   mutateDeleteTrack,
   mutateForkAndUpdateSceneInChapter,
   mutateLinkSceneAsVariant,
@@ -87,6 +89,7 @@ import {
   mutateUpdatePlotEdge,
   mutateUpdateRelation,
   mutateUpdateSceneStateChange,
+  mutateUpdateSceneWorldStateChange,
   mutateUpdateTrack,
   mutateUpdateWorldEntry,
 } from './novelMutations';
@@ -125,6 +128,7 @@ import type {
   TimelineTrack,
   VaultRecord,
   WorldEntry,
+  WorldStateChange,
 } from '../types/novel';
 import type {
   BookTrashRecord,
@@ -279,6 +283,20 @@ export interface NovelDataContextValue {
     patch: Partial<CharacterStateChange>
   ) => void;
   deleteSceneStateChange: (sceneId: string, changeId: string) => void;
+
+  // Scene world state changes
+  addSceneWorldStateChange: (
+    sceneId: string,
+    worldId: string,
+    category: string,
+    detail: string
+  ) => void;
+  updateSceneWorldStateChange: (
+    sceneId: string,
+    changeId: string,
+    patch: Partial<WorldStateChange>
+  ) => void;
+  deleteSceneWorldStateChange: (sceneId: string, changeId: string) => void;
 
   // Canvas frames
   addCanvasFrame: (partial?: Partial<CanvasFrame>) => CanvasFrame | null;
@@ -1742,6 +1760,28 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     [updateNovel]
   );
 
+  // Scene world state changes CRUD
+  const addSceneWorldStateChange = useCallback(
+    (sceneId: string, worldId: string, category: string, detail: string) => {
+      updateNovel((d) => mutateAddSceneWorldStateChange(d, sceneId, worldId, category, detail));
+    },
+    [updateNovel]
+  );
+
+  const updateSceneWorldStateChange = useCallback(
+    (sceneId: string, changeId: string, patch: Partial<WorldStateChange>) => {
+      updateNovel((d) => mutateUpdateSceneWorldStateChange(d, sceneId, changeId, patch));
+    },
+    [updateNovel]
+  );
+
+  const deleteSceneWorldStateChange = useCallback(
+    (sceneId: string, changeId: string) => {
+      updateNovel((d) => mutateDeleteSceneWorldStateChange(d, sceneId, changeId));
+    },
+    [updateNovel]
+  );
+
   // Canvas Frames CRUD
   const addCanvasFrame = useCallback(
     (partial?: Partial<CanvasFrame>): CanvasFrame | null => {
@@ -2629,6 +2669,9 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       addSceneStateChange,
       updateSceneStateChange,
       deleteSceneStateChange,
+      addSceneWorldStateChange,
+      updateSceneWorldStateChange,
+      deleteSceneWorldStateChange,
       addCanvasFrame,
       updateCanvasFrame,
       deleteCanvasFrame,
@@ -2730,6 +2773,9 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       addSceneStateChange,
       updateSceneStateChange,
       deleteSceneStateChange,
+      addSceneWorldStateChange,
+      updateSceneWorldStateChange,
+      deleteSceneWorldStateChange,
       addCanvasFrame,
       updateCanvasFrame,
       deleteCanvasFrame,

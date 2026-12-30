@@ -63,12 +63,12 @@ export const NAV_ITEMS: NavItemDef[] = [
   },
   {
     id: 'scenes',
-    label: '场景',
-    enLabel: 'Scenes',
-    shortZh: '场景',
-    shortEn: 'Scenes',
-    desc: '核心工作区：列表 / 场景线 / 画布',
-    enDesc: 'Scene library, matrix timeline & freeform canvas',
+    label: '剧情',
+    enLabel: 'Plot',
+    shortZh: '剧情',
+    shortEn: 'Plot',
+    desc: '画布发散、高密度清单、进程图与伏笔管理',
+    enDesc: 'Canvas, compact list, Gantt progress & foreshadowing',
     shortcut: 'Ctrl+2',
     section: 'create',
     icon: Layers,
@@ -91,8 +91,8 @@ export const NAV_ITEMS: NavItemDef[] = [
     enLabel: 'Write',
     shortZh: '写作',
     shortEn: 'Write',
-    desc: '沉浸正文写作台与细纲提词器',
-    enDesc: 'Manuscript studio with chapter outline prompter',
+    desc: '排章节、对照简报与沉浸写正文',
+    enDesc: 'Assemble chapters, handoff briefs & manuscript studio',
     shortcut: 'Ctrl+4',
     section: 'create',
     icon: PenLine,
@@ -111,12 +111,12 @@ export const NAV_ITEMS: NavItemDef[] = [
   },
   {
     id: 'world',
-    label: '设定地图',
-    enLabel: 'Worldbuilding',
+    label: '设定与角色',
+    enLabel: 'Codex & Cast',
     shortZh: '设定',
-    shortEn: 'World',
-    desc: '百科图集与交互地图钉点',
-    enDesc: 'Wiki codex, galleries & interactive map pins',
+    shortEn: 'Codex',
+    desc: '角色档案、世界词条、关系网与交互地图',
+    enDesc: 'Characters, worldbuilding codex, relationship graph & maps',
     shortcut: 'Ctrl+6',
     section: 'world',
     icon: BookOpen,
@@ -191,10 +191,10 @@ export function getNavBadgeCount(id: ViewMode, counts: NavBadgeCounts): NavBadge
       return counts.characterCount > 0
         ? { text: String(counts.characterCount), tone: 'muted' }
         : null;
-    case 'world':
-      return counts.worldEntryCount > 0
-        ? { text: String(counts.worldEntryCount), tone: 'muted' }
-        : null;
+    case 'world': {
+      const total = counts.characterCount + counts.worldEntryCount;
+      return total > 0 ? { text: String(total), tone: 'muted' } : null;
+    }
     case 'foreshadowing':
       return counts.openForeCount > 0
         ? { text: String(counts.openForeCount), tone: 'vermilion' }

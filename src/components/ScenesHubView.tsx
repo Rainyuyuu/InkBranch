@@ -1,34 +1,52 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  BookMarked,
+  BarChart2,
   Check,
+  ChevronDown,
   Copy,
+  Eye,
+  EyeOff,
+  Filter,
   Flag,
   GitCompare,
-  Inbox,
   Layers,
   LayoutList,
-  Link2,
   Network,
   Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
+import { getPlotTreeIndex, isPlotCardEffectivelyCompleted } from '../lib/plotTree';
 import { formatSceneOutlineForWriting } from '../lib/storyAnalytics';
-import { PLOT_STATUS_LIST, PLOT_STATUS_MAP } from '../lib/storyConstants';
+import { isOffscreenPlotCard, PLOT_STATUS_LIST, PLOT_STATUS_MAP } from '../lib/storyConstants';
 import { buildVariantGroupMap } from '../lib/textDiff';
 import { useNovel } from '../store/NovelContext';
+import { mutateAddChildPlotCard } from '../store/novelMutations';
 import { useI18n } from '../store/SettingsContext';
-import type { PlotCard, PlotStatus, SceneSubView } from '../types/novel';
+import { useWorkbenchUI } from '../store/WorkbenchUIContext';
+import type { PlotCard, PlotStatus } from '../types/novel';
 import { useSceneContextMenu } from './ContextMenu';
-import { MentionRichText } from './MentionField';
-import { PlotCanvasView } from './PlotCanvasView';
+import { ForeshadowingView } from './ForeshadowingView';
+import { PlotCanvasView, type CompletedDisplayMode } from './PlotCanvasView';
 import { SceneHoverPreviewTrigger } from './scenes/SceneHoverPreviewCard';
-import { TimelineView } from './TimelineView';
+import { PlotGanttView } from './timeline/PlotGanttView';
+import { TrackManagerPopover } from './timeline/TrackManagerPopover';
 
 const SCENE_LIST_PAGE_SIZE = 80;
+
+function toPlainPreviewLine(raw: string): string {
+  return raw
+    .replace(/\[\[([^\]]+)\]\]/g, (_, inner: string) => {
+      const pipeIdx = inner.indexOf('|');
+      return pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : inner;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 const STATUS_DOT_COLOR: Record<PlotStatus, { color: string; strike?: boolean }> = {
   idea: { color: 'var(--accent-amber)' },
@@ -37,14 +55,20 @@ const STATUS_DOT_COLOR: Record<PlotStatus, { color: string; strike?: boolean }> 
   cut: { color: 'var(--text-faint)', strike: true },
 };
 
-const SceneLibraryList: React.FC = () => {
+const SceneLibraryList: React.FC<{
+  completedMode: CompletedDisplayMode;
+  onCycleCompletedMode: () => void;
+}> = ({ completedMode, onCycleCompletedMode }) => {
   const { isEn, tr } = useI18n();
-  const { repo, setInspector, addPlotCard, updatePlotCard, openVariantCompare, notify } = useNovel();
+  const { repo, setInspector, addPlotCard, openVariantCompare, notify } = useNovel();
   const openSceneMenu = useSceneContextMenu();
   const [search, setSearch] = useState('');
   const [assignFilter, setAssignFilter] = useState<'all' | 'unassigned' | 'assigned'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | PlotStatus>('all');
   const [charFilter, setCharFilter] = useState<string>('all');
+  const [trackFilter, setTrackFilter] = useState<string>('all');
+  const [trackMgrOpen, setTrackMgrOpen] = useState(false);
+  const trackMgrRef = useRef<HTMLDivElement | null>(null);
   const [foreOnly, setForeOnly] = useState(false);
   const [variantsOnly, setVariantsOnly] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -52,18 +76,36 @@ const SceneLibraryList: React.FC = () => {
 
   useEffect(() => {
     setVisibleCount(SCENE_LIST_PAGE_SIZE);
-  }, [search, assignFilter, statusFilter, charFilter, foreOnly, variantsOnly]);
+  }, [search, assignFilter, statusFilter, charFilter, trackFilter, foreOnly, variantsOnly]);
+
+  useEffect(() => {
+    if (!trackMgrOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (trackMgrRef.current && !trackMgrRef.current.contains(e.target as Node)) {
+        setTrackMgrOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTrackMgrOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [trackMgrOpen]);
 
   const data = repo?.data;
 
   const actMap = useMemo(() => new Map((data?.acts ?? []).map((a) => [a.id, a])), [data?.acts]);
   const actIdSet = useMemo(() => new Set((data?.acts ?? []).map((a) => a.id)), [data?.acts]);
-  const sortedActs = useMemo(
-    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
-    [data?.acts]
-  );
   const trackMap = useMemo(
     () => new Map((data?.tracks ?? []).map((t) => [t.id, t])),
+    [data?.tracks]
+  );
+  const sortedTracks = useMemo(
+    () => [...(data?.tracks ?? [])].sort((a, b) => a.order - b.order),
     [data?.tracks]
   );
   const trackIdSet = useMemo(() => new Set((data?.tracks ?? []).map((t) => t.id)), [data?.tracks]);
@@ -120,11 +162,15 @@ const SceneLibraryList: React.FC = () => {
     const q = search.trim().toLowerCase();
     return data.plotCards
       .filter((sc) => {
+        if (completedMode === 'hide' && isPlotCardEffectivelyCompleted(data, sc.id)) {
+          return false;
+        }
         const unass = isUnassigned(sc);
         if (assignFilter === 'unassigned' && !unass) return false;
         if (assignFilter === 'assigned' && unass) return false;
         if (statusFilter !== 'all' && sc.status !== statusFilter) return false;
         if (charFilter !== 'all' && !sc.characterIds.includes(charFilter)) return false;
+        if (trackFilter !== 'all' && sc.trackId !== trackFilter) return false;
         if (foreOnly && !(sceneForeCountMap.get(sc.id) ?? 0)) return false;
         if (variantsOnly && !(sc.variantGroupId && variantGroupMap.has(sc.variantGroupId))) {
           return false;
@@ -164,13 +210,17 @@ const SceneLibraryList: React.FC = () => {
     assignFilter,
     statusFilter,
     charFilter,
+    trackFilter,
     foreOnly,
     variantsOnly,
     variantGroupMap,
     sceneForeCountMap,
     actMap,
     isUnassigned,
+    completedMode,
   ]);
+
+  const treeIndex = useMemo(() => (data ? getPlotTreeIndex(data) : null), [data]);
 
   const displayedScenes = useMemo(
     () =>
@@ -208,8 +258,6 @@ const SceneLibraryList: React.FC = () => {
 
   if (!data) return null;
 
-  const colLabel = data.axisLabels?.columnLabel || tr('卷 / 篇章', 'Act / Volume');
-
   const copyBrief = async (e: React.MouseEvent, sc: PlotCard) => {
     e.stopPropagation();
     try {
@@ -235,7 +283,7 @@ const SceneLibraryList: React.FC = () => {
     <div className="flex flex-col h-full overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
       {/* Clean, Minimal Inline Filter Bar */}
       <div
-        className="px-5 py-2 border-b flex flex-wrap items-center gap-2 shrink-0"
+        className="relative z-10 px-5 py-2 border-b flex flex-wrap items-center gap-2 shrink-0 overflow-visible"
         style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
       >
         <div
@@ -246,7 +294,7 @@ const SceneLibraryList: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={tr('筛选场景标题、细纲、桥段…', 'Filter scene titles, summaries, beats…')}
+            placeholder={tr('筛选情节标题、细纲、桥段…', 'Filter plot titles, summaries, beats…')}
             className="w-full bg-transparent text-xs outline-none border-0 shadow-none"
             style={{ color: 'var(--text-ink)' }}
           />
@@ -319,6 +367,57 @@ const SceneLibraryList: React.FC = () => {
         </select>
 
         <select
+          value={trackFilter}
+          onChange={(e) => setTrackFilter(e.target.value)}
+          className="px-2 py-1 rounded-lg text-xs outline-none cursor-pointer"
+          style={{
+            background: 'transparent',
+            border: '1px solid var(--border-ink)',
+            color: 'var(--text-muted)',
+          }}
+          aria-label={tr('筛选线索', 'Filter track')}
+        >
+          <option value="all">{tr('全部线索', 'All tracks')}</option>
+          {sortedTracks.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+
+        <div ref={trackMgrRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setTrackMgrOpen((v) => !v)}
+            aria-expanded={trackMgrOpen}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+            style={
+              trackMgrOpen
+                ? {
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-strong)',
+                    color: 'var(--text-ink)',
+                    fontWeight: 500,
+                  }
+                : {
+                    background: 'transparent',
+                    border: '1px solid var(--border-ink)',
+                    color: 'var(--text-muted)',
+                  }
+            }
+            title={tr('新建、改名、换色、排序或删除线索', 'Create, rename, recolor, reorder, or delete tracks')}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>{tr('管理线索', 'Tracks')}</span>
+          </button>
+          {trackMgrOpen && (
+            <div className="absolute left-0 top-full mt-1.5 z-50">
+              <TrackManagerPopover mode="manage" />
+            </div>
+          )}
+        </div>
+
+        <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | PlotStatus)}
           className="px-2 py-1 rounded-lg text-xs outline-none cursor-pointer"
@@ -350,6 +449,31 @@ const SceneLibraryList: React.FC = () => {
           {tr('含伏笔', 'Has threads')}
         </button>
 
+        <button
+          type="button"
+          onClick={onCycleCompletedMode}
+          className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+          style={{
+            background: completedMode !== 'show' ? 'var(--bg-elevated)' : 'transparent',
+            color: completedMode !== 'show' ? 'var(--text-ink)' : 'var(--text-muted)',
+            border: '1px solid var(--border-ink)',
+            fontWeight: completedMode !== 'show' ? 600 : 400,
+          }}
+        >
+          {completedMode === 'hide' ? (
+            <EyeOff className="w-3 h-3 shrink-0" />
+          ) : (
+            <Eye className="w-3 h-3 shrink-0" />
+          )}
+          <span>
+            {completedMode === 'show'
+              ? tr('已写完：正常', 'Done: Show')
+              : completedMode === 'dim'
+                ? tr('已写完：淡化', 'Done: Dim')
+                : tr('已写完：隐藏', 'Done: Hide')}
+          </span>
+        </button>
+
         {variantGroupMap.size > 0 && (
           <button
             type="button"
@@ -361,18 +485,18 @@ const SceneLibraryList: React.FC = () => {
               border: `1px solid ${variantsOnly ? 'var(--accent-amber)' : 'var(--border-ink)'}`,
             }}
             title={tr(
-              '仅筛选并按组归类显示平行场景',
-              'Filter and group parallel scenes'
+              '仅筛选并按组归类显示平行情节',
+              'Filter and group parallel plots'
             )}
           >
             <GitCompare className="w-3 h-3" />
-            {tr(`平行场景 (${variantGroupMap.size}组)`, `Parallel (${variantGroupMap.size})`)}
+            {tr(`平行情节 (${variantGroupMap.size}组)`, `Parallel (${variantGroupMap.size})`)}
           </button>
         )}
       </div>
 
-      {/* Linear / Heptabase De-noised Scene Card Grid */}
-      <div onScroll={handleGridScroll} className="flex-1 overflow-y-auto p-5">
+      {/* High-Density Horizontal Plot Row Table */}
+      <div onScroll={handleGridScroll} className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
         {filteredScenes.length === 0 ? (
           <div className="max-w-sm mx-auto mt-16 text-center space-y-3">
             <div
@@ -382,12 +506,12 @@ const SceneLibraryList: React.FC = () => {
               <Sparkles className="w-5 h-5" />
             </div>
             <h3 className="font-serif-editorial text-sm font-semibold">
-              {tr('暂无符合条件的场景', 'No matching scenes')}
+              {tr('暂无符合条件的情节', 'No matching plots')}
             </h3>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               {tr(
-                '先建一张待安排场景把这场戏写透，随时再拖进时间线或画布。',
-                'Create an unassigned scene first to flesh out the idea, then drag it onto the matrix or canvas anytime.'
+                '先建一个自由情节把想法记下来，随时再拖进画布或编入章节。',
+                'Create a free plot node first, then arrange it on the canvas or into chapters anytime.'
               )}
             </p>
             <button
@@ -396,21 +520,25 @@ const SceneLibraryList: React.FC = () => {
                 addPlotCard({
                   actId: '',
                   trackId: '',
-                  title: tr('新待安排场景', 'New unassigned scene'),
+                  title: tr('新情节', 'New plot'),
                 })
               }
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium text-white cursor-pointer"
               style={{ background: 'var(--accent-indigo)' }}
             >
               <Plus className="w-3.5 h-3.5" />
-              {tr('新建待安排场景', 'New unassigned scene')}
+              {tr('新建自由情节', 'New free plot')}
             </button>
           </div>
         ) : (
           <>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start">
+          <div
+            className="paper-card rounded-xl overflow-hidden divide-y"
+            style={{ borderColor: 'var(--border-ink)' }}
+          >
             {displayedScenes.map((sc) => {
               const unass = isUnassigned(sc);
+              const offscreen = isOffscreenPlotCard(sc);
               const act = actMap.get(sc.actId);
               const track = trackMap.get(sc.trackId);
               const chapTitles = sceneChapterMap.get(sc.id) ?? [];
@@ -418,10 +546,28 @@ const SceneLibraryList: React.FC = () => {
                 ? (variantGroupMap.get(sc.variantGroupId) ?? [])
                 : [];
               const foreCount = sceneForeCountMap.get(sc.id) ?? 0;
-              const stateCount = (sc.stateChanges ?? []).length;
-              const linkCount = (sc.links ?? []).length;
+              const stateCount =
+                (sc.stateChanges ?? []).length + (sc.worldStateChanges ?? []).length;
               const statusMeta = PLOT_STATUS_MAP[sc.status];
               const statusDot = STATUS_DOT_COLOR[sc.status];
+              const actShort = act?.name?.split('·')[0].trim() ?? '';
+              const chapShort =
+                chapTitles.length === 1
+                  ? chapTitles[0].split('·')[0].trim()
+                  : chapTitles.length > 1
+                    ? tr(
+                        `${chapTitles[0].split('·')[0].trim()} +${chapTitles.length - 1}`,
+                        `${chapTitles[0].split('·')[0].trim()} +${chapTitles.length - 1}`
+                      )
+                    : '';
+              const locationLabel = [actShort, chapShort].filter(Boolean).join(' · ');
+              const previewText = toPlainPreviewLine(sc.summary || sc.timeLabel || '');
+              const rowProgress = treeIndex?.progressById.get(sc.id);
+              const parentAncestors = treeIndex?.ancestorsById.get(sc.id) ?? [];
+              const directParent =
+                parentAncestors.length > 0 ? parentAncestors[parentAncestors.length - 1] : null;
+              const isRowDimmed =
+                completedMode === 'dim' && Boolean(rowProgress?.isComplete);
 
               return (
                 <SceneHoverPreviewTrigger
@@ -431,163 +577,153 @@ const SceneLibraryList: React.FC = () => {
                   onOpenScene={handleOpenScene}
                   onNavigateEntity={handleNavigateEntity}
                 >
-                  <article
+                  <div
+                    role="row"
                     onClick={() => setInspector({ kind: 'plot', id: sc.id })}
                     onContextMenu={(e) => openSceneMenu(e, sc)}
-                    className="paper-card group p-4 flex flex-col gap-2.5 cursor-pointer relative"
+                    className="group flex items-center gap-3 px-3.5 h-[40px] cursor-pointer transition hover:bg-[var(--bg-hover)]"
                     style={{
-                      borderStyle: unass ? 'dashed' : 'solid',
-                      borderColor: unass ? 'var(--accent-amber)' : undefined,
+                      borderColor: 'var(--border-ink)',
+                      opacity: isRowDimmed ? 0.5 : 1,
                     }}
                   >
-                  {/* Top Quiet Metadata Row */}
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-1.5 min-w-0 truncate">
-                      {unass ? (
+                    {/* Left: Status dot + optional parent hint + title + offscreen + child progress + single-line outline preview */}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ background: statusDot.color }}
+                        title={isEn ? statusMeta.en : statusMeta.zh}
+                      />
+                      {directParent && (
                         <span
-                          className="font-medium flex items-center gap-1"
-                          style={{ color: 'var(--accent-amber)' }}
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ background: 'var(--accent-amber)' }}
-                          />
-                          {tr('待安排 · 游离池', 'Unassigned · Inbox')}
-                        </span>
-                      ) : (
-                        <span
-                          className="truncate flex items-center gap-1.5"
+                          className="hidden md:inline text-[11px] shrink-0 max-w-[96px] truncate"
                           style={{ color: 'var(--text-faint)' }}
+                          title={directParent.title}
                         >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ background: track?.color || 'var(--accent-indigo)' }}
-                          />
-                          <span className="truncate">{act?.name?.split('·')[0].trim()}</span>
-                          {chapTitles.length > 0 && (
-                            <>
-                              <span>·</span>
-                              <span
-                                className="inline-flex items-center gap-0.5 truncate"
-                                style={{ color: 'var(--text-muted)' }}
-                                title={chapTitles.join(' / ')}
-                              >
-                                <BookMarked className="w-2.5 h-2.5 shrink-0" />
-                                {chapTitles.length === 1
-                                  ? chapTitles[0].split('·')[0].trim()
-                                  : tr(
-                                      `${chapTitles[0].split('·')[0].trim()} 等${chapTitles.length}章`,
-                                      `${chapTitles[0].split('·')[0].trim()} +${chapTitles.length - 1}`
-                                    )}
-                              </span>
-                            </>
-                          )}
+                          {directParent.title} ›
                         </span>
                       )}
-                    </div>
-
-                    <span
-                      className={`inline-flex items-center gap-1.5 shrink-0 text-[11px] ${
-                        statusDot.strike ? 'line-through' : ''
-                      }`}
-                      style={{ color: 'var(--text-muted)' }}
-                    >
                       <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ background: statusDot.color }}
-                      />
-                      {isEn ? statusMeta.en : statusMeta.zh}
-                    </span>
-                  </div>
-
-                  {/* Title & Optional Time/Place */}
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3
-                        className={`font-serif-editorial font-semibold text-[15px] tracking-tight leading-snug ${
+                        className={`font-serif-editorial font-medium text-[13.5px] shrink-0 max-w-[44%] truncate ${
                           sc.status === 'cut' ? 'line-through opacity-55' : ''
                         }`}
+                        style={{ color: 'var(--text-ink)' }}
                       >
                         {sc.title}
-                      </h3>
-                      {variantMembers.length >= 2 && sc.variantGroupId && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (sc.variantGroupId) openVariantCompare(sc.variantGroupId, sc.id);
-                          }}
-                          className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium cursor-pointer hover:opacity-85 transition"
-                          style={{
-                            background: 'var(--accent-amber-soft)',
-                            color: 'var(--accent-amber)',
-                          }}
-                          title={tr(
-                            `平行场景（${variantMembers.map((m) => m.variantLabel || m.title).join(' / ')}）· 点击平行对比`,
-                            `Parallel versions (${variantMembers.length}) · Click to compare`
-                          )}
-                        >
-                          <GitCompare className="w-2.5 h-2.5" />
-                          {sc.variantLabel
-                            ? sc.variantLabel
-                            : tr(`平行版 ×${variantMembers.length}`, `Parallel ×${variantMembers.length}`)}
-                        </button>
-                      )}
-                    </div>
-                    {sc.timeLabel && (
-                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-faint)' }}>
-                        {sc.timeLabel}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Summary */}
-                  {sc.summary ? (
-                    <div
-                      className="text-xs leading-relaxed line-clamp-3"
-                      style={{ color: 'var(--text-muted)' }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <MentionRichText text={sc.summary} />
-                    </div>
-                  ) : (
-                    <div className="text-xs italic" style={{ color: 'var(--text-faint)' }}>
-                      {tr(
-                        '点击打开场景工作台，补充细纲与关键桥段…',
-                        'Click to open workbench and add outline & story beats…'
-                      )}
-                    </div>
-                  )}
-
-                  {/* Restrained Linear Dot-Chips + Quiet Inline Counters */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {sc.characterIds.slice(0, 4).map((cid) => {
-                      const ch = charMap.get(cid);
-                      if (!ch) return null;
-                      return (
-                        <span key={cid} className="ink-dot-chip">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ background: ch.color }}
-                          />
-                          {ch.name}
-                        </span>
-                      );
-                    })}
-                    {sc.characterIds.length > 4 && (
-                      <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                        +{sc.characterIds.length - 4}
                       </span>
-                    )}
+                      {rowProgress?.hasChildren && (
+                        <span
+                          className="text-[10px] font-mono-code px-1 py-0.5 rounded shrink-0 leading-none inline-flex items-center gap-0.5"
+                          style={
+                            rowProgress.isComplete
+                              ? {
+                                  background: 'var(--accent-sage-soft)',
+                                  color: 'var(--accent-sage)',
+                                }
+                              : {
+                                  background: 'var(--bg-subtle)',
+                                  color: 'var(--text-muted)',
+                                }
+                          }
+                        >
+                          {rowProgress.isComplete && <Check className="w-2.5 h-2.5" />}
+                          {rowProgress.done}/{rowProgress.total}
+                        </span>
+                      )}
+                      {offscreen && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded shrink-0 leading-none"
+                          style={{
+                            background: 'var(--bg-subtle)',
+                            color: 'var(--text-faint)',
+                          }}
+                        >
+                          {tr('幕后', 'Offscreen')}
+                        </span>
+                      )}
+                      {previewText && (
+                        <span
+                          className="hidden lg:inline text-[12px] truncate flex-1 min-w-0"
+                          style={{ color: 'var(--text-faint)' }}
+                        >
+                          {previewText}
+                        </span>
+                      )}
+                    </div>
 
-                    {(foreCount > 0 || stateCount > 0 || linkCount > 0) && (
-                      <div
-                        className="flex items-center gap-2 ml-auto text-[11px] font-mono-code"
-                        style={{ color: 'var(--text-faint)' }}
-                      >
+                    {/* Middle-left: Volume · Chapter */}
+                    <div
+                      className="hidden sm:flex items-center gap-1.5 shrink-0 w-36 text-[11.5px] truncate"
+                      style={{ color: unass ? 'var(--text-faint)' : 'var(--text-muted)' }}
+                      title={chapTitles.length > 0 ? chapTitles.join(' / ') : undefined}
+                    >
+                      {!unass && track && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ background: track.color }}
+                        />
+                      )}
+                      <span className="truncate">
+                        {locationLabel || tr('自由节点', 'Free node')}
+                      </span>
+                    </div>
+
+                    {/* Middle-right: Up to 3 character dot chips + overflow */}
+                    <div className="hidden md:flex items-center gap-1 shrink-0 w-44 overflow-hidden">
+                      {sc.characterIds.slice(0, 3).map((cid) => {
+                        const ch = charMap.get(cid);
+                        if (!ch) return null;
+                        return (
+                          <span
+                            key={cid}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] max-w-[70px] truncate shrink-0"
+                            style={{
+                              background: 'var(--bg-subtle)',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ background: ch.color }}
+                            />
+                            <span className="truncate">{ch.name}</span>
+                          </span>
+                        );
+                      })}
+                      {sc.characterIds.length > 3 && (
+                        <span className="text-[10.5px] shrink-0" style={{ color: 'var(--text-faint)' }}>
+                          +{sc.characterIds.length - 3}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Right: Fixed-width aligned counters + status + hover copy */}
+                    <div className="flex items-center justify-end gap-2 shrink-0 text-[11px]">
+                      <div className="w-[78px] flex items-center justify-end gap-1.5 shrink-0">
+                        {variantMembers.length >= 2 && sc.variantGroupId && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (sc.variantGroupId) openVariantCompare(sc.variantGroupId, sc.id);
+                            }}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer hover:opacity-85 transition"
+                            style={{
+                              background: 'var(--accent-amber-soft)',
+                              color: 'var(--accent-amber)',
+                            }}
+                            title={tr(
+                              `平行情节（${variantMembers.length} 版）· 点击对比`,
+                              `Parallel plots (${variantMembers.length}) · Click to compare`
+                            )}
+                          >
+                            <GitCompare className="w-2.5 h-2.5" />
+                            {tr(`×${variantMembers.length}`, `×${variantMembers.length}`)}
+                          </button>
+                        )}
                         {foreCount > 0 && (
                           <span
-                            className="inline-flex items-center gap-0.5"
+                            className="inline-flex items-center gap-0.5 font-mono-code"
                             style={{ color: 'var(--accent-vermilion)' }}
                             title={tr(`关联 ${foreCount} 个伏笔节点`, `${foreCount} linked foreshadowing milestones`)}
                           >
@@ -597,100 +733,56 @@ const SceneLibraryList: React.FC = () => {
                         )}
                         {stateCount > 0 && (
                           <span
-                            className="inline-flex items-center gap-0.5"
+                            className="hidden sm:inline-flex items-center gap-0.5 font-mono-code"
+                            style={{ color: 'var(--text-faint)' }}
                             title={tr(`${stateCount} 条人物状态变动`, `${stateCount} character state changes`)}
                           >
                             <Activity className="w-3 h-3" />
                             {stateCount}
                           </span>
                         )}
-                        {linkCount > 0 && (
-                          <span
-                            className="inline-flex items-center gap-0.5"
-                            title={tr(`${linkCount} 条参考链接`, `${linkCount} reference links`)}
-                          >
-                            <Link2 className="w-3 h-3" />
-                            {linkCount}
-                          </span>
-                        )}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Quiet Footer (Hover-Revealed Primary Action) */}
-                  <div
-                    className="pt-2 mt-0.5 flex items-center justify-between gap-2"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {unass ? (
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const targetActId = e.target.value;
-                          if (!targetActId) return;
-                          const defaultTrack = data.tracks[0]?.id ?? '';
-                          updatePlotCard(sc.id, {
-                            actId: targetActId,
-                            trackId: sc.trackId || defaultTrack,
-                          });
-                          notify(
-                            tr(`已将「${sc.title}」排入时间线`, `Scheduled "${sc.title}" on the matrix`),
-                            'success'
-                          );
-                        }}
-                        className="text-[11px] px-2 py-1 rounded-lg outline-none max-w-[155px] cursor-pointer"
-                        style={{
-                          background: 'var(--bg-subtle)',
-                          border: '1px solid var(--border-ink)',
-                          color: 'var(--text-ink)',
-                        }}
+                      <span
+                        className={`hidden sm:inline w-11 text-right shrink-0 ${
+                          statusDot.strike ? 'line-through' : ''
+                        }`}
+                        style={{ color: 'var(--text-muted)' }}
                       >
-                        <option value="">{tr(`排入${colLabel}…`, `Assign to ${colLabel}…`)}</option>
-                        {sortedActs.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                        {sc.beats.length > 0
-                          ? tr(`桥段 ${sc.beats.length} 条`, `${sc.beats.length} beats`)
-                          : tr('点击打开工作台', 'Click to open workbench')}
+                        {isEn ? statusMeta.en : statusMeta.zh}
                       </span>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        void copyBrief(e, sc);
-                      }}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition ${
-                        copiedId === sc.id
-                          ? 'opacity-100'
-                          : 'opacity-80 group-hover:opacity-100 hover:bg-[var(--bg-subtle)]'
-                      }`}
-                      style={{
-                        color:
-                          copiedId === sc.id ? 'var(--accent-sage)' : 'var(--accent-text)',
-                      }}
-                      title={tr('复制本场细纲单去写作软件', 'Copy scene brief for drafting')}
-                    >
-                      {copiedId === sc.id ? (
-                        <Check className="w-3 h-3" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                      {copiedId === sc.id ? tr('已复制', 'Copied') : tr('复制细纲', 'Copy brief')}
-                    </button>
+                      <div className="w-6 flex items-center justify-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            void copyBrief(e, sc);
+                          }}
+                          className={`p-1 rounded-md cursor-pointer transition ${
+                            copiedId === sc.id
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-subtle)]'
+                          }`}
+                          style={{
+                            color:
+                              copiedId === sc.id ? 'var(--accent-sage)' : 'var(--text-muted)',
+                          }}
+                          title={tr('复制本情节细纲单', 'Copy plot brief')}
+                          aria-label={tr('复制本情节细纲单', 'Copy plot brief')}
+                        >
+                          {copiedId === sc.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </article>
                 </SceneHoverPreviewTrigger>
               );
             })}
           </div>
           {remainingScenes > 0 && (
-            <div className="pt-5 pb-2 flex justify-center">
+            <div className="pt-4 pb-2 flex justify-center">
               <button
                 type="button"
                 onClick={loadMoreScenes}
@@ -702,8 +794,8 @@ const SceneLibraryList: React.FC = () => {
                 }}
               >
                 {tr(
-                  `显示更多场景（剩余 ${remainingScenes} 场）`,
-                  `Show more scenes (${remainingScenes} remaining)`
+                  `显示更多情节（剩余 ${remainingScenes} 个）`,
+                  `Show more plots (${remainingScenes} remaining)`
                 )}
               </button>
             </div>
@@ -717,167 +809,741 @@ const SceneLibraryList: React.FC = () => {
 
 export const ScenesHubView: React.FC = () => {
   const { tr } = useI18n();
-  const { repo, sceneSubView, setSceneSubView, addPlotCard } = useNovel();
-  const [poolDrawerOpen, setPoolDrawerOpen] = useState(true);
+  const { repo, sceneSubView, setSceneSubView, addPlotCard, updateNovel } = useNovel();
+  const { canvasParentId, setCanvasParentId } = useWorkbenchUI();
+  const [canvasFilterCharId, setCanvasFilterCharId] = useState<string>('all');
+  const [canvasActFilterId, setCanvasActFilterId] = useState<string>('all');
+  const [completedMode, setCompletedMode] = useState<CompletedDisplayMode>('show');
+  const [canvasHiddenTrackIds, setCanvasHiddenTrackIds] = useState<Set<string>>(() => new Set());
+  const [canvasHighlightForeId, setCanvasHighlightForeId] = useState<string>('');
+  const [openCanvasMenu, setOpenCanvasMenu] = useState<'char' | 'track' | 'fore' | 'act' | null>(null);
+  const [charMenuQuery, setCharMenuQuery] = useState('');
+  const canvasMenuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const cycleCompletedMode = useCallback(() => {
+    setCompletedMode((cur) => (cur === 'show' ? 'dim' : cur === 'dim' ? 'hide' : 'show'));
+  }, []);
+
+  useEffect(() => {
+    setOpenCanvasMenu(null);
+  }, [sceneSubView]);
+
+  useEffect(() => {
+    if (!openCanvasMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        canvasMenuContainerRef.current &&
+        !canvasMenuContainerRef.current.contains(e.target as Node)
+      ) {
+        setOpenCanvasMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCanvasMenu(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openCanvasMenu]);
 
   const data = repo?.data;
-  const actIdSet = useMemo(() => new Set((data?.acts ?? []).map((a) => a.id)), [data?.acts]);
-  const trackIdSet = useMemo(() => new Set((data?.tracks ?? []).map((t) => t.id)), [data?.tracks]);
-  const unassignedCount = useMemo(() => {
-    if (!data) return 0;
-    let count = 0;
-    for (const s of data.plotCards) {
-      if (!s.actId || !s.trackId || !actIdSet.has(s.actId) || !trackIdSet.has(s.trackId)) {
-        count += 1;
-      }
-    }
-    return count;
-  }, [data, actIdSet, trackIdSet]);
+  const sortedTracks = useMemo(
+    () => [...(data?.tracks ?? [])].sort((a, b) => a.order - b.order),
+    [data?.tracks]
+  );
+
+  const openForeCount = useMemo(
+    () => (data?.foreshadowings ?? []).filter((f) => f.status === 'open').length,
+    [data?.foreshadowings]
+  );
+
+  const filteredCharOptions = useMemo(() => {
+    const chars = data?.characters ?? [];
+    const q = charMenuQuery.trim().toLowerCase();
+    if (!q) return chars;
+    return chars.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.alias.toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q)
+    );
+  }, [charMenuQuery, data?.characters]);
+
+  const handleToggleTrackDim = useCallback(
+    (trackId: string, solo = false) => {
+      setCanvasHiddenTrackIds((prev) => {
+        if (solo) {
+          const otherIds = sortedTracks.filter((t) => t.id !== trackId).map((t) => t.id);
+          const alreadySoloed =
+            !prev.has(trackId) && otherIds.length > 0 && otherIds.every((id) => prev.has(id));
+          if (alreadySoloed) return new Set();
+          return new Set([...otherIds, '']);
+        }
+        const next = new Set(prev);
+        if (next.has(trackId)) next.delete(trackId);
+        else next.add(trackId);
+        return next;
+      });
+    },
+    [sortedTracks]
+  );
+
+  const handleRestoreAllTracks = useCallback(() => {
+    setCanvasHiddenTrackIds(new Set());
+  }, []);
 
   if (!data) return null;
 
-  const tabs: {
-    id: SceneSubView;
-    label: string;
-    desc: string;
-    icon: React.FC<{ className?: string; style?: React.CSSProperties }>;
-  }[] = [
-    {
-      id: 'list',
-      label: tr('场景库', 'Library'),
-      desc: tr('全部与待安排场景总表', 'All & unassigned scenes'),
-      icon: LayoutList,
-    },
-    {
-      id: 'timeline',
-      label: tr('场景线', 'Matrix'),
-      desc: tr('按卷 × 故事线排顺序', 'Arrange scenes on custom axes'),
-      icon: Layers,
-    },
-    {
-      id: 'canvas',
-      label: tr('画布', 'Canvas'),
-      desc: tr('无边画布、因果连线与分组', 'Freeform canvas, links & frames'),
-      icon: Network,
-    },
-  ];
+  const isCanvasActive = sceneSubView === 'canvas';
+  const isForeActive = sceneSubView === 'foreshadowing';
+  const dimmedTrackCount = sortedTracks.reduce(
+    (acc, t) => acc + (canvasHiddenTrackIds.has(t.id) ? 1 : 0),
+    0
+  );
+  const selectedAct =
+    canvasActFilterId !== 'all'
+      ? data.acts.find((a) => a.id === canvasActFilterId) ?? null
+      : null;
+  const sortedActs = [...data.acts].sort((a, b) => a.order - b.order);
+  const selectedChar =
+    canvasFilterCharId !== 'all'
+      ? data.characters.find((c) => c.id === canvasFilterCharId) ?? null
+      : null;
+  const selectedFore =
+    canvasHighlightForeId
+      ? (data.foreshadowings ?? []).find((f) => f.id === canvasHighlightForeId) ?? null
+      : null;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      {/* Sleek Single-Row 48px Scene Hub Header */}
+      {/* Unified Single-Row 48px Plot Hub Header (overflow-visible so dropdowns never clip) */}
       <header
-        className="h-12 px-5 border-b flex items-center justify-between gap-3 shrink-0"
+        className="relative z-20 h-12 px-4 border-b flex items-center justify-between gap-2 shrink-0 overflow-visible"
         style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-visible">
+          {/* Primary 4-tab switcher: 画布 | 清单 | 进程图 | 伏笔 */}
           <div
-            className="flex items-center rounded-xl p-0.5 text-xs"
+            className="flex items-center rounded-xl p-0.5 text-xs shrink-0"
             style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
           >
-            {tabs.map((t) => {
-              const Icon = t.icon;
-              const active = sceneSubView === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSceneSubView(t.id)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => setSceneSubView('canvas')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+              style={{
+                background: isCanvasActive ? 'var(--bg-elevated)' : 'transparent',
+                color: isCanvasActive ? 'var(--text-ink)' : 'var(--text-muted)',
+                fontWeight: isCanvasActive ? 600 : 450,
+                boxShadow: isCanvasActive ? 'var(--shadow-card)' : 'none',
+              }}
+              title={tr('无边画布、因果连线与伏笔链高亮', 'Freeform canvas, links & clue chains')}
+            >
+              <Network
+                className="w-3.5 h-3.5"
+                style={{ color: isCanvasActive ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+              />
+              <span>{tr('画布', 'Canvas')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSceneSubView('list')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+              style={{
+                background: sceneSubView === 'list' ? 'var(--bg-elevated)' : 'transparent',
+                color: sceneSubView === 'list' ? 'var(--text-ink)' : 'var(--text-muted)',
+                fontWeight: sceneSubView === 'list' ? 600 : 450,
+                boxShadow: sceneSubView === 'list' ? 'var(--shadow-card)' : 'none',
+              }}
+              title={tr('高密度清单检索与筛选', 'Compact plot list & filters')}
+            >
+              <LayoutList
+                className="w-3.5 h-3.5"
+                style={{ color: sceneSubView === 'list' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+              />
+              <span>{tr('清单', 'Rows')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSceneSubView('gantt')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+              style={{
+                background: sceneSubView === 'gantt' ? 'var(--bg-elevated)' : 'transparent',
+                color: sceneSubView === 'gantt' ? 'var(--text-ink)' : 'var(--text-muted)',
+                fontWeight: sceneSubView === 'gantt' ? 600 : 450,
+                boxShadow: sceneSubView === 'gantt' ? 'var(--shadow-card)' : 'none',
+              }}
+              title={tr('按卷/按章甘特进度与层级拆解', 'Gantt progress by act or chapter')}
+            >
+              <BarChart2
+                className="w-3.5 h-3.5"
+                style={{ color: sceneSubView === 'gantt' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
+              />
+              <span>{tr('进程图', 'Gantt')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSceneSubView('foreshadowing')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap"
+              style={{
+                background: isForeActive ? 'var(--bg-elevated)' : 'transparent',
+                color: isForeActive ? 'var(--text-ink)' : 'var(--text-muted)',
+                fontWeight: isForeActive ? 600 : 450,
+                boxShadow: isForeActive ? 'var(--shadow-card)' : 'none',
+              }}
+              title={tr('伏笔埋坑、推进与回收管理 (Ctrl+7)', 'Foreshadowing & clues (Ctrl+7)')}
+            >
+              <Flag
+                className="w-3.5 h-3.5"
+                style={{ color: isForeActive ? 'var(--accent-vermilion)' : 'var(--text-faint)' }}
+              />
+              <span>{tr('伏笔', 'Clues')}</span>
+              {openForeCount > 0 && (
+                <span
+                  className="text-[10px] font-mono-code px-1 rounded leading-tight"
                   style={{
-                    background: active ? 'var(--bg-elevated)' : 'transparent',
-                    color: active ? 'var(--text-ink)' : 'var(--text-muted)',
-                    fontWeight: active ? 600 : 450,
-                    boxShadow: active ? 'var(--shadow-card)' : 'none',
+                    background: 'var(--accent-vermilion-soft)',
+                    color: 'var(--accent-vermilion)',
                   }}
-                  title={t.desc}
                 >
-                  <Icon
-                    className="w-3.5 h-3.5"
-                    style={{ color: active ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
-                  />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
+                  {openForeCount}
+                </span>
+              )}
+            </button>
           </div>
 
-          <span className="text-xs hidden lg:inline truncate" style={{ color: 'var(--text-faint)' }}>
-            {tr(
-              `共 ${data.plotCards.length} 场 · 双击或点击卡片打开工作台`,
-              `${data.plotCards.length} scenes · Click or double-tap to open workbench`
-            )}
-          </span>
+          {/* 3 Clean Custom Dropdown Pills for Canvas (人物 / 线索 / 伏笔 — zero clipping, unlimited tracks) */}
+          {isCanvasActive && (
+            <div ref={canvasMenuContainerRef} className="flex items-center gap-1.5 shrink-0">
+              <div className="h-4 w-px mx-0.5 shrink-0" style={{ background: 'var(--border-ink)' }} />
+
+              {/* Pill 1: 人物 */}
+              <div className="relative shrink-0">
+                <div
+                  className="inline-flex items-center rounded-lg text-xs transition whitespace-nowrap"
+                  style={
+                    selectedChar || openCanvasMenu === 'char'
+                      ? {
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-strong)',
+                          color: 'var(--text-ink)',
+                        }
+                      : {
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border-ink)',
+                          color: 'var(--text-muted)',
+                        }
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCharMenuQuery('');
+                      setOpenCanvasMenu((cur) => (cur === 'char' ? null : 'char'));
+                    }}
+                    aria-expanded={openCanvasMenu === 'char'}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 cursor-pointer whitespace-nowrap"
+                    title={tr('聚焦人物', 'Focus character')}
+                  >
+                    {selectedChar ? (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ background: selectedChar.color }}
+                      />
+                    ) : (
+                      <Filter className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                    )}
+                    <span className={selectedChar ? 'max-w-[92px] truncate font-medium' : ''}>
+                      {selectedChar ? selectedChar.name : tr('人物', 'People')}
+                    </span>
+                    {!selectedChar && <ChevronDown className="w-3 h-3 shrink-0 opacity-65" />}
+                  </button>
+                  {selectedChar && (
+                    <button
+                      type="button"
+                      onClick={() => setCanvasFilterCharId('all')}
+                      className="pr-1.5 pl-0.5 py-1 cursor-pointer hover:opacity-75"
+                      title={tr('清除人物聚焦', 'Clear character focus')}
+                      aria-label={tr('清除人物聚焦', 'Clear character focus')}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {openCanvasMenu === 'char' && (
+                  <div
+                    className="absolute left-0 top-full mt-1.5 w-56 rounded-xl border p-1.5 z-50 space-y-1"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-strong)',
+                      boxShadow: 'var(--shadow-float)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                      style={{
+                        background: 'var(--bg-input)',
+                        border: '1px solid var(--border-input)',
+                      }}
+                    >
+                      <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                      <input
+                        value={charMenuQuery}
+                        onChange={(e) => setCharMenuQuery(e.target.value)}
+                        placeholder={tr('搜索人物…', 'Search character…')}
+                        className="w-full bg-transparent text-xs outline-none border-0 shadow-none"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="max-h-60 overflow-y-auto space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCanvasFilterCharId('all');
+                          setOpenCanvasMenu(null);
+                        }}
+                        className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                        style={{
+                          background: canvasFilterCharId === 'all' ? 'var(--bg-subtle)' : 'transparent',
+                          color: 'var(--text-ink)',
+                          fontWeight: canvasFilterCharId === 'all' ? 600 : 400,
+                        }}
+                      >
+                        <span>{tr('全部人物', 'All characters')}</span>
+                        {canvasFilterCharId === 'all' && <Check className="w-3 h-3" />}
+                      </button>
+                      {filteredCharOptions.map((c) => {
+                        const active = canvasFilterCharId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setCanvasFilterCharId(c.id);
+                              setOpenCanvasMenu(null);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                            style={{
+                              background: active ? 'var(--bg-subtle)' : 'transparent',
+                              color: 'var(--text-ink)',
+                              fontWeight: active ? 600 : 400,
+                            }}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ background: c.color }}
+                              />
+                              <span className="truncate">{c.name}</span>
+                            </span>
+                            {c.role && (
+                              <span className="text-[10px] shrink-0" style={{ color: 'var(--text-faint)' }}>
+                                {c.role}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                      {filteredCharOptions.length === 0 && (
+                        <div className="px-2 py-3 text-center text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                          {tr('没有匹配的人物', 'No matching characters')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Pill 2: 线索 (supports unlimited main/sub/hidden lines + inline creation) */}
+              <div className="relative shrink-0">
+                <div
+                  className="inline-flex items-center rounded-lg text-xs transition whitespace-nowrap"
+                  style={
+                    dimmedTrackCount > 0 || openCanvasMenu === 'track'
+                      ? {
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-strong)',
+                          color: 'var(--text-ink)',
+                        }
+                      : {
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border-ink)',
+                          color: 'var(--text-muted)',
+                        }
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => setOpenCanvasMenu((cur) => (cur === 'track' ? null : 'track'))}
+                    aria-expanded={openCanvasMenu === 'track'}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 cursor-pointer whitespace-nowrap"
+                    title={tr('主线 / 支线 / 暗线显示控制与新建', 'Show/dim or create story tracks')}
+                  >
+                    <Layers
+                      className="w-3 h-3 shrink-0"
+                      style={{ color: dimmedTrackCount > 0 ? 'var(--text-ink)' : 'var(--text-faint)' }}
+                    />
+                    <span className={dimmedTrackCount > 0 ? 'font-medium' : ''}>
+                      {dimmedTrackCount > 0
+                        ? tr(
+                            `线索 (${sortedTracks.length - dimmedTrackCount}/${sortedTracks.length})`,
+                            `Tracks (${sortedTracks.length - dimmedTrackCount}/${sortedTracks.length})`
+                          )
+                        : tr('线索', 'Tracks')}
+                    </span>
+                    <ChevronDown className="w-3 h-3 shrink-0 opacity-65" />
+                  </button>
+                  {dimmedTrackCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreAllTracks}
+                      className="pr-1.5 pl-0.5 py-1 cursor-pointer hover:opacity-75"
+                      title={tr('恢复全部线索高亮', 'Restore all tracks')}
+                      aria-label={tr('恢复全部线索高亮', 'Restore all tracks')}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {openCanvasMenu === 'track' && (
+                  <div className="absolute left-0 top-full mt-1.5 z-50">
+                    <TrackManagerPopover
+                      mode="canvas"
+                      hiddenTrackIds={canvasHiddenTrackIds}
+                      onToggleTrackDim={handleToggleTrackDim}
+                      onRestoreAllTracks={handleRestoreAllTracks}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Pill 3: 伏笔 (highlight foreshadowing chain) */}
+              {(data.foreshadowings ?? []).length > 0 && (
+                <div className="relative shrink-0">
+                  <div
+                    className="inline-flex items-center rounded-lg text-xs transition whitespace-nowrap"
+                    style={
+                      selectedFore || openCanvasMenu === 'fore'
+                        ? {
+                            background: selectedFore
+                              ? 'var(--accent-vermilion-soft)'
+                              : 'var(--bg-elevated)',
+                            border: `1px solid ${
+                              selectedFore ? 'var(--accent-vermilion)' : 'var(--border-strong)'
+                            }`,
+                            color: selectedFore ? 'var(--accent-vermilion)' : 'var(--text-ink)',
+                          }
+                        : {
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-ink)',
+                            color: 'var(--text-muted)',
+                          }
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenCanvasMenu((cur) => (cur === 'fore' ? null : 'fore'))}
+                      aria-expanded={openCanvasMenu === 'fore'}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 cursor-pointer whitespace-nowrap"
+                      title={tr('高亮某条伏笔的埋坑→推进→回收连线', 'Highlight foreshadowing chain')}
+                    >
+                      {selectedFore ? (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: selectedFore.color }}
+                        />
+                      ) : (
+                        <Flag className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                      )}
+                      <span className={selectedFore ? 'max-w-[110px] truncate font-medium' : ''}>
+                        {selectedFore ? selectedFore.title : tr('伏笔', 'Clues')}
+                      </span>
+                      {!selectedFore && <ChevronDown className="w-3 h-3 shrink-0 opacity-65" />}
+                    </button>
+                    {selectedFore && (
+                      <button
+                        type="button"
+                        onClick={() => setCanvasHighlightForeId('')}
+                        className="pr-1.5 pl-0.5 py-1 cursor-pointer hover:opacity-75"
+                        title={tr('清除伏笔链高亮', 'Clear clue highlight')}
+                        aria-label={tr('清除伏笔链高亮', 'Clear clue highlight')}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {openCanvasMenu === 'fore' && (
+                    <div
+                      className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-50 space-y-0.5"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-float)',
+                      }}
+                    >
+                      {selectedFore && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCanvasHighlightForeId('');
+                            setOpenCanvasMenu(null);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {tr('清除高亮', 'Clear highlight')}
+                        </button>
+                      )}
+                      <div className="max-h-60 overflow-y-auto space-y-0.5">
+                        {(data.foreshadowings ?? []).map((f) => {
+                          const active = canvasHighlightForeId === f.id;
+                          const p = f.milestones.filter((m) => m.kind === 'plant').length;
+                          const h = f.milestones.filter((m) => m.kind === 'hint').length;
+                          const r = f.milestones.filter((m) => m.kind === 'payoff').length;
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => {
+                                setCanvasHighlightForeId(active ? '' : f.id);
+                                setOpenCanvasMenu(null);
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                              style={{
+                                background: active ? 'var(--bg-subtle)' : 'transparent',
+                                color: 'var(--text-ink)',
+                                fontWeight: active ? 600 : 400,
+                              }}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ background: f.color }}
+                                />
+                                <span className="truncate">{f.title}</span>
+                              </span>
+                              <span
+                                className="text-[10px] font-mono-code shrink-0"
+                                style={{ color: 'var(--text-faint)' }}
+                              >
+                                {p}/{h}/{r}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Pill 4: 分卷筛选 */}
+              {sortedActs.length > 0 && (
+                <div className="relative shrink-0 hidden md:block">
+                  <div
+                    className="inline-flex items-center rounded-lg text-xs transition whitespace-nowrap"
+                    style={
+                      selectedAct || openCanvasMenu === 'act'
+                        ? {
+                            background: 'var(--bg-elevated)',
+                            border: '1px solid var(--border-strong)',
+                            color: 'var(--text-ink)',
+                          }
+                        : {
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-ink)',
+                            color: 'var(--text-muted)',
+                          }
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenCanvasMenu((cur) => (cur === 'act' ? null : 'act'))}
+                      aria-expanded={openCanvasMenu === 'act'}
+                      className="inline-flex items-center gap-1 px-2 py-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <span className={selectedAct ? 'max-w-[84px] truncate font-medium' : ''}>
+                        {selectedAct
+                          ? selectedAct.name.split('·')[0].trim()
+                          : tr('分卷', 'Act')}
+                      </span>
+                      {!selectedAct && <ChevronDown className="w-3 h-3 shrink-0 opacity-65" />}
+                    </button>
+                    {selectedAct && (
+                      <button
+                        type="button"
+                        onClick={() => setCanvasActFilterId('all')}
+                        className="pr-1.5 pl-0.5 py-1 cursor-pointer hover:opacity-75"
+                        aria-label={tr('清除分卷筛选', 'Clear act filter')}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  {openCanvasMenu === 'act' && (
+                    <div
+                      className="absolute left-0 top-full mt-1.5 w-48 rounded-xl border p-1.5 z-50 space-y-0.5"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-float)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCanvasActFilterId('all');
+                          setOpenCanvasMenu(null);
+                        }}
+                        className="w-full px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                        style={{
+                          background: canvasActFilterId === 'all' ? 'var(--bg-subtle)' : 'transparent',
+                          color: 'var(--text-ink)',
+                          fontWeight: canvasActFilterId === 'all' ? 600 : 400,
+                        }}
+                      >
+                        {tr('全部分卷', 'All acts')}
+                      </button>
+                      {sortedActs.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => {
+                            setCanvasActFilterId(a.id);
+                            setOpenCanvasMenu(null);
+                          }}
+                          className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left truncate"
+                          style={{
+                            background: canvasActFilterId === a.id ? 'var(--bg-subtle)' : 'transparent',
+                            color: 'var(--text-ink)',
+                            fontWeight: canvasActFilterId === a.id ? 600 : 400,
+                          }}
+                        >
+                          <span className="truncate">{a.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Pill 5: 已写完情节 3 态切换（正常 / 淡化 / 隐藏） */}
+              <button
+                type="button"
+                onClick={cycleCompletedMode}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs cursor-pointer transition whitespace-nowrap shrink-0"
+                style={
+                  completedMode !== 'show'
+                    ? {
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        color: 'var(--text-ink)',
+                        fontWeight: 500,
+                      }
+                    : {
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-ink)',
+                        color: 'var(--text-muted)',
+                      }
+                }
+                title={tr(
+                  '切换已完成情节（含全部子情节已完稿的父情节）：正常 / 淡化 / 隐藏',
+                  'Cycle completed plots: Show / Dim / Hide'
+                )}
+              >
+                {completedMode === 'hide' ? (
+                  <EyeOff className="w-3 h-3 shrink-0" />
+                ) : (
+                  <Eye className="w-3 h-3 shrink-0" />
+                )}
+                <span>
+                  {completedMode === 'show'
+                    ? tr('已写完', 'Done')
+                    : completedMode === 'dim'
+                      ? tr('淡化已写完', 'Dim done')
+                      : tr('隐藏已写完', 'Hide done')}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {!isCanvasActive && !isForeActive && (
+            <span className="text-xs hidden xl:inline truncate" style={{ color: 'var(--text-faint)' }}>
+              {tr(
+                `共 ${data.plotCards.length} 个情节`,
+                `${data.plotCards.length} plots`
+              )}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {sceneSubView === 'timeline' && (
+          {!isForeActive && (
             <button
               type="button"
-              onClick={() => setPoolDrawerOpen((v) => !v)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition"
-              style={{
-                background:
-                  unassignedCount > 0 && poolDrawerOpen
-                    ? 'var(--accent-amber-soft)'
-                    : 'var(--bg-subtle)',
-                color: unassignedCount > 0 ? 'var(--accent-amber)' : 'var(--text-muted)',
-                border: `1px solid ${
-                  unassignedCount > 0 && poolDrawerOpen
-                    ? 'var(--accent-amber)'
-                    : 'var(--border-ink)'
-                }`,
+              onClick={() => {
+                if (isCanvasActive && canvasParentId) {
+                  updateNovel(
+                    (d) =>
+                      mutateAddChildPlotCard(d, canvasParentId, {
+                        title: tr('新子情节', 'New sub-plot'),
+                      }).data
+                  );
+                } else {
+                  addPlotCard();
+                }
               }}
-              title={tr('展开/收起待安排场景池，支持直接拖入时间线格子', 'Toggle unassigned scene pool')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs transition hover:opacity-95 whitespace-nowrap"
+              style={{ background: 'var(--accent-indigo)' }}
             >
-              <Inbox className="w-3.5 h-3.5" />
-              <span>{tr(`待安排 ${unassignedCount}`, `Inbox ${unassignedCount}`)}</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>
+                {isCanvasActive && canvasParentId
+                  ? tr('新建子情节', 'New sub-plot')
+                  : tr('新建情节', 'New plot')}
+              </span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() =>
-              addPlotCard({
-                actId: '',
-                trackId: '',
-                title: tr('新待安排场景', 'New unassigned scene'),
-              })
-            }
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
-            style={{
-              background: 'var(--bg-subtle)',
-              border: '1px solid var(--border-ink)',
-              color: 'var(--text-ink)',
-            }}
-            title={tr('先不选卷与线，直接新建待安排场景', 'Create an unassigned scene')}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{tr('待安排', 'Inbox')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => addPlotCard()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs transition hover:opacity-95"
-            style={{ background: 'var(--accent-indigo)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{tr('新建场景', 'New scene')}</span>
-          </button>
         </div>
       </header>
 
-      {/* Active Scene Sub-View */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        {sceneSubView === 'list' && <SceneLibraryList />}
-        {sceneSubView === 'timeline' && (
-          <TimelineView
-            embedded
-            showUnassignedPool={poolDrawerOpen}
-            onCloseUnassignedPool={() => setPoolDrawerOpen(false)}
+      {/* Active Plot Sub-View */}
+      <div className="relative z-0 flex-1 min-h-0 overflow-hidden">
+        {sceneSubView === 'list' && (
+          <SceneLibraryList
+            completedMode={completedMode}
+            onCycleCompletedMode={cycleCompletedMode}
           />
         )}
-        {sceneSubView === 'canvas' && <PlotCanvasView embedded />}
+        {sceneSubView === 'gantt' && (
+          <PlotGanttView
+            completedMode={completedMode}
+            onCycleCompletedMode={cycleCompletedMode}
+          />
+        )}
+        {sceneSubView === 'canvas' && (
+          <PlotCanvasView
+            embedded
+            filterCharId={canvasFilterCharId}
+            onFilterCharChange={setCanvasFilterCharId}
+            hiddenTrackIds={canvasHiddenTrackIds}
+            onToggleTrackDim={handleToggleTrackDim}
+            onRestoreAllTracks={handleRestoreAllTracks}
+            highlightForeId={canvasHighlightForeId}
+            onHighlightForeChange={setCanvasHighlightForeId}
+            activeParentId={canvasParentId}
+            onActiveParentChange={setCanvasParentId}
+            filterActId={canvasActFilterId}
+            completedMode={completedMode}
+          />
+        )}
+        {sceneSubView === 'foreshadowing' && <ForeshadowingView embedded />}
       </div>
     </div>
   );

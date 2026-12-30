@@ -19,6 +19,7 @@ import type {
   DetachedCharacterStateChange,
   DetachedForeshadowingMilestone,
   DetachedMapPinLink,
+  DetachedWorldStateChange,
   ForeshadowingTrashRecord,
   InspirationTrashRecord,
   PlotChapterPlacement,
@@ -637,16 +638,31 @@ export function extractWorldEntryForTrash(
   const entry = data.worldEntries.find((w) => w.id === worldId);
   if (!entry) return null;
 
-  // 1. 提取并移除场景中的 worldIds
+  // 1. 提取并移除场景中的 worldIds 与 worldStateChanges
   const sceneIds: string[] = [];
   const sceneTitlesSnapshot: Record<string, string> = {};
+  const detachedWorldStateChanges: DetachedWorldStateChange[] = [];
   const nextPlotCards = data.plotCards.map((card) => {
-    if (!card.worldIds.includes(worldId)) return card;
-    sceneIds.push(card.id);
+    const hasWorld = card.worldIds.includes(worldId);
+    const matchedChanges = (card.worldStateChanges ?? []).filter((sc) => sc.worldId === worldId);
+    if (!hasWorld && matchedChanges.length === 0) return card;
+    if (hasWorld) {
+      sceneIds.push(card.id);
+    }
     sceneTitlesSnapshot[card.id] = card.title;
+    for (const sc of matchedChanges) {
+      detachedWorldStateChanges.push({
+        sceneId: card.id,
+        sceneTitle: card.title,
+        stateChange: cloneDeep(sc),
+      });
+    }
     return {
       ...card,
       worldIds: card.worldIds.filter((wid) => wid !== worldId),
+      ...(card.worldStateChanges
+        ? { worldStateChanges: card.worldStateChanges.filter((sc) => sc.worldId !== worldId) }
+        : {}),
     };
   });
 
@@ -672,6 +688,9 @@ export function extractWorldEntryForTrash(
     detached: {
       sceneIds,
       sceneTitlesSnapshot,
+      ...(detachedWorldStateChanges.length > 0
+        ? { worldStateChanges: detachedWorldStateChanges }
+        : {}),
       mapPinLinks: detachedPins,
     },
   };
@@ -1042,6 +1061,24 @@ export function previewRestoreBookRecord(
       skippedItems.push(isEn ? `${droppedScenes} missing scene(s)` : `${droppedScenes} 个已不存在的场景`);
     }
 
+    const worldChanges = record.detached.worldStateChanges ?? [];
+    if (worldChanges.length > 0) {
+      const keptWsc = worldChanges.filter((sc) => plotIdSet.has(sc.sceneId)).length;
+      const droppedWsc = worldChanges.length - keptWsc;
+      if (keptWsc > 0) {
+        restorableItems.push(
+          isEn ? `${keptWsc} lore change record(s)` : `${keptWsc} 条设定演变记录`
+        );
+      }
+      if (droppedWsc > 0) {
+        skippedItems.push(
+          isEn
+            ? `${droppedWsc} lore change(s) on missing scenes`
+            : `${droppedWsc} 条所属场景已不存在的设定演变`
+        );
+      }
+    }
+
     let keptPins = 0;
     let skippedPins = 0;
     for (const link of record.detached.mapPinLinks) {
@@ -1207,6 +1244,11 @@ function restorePlotRecord(
     restoredCard.stateChanges = restoredCard.stateChanges
       .filter((sc) => charIdSet.has(sc.characterId))
       .map((sc) => (isDuplicate ? { ...sc, id: makeId('sc') } : sc));
+  }
+  if (restoredCard.worldStateChanges) {
+    restoredCard.worldStateChanges = restoredCard.worldStateChanges
+      .filter((sc) => worldIdSet.has(sc.worldId))
+      .map((sc) => (isDuplicate ? { ...sc, id: makeId('wsc') } : sc));
   }
   if (restoredCard.links && isDuplicate) {
     restoredCard.links = restoredCard.links.map((lk) => ({ ...lk, id: makeId('lnk') }));
@@ -1824,24 +1866,81 @@ function restoreWorldRecord(
     });
   }
 
-  // 接回场景 worldIds
+  // 接回场景 worldIds 与 worldStateChanges
   const sceneIdSet = new Set(record.detached.sceneIds);
   for (const sid of record.detached.sceneIds) {
     if (!plotIdSet.has(sid)) skippedCount += 1;
   }
+
+  const changesByScene = new Map<string, DetachedWorldStateChange[]>();
+  for (const sc of record.detached.worldStateChanges ?? []) {
+    if (!plotIdSet.has(sc.sceneId)) {
+      skippedCount += 1;
+      continue;
+    }
+    const list = changesByScene.get(sc.sceneId) ?? [];
+    list.push(sc);
+    changesByScene.set(sc.sceneId, list);
+  }
+
   let reattachedSceneCount = 0;
+  let reattachedChangeCount = 0;
   const nextPlotCards = data.plotCards.map((card) => {
-    if (!sceneIdSet.has(card.id)) return card;
-    if (card.worldIds.includes(restoredId)) return card;
-    reattachedSceneCount += 1;
+    const wantsWorld = sceneIdSet.has(card.id);
+    const changes = changesByScene.get(card.id);
+    if (!wantsWorld && (!changes || changes.length === 0)) return card;
+
+    let nextWorldIds = card.worldIds;
+    if ((wantsWorld || (changes && changes.length > 0)) && !card.worldIds.includes(restoredId)) {
+      nextWorldIds = [...card.worldIds, restoredId];
+      if (wantsWorld) reattachedSceneCount += 1;
+    }
+
+    let nextWorldStateChanges = card.worldStateChanges;
+    if (changes && changes.length > 0) {
+      const existingChanges = card.worldStateChanges ?? [];
+      const existingIds = new Set(existingChanges.map((sc) => sc.id));
+      const appended = [...existingChanges];
+      for (const item of changes) {
+        if (
+          isReplace &&
+          existingChanges.some(
+            (sc) =>
+              sc.worldId === restoredId &&
+              sc.category === item.stateChange.category &&
+              sc.detail === item.stateChange.detail
+          )
+        ) {
+          continue;
+        }
+        const wscId =
+          isDuplicate || existingIds.has(item.stateChange.id)
+            ? makeId('wsc')
+            : item.stateChange.id;
+        existingIds.add(wscId);
+        appended.push({
+          ...cloneDeep(item.stateChange),
+          id: wscId,
+          worldId: restoredId,
+        });
+        reattachedChangeCount += 1;
+      }
+      nextWorldStateChanges = appended;
+    }
+
     return {
       ...card,
-      worldIds: [...card.worldIds, restoredId],
+      worldIds: nextWorldIds,
+      ...(nextWorldStateChanges !== undefined ? { worldStateChanges: nextWorldStateChanges } : {}),
     };
   });
   if (reattachedSceneCount > 0) {
     reattachedZh.push(`${reattachedSceneCount} 个场景关联`);
     reattachedEn.push(`${reattachedSceneCount} scene link(s)`);
+  }
+  if (reattachedChangeCount > 0) {
+    reattachedZh.push(`${reattachedChangeCount} 条设定演变`);
+    reattachedEn.push(`${reattachedChangeCount} lore change(s)`);
   }
 
   // 合并词条自身，并接回其他词条的 mapPinLinks

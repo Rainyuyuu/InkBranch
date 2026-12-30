@@ -10,6 +10,7 @@ export const WRITING_TYPOGRAPHY_DEFAULTS = {
   writingTypewriterMode: false,
   writingAutoIndent: false,
   writingShowStatusBar: true,
+  writingHighlightEntities: true,
 } as const;
 
 const FONT_SIZE_MIN = 13;
@@ -180,9 +181,11 @@ export interface WritingTypographyPopoverProps {
   typewriterMode: boolean;
   autoIndent: boolean;
   showStatusBar?: boolean;
+  showEntityUnderlines?: boolean;
   onChange: (patch: Partial<AppSettings>) => void;
   onChangePrompterFontSize: (size: number) => void;
   onToggleShowStatusBar?: (v: boolean) => void;
+  onToggleEntityUnderlines?: (v: boolean) => void;
   onClose: () => void;
   tr: (zh: string, en: string) => string;
 }
@@ -200,9 +203,11 @@ export const WritingTypographyPopover = React.forwardRef<
       typewriterMode,
       autoIndent,
       showStatusBar = true,
+      showEntityUnderlines = true,
       onChange,
       onChangePrompterFontSize,
       onToggleShowStatusBar,
+      onToggleEntityUnderlines,
       onClose,
       tr,
     },
@@ -223,7 +228,8 @@ export const WritingTypographyPopover = React.forwardRef<
       maxWidth !== WRITING_TYPOGRAPHY_DEFAULTS.writingMaxWidth ||
       typewriterMode !== WRITING_TYPOGRAPHY_DEFAULTS.writingTypewriterMode ||
       autoIndent !== WRITING_TYPOGRAPHY_DEFAULTS.writingAutoIndent ||
-      showStatusBar !== WRITING_TYPOGRAPHY_DEFAULTS.writingShowStatusBar;
+      showStatusBar !== WRITING_TYPOGRAPHY_DEFAULTS.writingShowStatusBar ||
+      showEntityUnderlines !== WRITING_TYPOGRAPHY_DEFAULTS.writingHighlightEntities;
 
     const handleReset = () => {
       onChange({
@@ -233,9 +239,11 @@ export const WritingTypographyPopover = React.forwardRef<
         writingMaxWidth: WRITING_TYPOGRAPHY_DEFAULTS.writingMaxWidth,
         writingTypewriterMode: WRITING_TYPOGRAPHY_DEFAULTS.writingTypewriterMode,
         writingAutoIndent: WRITING_TYPOGRAPHY_DEFAULTS.writingAutoIndent,
+        writingHighlightEntities: WRITING_TYPOGRAPHY_DEFAULTS.writingHighlightEntities,
       });
       onChangePrompterFontSize(WRITING_TYPOGRAPHY_DEFAULTS.writingPrompterFontSize);
       onToggleShowStatusBar?.(WRITING_TYPOGRAPHY_DEFAULTS.writingShowStatusBar);
+      onToggleEntityUnderlines?.(WRITING_TYPOGRAPHY_DEFAULTS.writingHighlightEntities);
     };
 
     const stepperBtnClass =
@@ -652,6 +660,16 @@ export const WritingTypographyPopover = React.forwardRef<
             )}
             checked={showStatusBar}
             onToggle={(next) => onToggleShowStatusBar?.(next)}
+          />
+
+          <EditorialSwitchRow
+            title={tr('正文词条波浪线', 'Entity wavy underlines')}
+            subtitle={tr(
+              '自动标注正文中出现的人物与设定词条',
+              'Underline recognized characters & lore entries in prose'
+            )}
+            checked={showEntityUnderlines}
+            onToggle={(next) => onToggleEntityUnderlines?.(next)}
           />
         </div>
       </div>

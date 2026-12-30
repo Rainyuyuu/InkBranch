@@ -108,7 +108,7 @@ export const NovelMetaSettingsTab: React.FC = () => {
       >
         <div>
           <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
-            {tr('场景线横轴维度名称', 'Matrix column axis label')}
+            {tr('分卷 / 篇章维度名称', 'Volume / Act axis label')}
           </label>
           <input
             value={colLabel}
@@ -120,7 +120,7 @@ export const NovelMetaSettingsTab: React.FC = () => {
         </div>
         <div>
           <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
-            {tr('场景线纵轴维度名称', 'Matrix row axis label')}
+            {tr('故事线索维度名称', 'Story track label')}
           </label>
           <input
             value={rowLabel}

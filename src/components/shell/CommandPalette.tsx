@@ -111,17 +111,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           addPlotCard({
             actId: '',
             trackId: '',
-            title: tr('新待安排场景', 'New unassigned scene'),
+            title: tr('新待安排情节', 'New unassigned plot'),
           });
         },
       },
       {
         id: 'cmd-new-scene',
-        label: tr('新建场景卡', 'New scene card'),
-        hint: tr('场景线', 'Matrix'),
+        label: tr('新建情节卡', 'New plot card'),
+        hint: tr('剧情画布', 'Plot canvas'),
         icon: Layers,
         run: () => {
-          openScenesView('timeline');
+          openScenesView('canvas');
           addPlotCard();
         },
       },

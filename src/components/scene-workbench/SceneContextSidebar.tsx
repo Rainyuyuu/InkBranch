@@ -1,6 +1,7 @@
-import React from 'react';
-import { BookOpen, Users } from 'lucide-react';
-import { getCharacterStateTimeline } from '../../lib/storyAnalytics';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Plus, Search, Users, X } from 'lucide-react';
+import { scanManuscriptEntities } from '../../lib/manuscriptScanner';
+import { getCharacterStateTimeline, getWorldStateTimeline } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 import type { NovelData, PlotCard, PlotEdge } from '../../types/novel';
 
@@ -23,6 +24,8 @@ export interface SceneContextSidebarProps {
   onInspectScene: (sceneId: string) => void;
 }
 
+const ALIAS_SPLIT_RE = /[,，、/／]+/;
+
 export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
   card,
   data,
@@ -37,62 +40,315 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
   onInspectScene,
 }) => {
   const { tr } = useI18n();
+  const [dismissedAutoChars, setDismissedAutoChars] = useState<Set<string>>(() => new Set());
+  const [dismissedAutoWorlds, setDismissedAutoWorlds] = useState<Set<string>>(() => new Set());
+  const [charPickerOpen, setCharPickerOpen] = useState(false);
+  const [worldPickerOpen, setWorldPickerOpen] = useState(false);
+  const [charQuery, setCharQuery] = useState('');
+  const [worldQuery, setWorldQuery] = useState('');
+  const charPickerRef = useRef<HTMLDivElement | null>(null);
+  const worldPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDismissedAutoChars(new Set());
+    setDismissedAutoWorlds(new Set());
+    setCharPickerOpen(false);
+    setWorldPickerOpen(false);
+    setCharQuery('');
+    setWorldQuery('');
+  }, [card.id]);
+
+  useEffect(() => {
+    if (!charPickerOpen && !worldPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (charPickerOpen && charPickerRef.current && !charPickerRef.current.contains(e.target as Node)) {
+        setCharPickerOpen(false);
+      }
+      if (worldPickerOpen && worldPickerRef.current && !worldPickerRef.current.contains(e.target as Node)) {
+        setWorldPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [charPickerOpen, worldPickerOpen]);
+
+  // Debounced combined text for zero-jank entity scanning
+  const rawCombinedText = useMemo(
+    () => [card.title, card.summary, ...card.beats, card.notes].join('\n'),
+    [card.beats, card.notes, card.summary, card.title]
+  );
+  const [debouncedText, setDebouncedText] = useState(rawCombinedText);
+
+  useEffect(() => {
+    setDebouncedText((prev) => (prev === rawCombinedText ? prev : prev));
+    const timer = window.setTimeout(() => {
+      setDebouncedText(rawCombinedText);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [rawCombinedText]);
+
+  // Sync immediately when switching cards
+  useEffect(() => {
+    setDebouncedText(rawCombinedText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id]);
+
+  const charById = useMemo(
+    () => new Map(data.characters.map((c) => [c.id, c])),
+    [data.characters]
+  );
+  const worldById = useMemo(
+    () => new Map(data.worldEntries.map((w) => [w.id, w])),
+    [data.worldEntries]
+  );
+
+  // Auto-detect characters & world entries from title + summary + beats + notes (min 2 chars to avoid noise)
+  const { autoCharIds, autoWorldIds } = useMemo(() => {
+    if (!debouncedText.trim()) {
+      return { autoCharIds: [] as string[], autoWorldIds: [] as string[] };
+    }
+    const scan = scanManuscriptEntities(debouncedText, data);
+    const lowerText = debouncedText.toLowerCase();
+
+    const filteredChars = scan.characterIds.filter((cid) => {
+      const ch = charById.get(cid);
+      if (!ch) return false;
+      if (ch.name.trim().length >= 2) return true;
+      if (ch.alias) {
+        return ch.alias
+          .split(ALIAS_SPLIT_RE)
+          .map((a) => a.trim().toLowerCase())
+          .some((a) => a.length >= 2 && lowerText.includes(a));
+      }
+      return false;
+    });
+
+    return {
+      autoCharIds: filteredChars,
+      autoWorldIds: scan.worldIds,
+    };
+  }, [charById, data, debouncedText]);
+
+  const manualCharSet = useMemo(() => new Set(card.characterIds), [card.characterIds]);
+  const manualWorldSet = useMemo(() => new Set(card.worldIds), [card.worldIds]);
+
+  const activeCharIds = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const cid of card.characterIds) {
+      if (charById.has(cid) && !seen.has(cid)) {
+        seen.add(cid);
+        out.push(cid);
+      }
+    }
+    for (const cid of autoCharIds) {
+      if (!seen.has(cid) && !dismissedAutoChars.has(cid)) {
+        seen.add(cid);
+        out.push(cid);
+      }
+    }
+    return out;
+  }, [autoCharIds, card.characterIds, charById, dismissedAutoChars]);
+
+  const activeWorldIds = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const wid of card.worldIds) {
+      if (worldById.has(wid) && !seen.has(wid)) {
+        seen.add(wid);
+        out.push(wid);
+      }
+    }
+    for (const wid of autoWorldIds) {
+      if (!seen.has(wid) && !dismissedAutoWorlds.has(wid)) {
+        seen.add(wid);
+        out.push(wid);
+      }
+    }
+    return out;
+  }, [autoWorldIds, card.worldIds, dismissedAutoWorlds, worldById]);
+
+  const activeCharSet = useMemo(() => new Set(activeCharIds), [activeCharIds]);
+  const activeWorldSet = useMemo(() => new Set(activeWorldIds), [activeWorldIds]);
+
+  const charSearchResults = useMemo(() => {
+    const q = charQuery.trim().toLowerCase();
+    return data.characters
+      .filter((c) => !activeCharSet.has(c.id))
+      .filter(
+        (c) =>
+          !q ||
+          c.name.toLowerCase().includes(q) ||
+          c.alias.toLowerCase().includes(q) ||
+          c.role.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [activeCharSet, charQuery, data.characters]);
+
+  const worldSearchResults = useMemo(() => {
+    const q = worldQuery.trim().toLowerCase();
+    return data.worldEntries
+      .filter((w) => !activeWorldSet.has(w.id))
+      .filter(
+        (w) =>
+          !q ||
+          w.title.toLowerCase().includes(q) ||
+          w.category.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [activeWorldSet, data.worldEntries, worldQuery]);
+
+  const handleRemoveChar = (cid: string) => {
+    if (manualCharSet.has(cid)) {
+      onToggleCharacter(cid);
+    } else {
+      setDismissedAutoChars((prev) => new Set(prev).add(cid));
+    }
+  };
+
+  const handleAddChar = (cid: string) => {
+    setDismissedAutoChars((prev) => {
+      if (!prev.has(cid)) return prev;
+      const next = new Set(prev);
+      next.delete(cid);
+      return next;
+    });
+    if (!manualCharSet.has(cid)) {
+      onToggleCharacter(cid);
+    }
+    setCharQuery('');
+    setCharPickerOpen(false);
+  };
+
+  const handleRemoveWorld = (wid: string) => {
+    if (manualWorldSet.has(wid)) {
+      onToggleWorldEntry(wid);
+    } else {
+      setDismissedAutoWorlds((prev) => new Set(prev).add(wid));
+    }
+  };
+
+  const handleAddWorld = (wid: string) => {
+    setDismissedAutoWorlds((prev) => {
+      if (!prev.has(wid)) return prev;
+      const next = new Set(prev);
+      next.delete(wid);
+      return next;
+    });
+    if (!manualWorldSet.has(wid)) {
+      onToggleWorldEntry(wid);
+    }
+    setWorldQuery('');
+    setWorldPickerOpen(false);
+  };
 
   return (
     <aside
       className="md:col-span-5 xl:col-span-4 border-t md:border-t-0 md:border-l overflow-y-auto p-5 space-y-5"
       style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
     >
-      {/* Characters & Pre-Scene Cumulative State */}
+      {/* Characters & Pre-Scene Cumulative State (Auto-detected + Searchable Picker) */}
       <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
-            <span>
-              {tr('出场人物 & 本场前状态速览', 'Characters & prior state summary')}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold min-w-0">
+            <Users className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
+            <span className="truncate">
+              {tr('出场人物 & 状态速览', 'Characters & prior state')}
             </span>
+            {activeCharIds.length > 0 && (
+              <span className="text-[11px] font-normal" style={{ color: 'var(--text-faint)' }}>
+                {activeCharIds.length}
+              </span>
+            )}
           </div>
-          <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-            {tr(`已选 ${card.characterIds.length} 人`, `${card.characterIds.length} selected`)}
-          </span>
-        </div>
 
-        {/* Restrained Linear Dot-Chip Character Picker */}
-        <div className="flex flex-wrap gap-1.5">
-          {data.characters.map((ch) => {
-            const selected = card.characterIds.includes(ch.id);
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => onToggleCharacter(ch.id)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs cursor-pointer transition"
+          <div ref={charPickerRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setWorldPickerOpen(false);
+                setCharPickerOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-ink)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Plus className="w-3 h-3" />
+              {tr('补充', 'Add')}
+            </button>
+
+            {charPickerOpen && (
+              <div
+                className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-1.5 z-40 space-y-1"
                 style={{
-                  background: selected ? 'var(--bg-elevated)' : 'var(--bg-subtle)',
-                  color: selected ? 'var(--text-ink)' : 'var(--text-muted)',
-                  border: selected
-                    ? `1px solid ${ch.color}`
-                    : '1px solid transparent',
-                  boxShadow: selected ? 'var(--shadow-card)' : 'none',
-                  fontWeight: selected ? 600 : 400,
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: 'var(--shadow-float)',
                 }}
               >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ background: ch.color, opacity: selected ? 1 : 0.45 }}
-                />
-                {ch.name}
-              </button>
-            );
-          })}
+                <div
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}
+                >
+                  <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                  <input
+                    value={charQuery}
+                    onChange={(e) => setCharQuery(e.target.value)}
+                    placeholder={tr('搜索角色姓名/别名…', 'Search name/alias…')}
+                    className="w-full bg-transparent text-xs outline-none border-0 shadow-none"
+                    autoFocus
+                  />
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-0.5">
+                  {charSearchResults.length === 0 ? (
+                    <div className="px-2 py-3 text-center text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                      {tr('没有可补充的角色', 'No more characters')}
+                    </div>
+                  ) : (
+                    charSearchResults.map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => handleAddChar(ch.id)}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: ch.color }}
+                          />
+                          <span className="truncate font-medium">{ch.name}</span>
+                        </span>
+                        {ch.role && (
+                          <span className="text-[10px] shrink-0" style={{ color: 'var(--text-faint)' }}>
+                            {ch.role}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Cumulative State Cards for Active Characters */}
-        {card.characterIds.length > 0 && (
-          <div className="space-y-2 pt-1">
-            {card.characterIds.map((cid) => {
-              const ch = data.characters.find((c) => c.id === cid);
+        {activeCharIds.length === 0 ? (
+          <p className="text-[11px] leading-relaxed px-1" style={{ color: 'var(--text-faint)' }}>
+            {tr(
+              '在细纲里直接写人物名会自动识别，也可点右上角「+ 补充」。',
+              'Characters mentioned in the outline appear automatically, or click "+ Add".'
+            )}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {activeCharIds.map((cid) => {
+              const ch = charById.get(cid);
               if (!ch) return null;
+              const isAuto = !manualCharSet.has(cid);
               const priorStates = getCharacterStateTimeline(cid, data).filter(
                 (item) => curChronoIdx < 0 || item.chronoIndex < curChronoIdx
               );
@@ -134,15 +390,36 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
                           {ch.role}
                         </span>
                       )}
+                      {isAuto && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                          style={{ background: 'var(--bg-subtle)', color: 'var(--text-faint)' }}
+                          title={tr('从文本中自动识别', 'Auto-detected from text')}
+                        >
+                          {tr('自动', 'Auto')}
+                        </span>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onInspectCharacter(ch.id)}
-                      className="text-[11px] hover:underline cursor-pointer shrink-0"
-                      style={{ color: 'var(--accent-indigo)' }}
-                    >
-                      {tr('档案', 'Profile')}
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onInspectCharacter(ch.id)}
+                        className="text-[11px] hover:underline cursor-pointer"
+                        style={{ color: 'var(--accent-indigo)' }}
+                      >
+                        {tr('档案', 'Profile')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveChar(ch.id)}
+                        className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-faint)' }}
+                        title={isAuto ? tr('忽略此自动识别', 'Dismiss auto-detected') : tr('移出本情节', 'Remove')}
+                        aria-label={tr('移除角色', 'Remove character')}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   {latestByCat.size > 0 ? (
@@ -166,7 +443,7 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
                     </div>
                   ) : (
                     <div className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                      {tr('走到本场前暂无状态变动记录', 'No prior state changes before this scene')}
+                      {tr('此前暂无状态变动记录', 'No prior state changes')}
                     </div>
                   )}
                 </div>
@@ -176,44 +453,100 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
         )}
       </section>
 
-      {/* Linked World Entries */}
+      {/* Linked World Entries (Auto-detected + Searchable Picker) */}
       <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />
-            <span>{tr('关联设定速览', 'Linked world entries')}</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold min-w-0">
+            <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-amber)' }} />
+            <span className="truncate">{tr('关联设定速览', 'Linked world entries')}</span>
+            {activeWorldIds.length > 0 && (
+              <span className="text-[11px] font-normal" style={{ color: 'var(--text-faint)' }}>
+                {activeWorldIds.length}
+              </span>
+            )}
           </div>
-          <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-            {tr(`已选 ${card.worldIds.length} 条`, `${card.worldIds.length} selected`)}
-          </span>
-        </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {data.worldEntries.map((w) => {
-            const selected = card.worldIds.includes(w.id);
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => onToggleWorldEntry(w.id)}
-                className="px-2.5 py-1 rounded-full text-xs cursor-pointer transition"
+          <div ref={worldPickerRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCharPickerOpen(false);
+                setWorldPickerOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-ink)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Plus className="w-3 h-3" />
+              {tr('补充', 'Add')}
+            </button>
+
+            {worldPickerOpen && (
+              <div
+                className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-1.5 z-40 space-y-1"
                 style={{
-                  background: selected ? 'var(--accent-amber-soft)' : 'var(--bg-subtle)',
-                  color: selected ? 'var(--accent-amber)' : 'var(--text-muted)',
-                  border: `1px solid ${selected ? 'var(--accent-amber)' : 'transparent'}`,
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: 'var(--shadow-float)',
                 }}
               >
-                {w.title}
-              </button>
-            );
-          })}
+                <div
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}
+                >
+                  <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                  <input
+                    value={worldQuery}
+                    onChange={(e) => setWorldQuery(e.target.value)}
+                    placeholder={tr('搜索设定词条…', 'Search world entry…')}
+                    className="w-full bg-transparent text-xs outline-none border-0 shadow-none"
+                    autoFocus
+                  />
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-0.5">
+                  {worldSearchResults.length === 0 ? (
+                    <div className="px-2 py-3 text-center text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                      {tr('没有可补充的设定', 'No more entries')}
+                    </div>
+                  ) : (
+                    worldSearchResults.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => handleAddWorld(w.id)}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)] text-left"
+                      >
+                        <span className="truncate font-medium">{w.title}</span>
+                        {w.category && (
+                          <span className="text-[10px] shrink-0" style={{ color: 'var(--text-faint)' }}>
+                            {w.category}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {card.worldIds.length > 0 && (
-          <div className="space-y-1.5 pt-1">
-            {card.worldIds.map((wid) => {
-              const w = data.worldEntries.find((e) => e.id === wid);
+        {activeWorldIds.length === 0 ? (
+          <p className="text-[11px] leading-relaxed px-1" style={{ color: 'var(--text-faint)' }}>
+            {tr(
+              '在细纲里直接写设定名会自动识别，也可点右上角「+ 补充」。',
+              'World entries mentioned in the outline appear automatically, or click "+ Add".'
+            )}
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {activeWorldIds.map((wid) => {
+              const w = worldById.get(wid);
               if (!w) return null;
+              const isAuto = !manualWorldSet.has(wid);
               return (
                 <div
                   key={wid}
@@ -224,15 +557,38 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">{w.title}</span>
-                    <button
-                      type="button"
-                      onClick={() => onInspectWorldEntry(w.id)}
-                      className="text-[11px] hover:underline cursor-pointer"
-                      style={{ color: 'var(--accent-indigo)' }}
-                    >
-                      {tr('详情', 'Details')}
-                    </button>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-semibold truncate">{w.title}</span>
+                      {isAuto && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                          style={{ background: 'var(--bg-subtle)', color: 'var(--text-faint)' }}
+                          title={tr('从文本中自动识别', 'Auto-detected from text')}
+                        >
+                          {tr('自动', 'Auto')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onInspectWorldEntry(w.id)}
+                        className="text-[11px] hover:underline cursor-pointer"
+                        style={{ color: 'var(--accent-indigo)' }}
+                      >
+                        {tr('详情', 'Details')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveWorld(w.id)}
+                        className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-faint)' }}
+                        title={isAuto ? tr('忽略此自动识别', 'Dismiss auto-detected') : tr('移出本情节', 'Remove')}
+                        aria-label={tr('移除设定', 'Remove entry')}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
                   {w.summary && (
                     <p
@@ -242,6 +598,39 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
                       {w.summary}
                     </p>
                   )}
+                  {(() => {
+                    const priorWorldStates =
+                      curChronoIdx < 0
+                        ? []
+                        : getWorldStateTimeline(wid, data).filter(
+                            (item) => item.chronoIndex < curChronoIdx
+                          );
+                    if (priorWorldStates.length === 0) return null;
+                    const latestByCat = new Map<string, string>();
+                    for (const st of priorWorldStates) {
+                      latestByCat.set(st.change.category, st.change.detail);
+                    }
+                    return (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {Array.from(latestByCat.entries()).map(([k, v]) => (
+                          <span
+                            key={k}
+                            className="text-[11px] px-2 py-0.5 rounded-md"
+                            style={{
+                              background: 'var(--accent-amber-soft)',
+                              color: 'var(--text-ink)',
+                            }}
+                          >
+                            <strong style={{ color: 'var(--accent-amber)' }}>
+                              {k}
+                              {tr('：', ': ')}
+                            </strong>
+                            {v}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

@@ -10,6 +10,8 @@ import type {
   PlotCard,
   PlotStatus,
   TimelineAct,
+  WorldEntry,
+  WorldStateChange,
 } from '../types/novel';
 import { isOffscreenPlotCard, TRACK_COLORS } from './storyConstants';
 import {
@@ -53,6 +55,13 @@ export interface CharacterTimelineStateItem {
 
 export type CharacterStatePoint = CharacterTimelineStateItem;
 
+export interface WorldTimelineStateItem {
+  scene: PlotCard;
+  actName: string;
+  chronoIndex: number;
+  change: WorldStateChange;
+}
+
 export interface EntityActPresence {
   actId: string;
   actName: string;
@@ -84,12 +93,14 @@ export interface StoryAnalyticsIndex {
   charAppearanceCountMap: Map<string, number>;
   worldAppearanceCountMap: Map<string, number>;
   charStateTimelineMap: Map<string, CharacterTimelineStateItem[]>;
+  worldStateTimelineMap: Map<string, WorldTimelineStateItem[]>;
   foreshadowingAnalysisMap: Map<string, ForeshadowingHealth>;
   foreshadowingThreadMap: Map<string, ForeshadowingThread>;
   foreshadowingStats: ForeshadowingStats;
 }
 
 const EMPTY_STATE_TIMELINE: CharacterTimelineStateItem[] = [];
+const EMPTY_WORLD_STATE_TIMELINE: WorldTimelineStateItem[] = [];
 const storyAnalyticsCache = new WeakMap<NovelData, StoryAnalyticsIndex>();
 
 function analyzeForeshadowingWithMaps(
@@ -200,6 +211,7 @@ export function getStoryAnalyticsIndex(data: NovelData): StoryAnalyticsIndex {
   const charAppearanceCountMap = new Map<string, number>();
   const worldAppearanceCountMap = new Map<string, number>();
   const charStateTimelineMap = new Map<string, CharacterTimelineStateItem[]>();
+  const worldStateTimelineMap = new Map<string, WorldTimelineStateItem[]>();
 
   chronoScenes.forEach((scene, idx) => {
     chronoIndexMap.set(scene.id, idx);
@@ -246,6 +258,23 @@ export function getStoryAnalyticsIndex(data: NovelData): StoryAnalyticsIndex {
         if (!list) {
           list = [];
           charStateTimelineMap.set(change.characterId, list);
+        }
+        list.push({
+          scene,
+          actName,
+          chronoIndex: idx,
+          change,
+        });
+      }
+    }
+
+    const wChanges = scene.worldStateChanges;
+    if (wChanges && wChanges.length > 0) {
+      for (const change of wChanges) {
+        let list = worldStateTimelineMap.get(change.worldId);
+        if (!list) {
+          list = [];
+          worldStateTimelineMap.set(change.worldId, list);
         }
         list.push({
           scene,
@@ -355,6 +384,7 @@ export function getStoryAnalyticsIndex(data: NovelData): StoryAnalyticsIndex {
     charAppearanceCountMap,
     worldAppearanceCountMap,
     charStateTimelineMap,
+    worldStateTimelineMap,
     foreshadowingAnalysisMap,
     foreshadowingThreadMap,
     foreshadowingStats,
@@ -424,6 +454,27 @@ export function getCharacterStateUpToScene(
   if (limit === undefined) return EMPTY_STATE_TIMELINE;
   const timeline = index.charStateTimelineMap.get(characterId);
   if (!timeline || timeline.length === 0) return EMPTY_STATE_TIMELINE;
+  return timeline.filter((item) => item.chronoIndex <= limit);
+}
+
+export function getWorldStateTimeline(
+  worldId: string,
+  data: NovelData
+): WorldTimelineStateItem[] {
+  return getStoryAnalyticsIndex(data).worldStateTimelineMap.get(worldId) ?? EMPTY_WORLD_STATE_TIMELINE;
+}
+
+export function getWorldStateUpToScene(
+  worldId: string,
+  sceneId: string,
+  data: NovelData
+): WorldTimelineStateItem[] {
+  if (!sceneId) return EMPTY_WORLD_STATE_TIMELINE;
+  const index = getStoryAnalyticsIndex(data);
+  const limit = index.chronoIndexMap.get(sceneId);
+  if (limit === undefined) return EMPTY_WORLD_STATE_TIMELINE;
+  const timeline = index.worldStateTimelineMap.get(worldId);
+  if (!timeline || timeline.length === 0) return EMPTY_WORLD_STATE_TIMELINE;
   return timeline.filter((item) => item.chronoIndex <= limit);
 }
 
@@ -665,14 +716,40 @@ export function formatSceneOutlineForWriting(scene: PlotCard, data: NovelData): 
     lines.push(...foreItems);
   }
 
-  // Linked world entries
+  // Linked world entries (with pre-scene state summary)
   if (scene.worldIds.length > 0) {
+    const chronoMap = getSceneChronoIndexMap(data);
+    const curIdx = chronoMap.get(scene.id);
     lines.push('');
     lines.push('【关联设定】');
     for (const wid of scene.worldIds) {
       const w = data.worldEntries.find((e) => e.id === wid);
       if (!w) continue;
-      lines.push(`- ${w.title}${w.summary ? `：${w.summary}` : ''}`);
+      const priorStates =
+        curIdx === undefined
+          ? EMPTY_WORLD_STATE_TIMELINE
+          : getWorldStateTimeline(wid, data).filter((item) => item.chronoIndex < curIdx);
+      const latestByCat = new Map<string, string>();
+      for (const st of priorStates) {
+        latestByCat.set(st.change.category, st.change.detail);
+      }
+      const stateNote =
+        latestByCat.size > 0
+          ? `（当前状态：${Array.from(latestByCat.entries())
+              .map(([k, v]) => `${k}：${v}`)
+              .join('；')}）`
+          : '';
+      lines.push(`- ${w.title}${w.summary ? `：${w.summary}` : ''}${stateNote}`);
+    }
+  }
+
+  // World state changes happening IN this scene
+  if ((scene.worldStateChanges ?? []).length > 0) {
+    lines.push('');
+    lines.push('【本场设定状态变动】');
+    for (const wsc of scene.worldStateChanges ?? []) {
+      const w = data.worldEntries.find((e) => e.id === wsc.worldId);
+      lines.push(`- ${w?.title || '未知设定'} [${wsc.category}]：${wsc.detail}`);
     }
   }
 
@@ -872,13 +949,40 @@ export interface ChapterContinuityCharacterMovement {
   lastSeenChapterTitle?: string;
 }
 
+export interface ChapterContinuityWorldState {
+  worldId: string;
+  worldTitle: string;
+  worldCategory: string;
+  inCurrentChapter: boolean;
+  inNextChapter: boolean;
+  categories: ChapterContinuityCharacterCategoryState[];
+}
+
+export interface ChapterContinuityWorldStateChangeItem {
+  changeId: string;
+  sceneId: string;
+  sceneTitle: string;
+  worldId: string;
+  worldTitle: string;
+  worldCategory: string;
+  category: string;
+  detail: string;
+}
+
+export interface ChapterContinuityUpcomingWorldStateChange
+  extends ChapterContinuityWorldStateChangeItem {
+  isCurrentChapterWorld: boolean;
+}
+
 export interface ChapterContinuityBefore {
   characterStates: ChapterContinuityCharacterState[];
+  worldStates: ChapterContinuityWorldState[];
   openForeshadowings: ChapterContinuityOpenForeshadowing[];
 }
 
 export interface ChapterContinuityCurrent {
   stateChanges: ChapterContinuityStateChangeItem[];
+  worldStateChanges: ChapterContinuityWorldStateChangeItem[];
   foreshadowingMilestones: ChapterContinuityForeshadowingMilestone[];
   beatProgress: ChapterContinuityBeatProgress;
   appearingCharacterIds: string[];
@@ -892,6 +996,7 @@ export interface ChapterContinuityNext {
   transitionOut: string;
   scenes: ChapterContinuityNextSceneSummary[];
   upcomingStateChanges: ChapterContinuityUpcomingStateChange[];
+  upcomingWorldStateChanges: ChapterContinuityUpcomingWorldStateChange[];
   upcomingForeshadowings: ChapterContinuityForeshadowingMilestone[];
   characterMovements: ChapterContinuityCharacterMovement[];
 }
@@ -955,6 +1060,18 @@ export function analyzeChapterContinuity(
     };
   };
 
+  const worldMap = new Map<string, WorldEntry>();
+  for (const w of data.worldEntries) {
+    worldMap.set(w.id, w);
+  }
+  const getWorldMeta = (wid: string) => {
+    const w = worldMap.get(wid);
+    return {
+      title: w?.title || '未知设定',
+      category: w?.category?.trim() || '',
+    };
+  };
+
   const prevChapters = sortedChapters.slice(0, idx);
   const currentChapter = sortedChapters[idx];
   const nextChapter = sortedChapters[idx + 1] ?? null;
@@ -994,10 +1111,12 @@ export function analyzeChapterContinuity(
   const nextSceneOrderMap = new Map<string, number>();
   nextSceneIds.forEach((sid, i) => nextSceneOrderMap.set(sid, i));
 
-  // 本章 & 下一章出场人物集合
+  // 本章 & 下一章出场人物与关联设定集合
   const currentAppearingIds: string[] = [];
   const currentAppearingSet = new Set<string>();
   const currentInvolvedCharSet = new Set<string>();
+  const currentWorldOrderMap = new Map<string, number>();
+  const currentInvolvedWorldSet = new Set<string>();
   for (const sid of currentSceneIds) {
     const scene = sceneMap.get(sid);
     if (!scene) continue;
@@ -1011,11 +1130,22 @@ export function analyzeChapterContinuity(
     for (const sc of scene.stateChanges ?? []) {
       currentInvolvedCharSet.add(sc.characterId);
     }
+    for (const wid of scene.worldIds) {
+      if (!currentWorldOrderMap.has(wid)) {
+        currentWorldOrderMap.set(wid, currentWorldOrderMap.size);
+      }
+      currentInvolvedWorldSet.add(wid);
+    }
+    for (const wsc of scene.worldStateChanges ?? []) {
+      currentInvolvedWorldSet.add(wsc.worldId);
+    }
   }
 
   const nextAppearingIds: string[] = [];
   const nextAppearingSet = new Set<string>();
   const nextInvolvedCharSet = new Set<string>();
+  const nextWorldOrderMap = new Map<string, number>();
+  const nextInvolvedWorldSet = new Set<string>();
   for (const sid of nextSceneIds) {
     const scene = sceneMap.get(sid);
     if (!scene) continue;
@@ -1029,34 +1159,69 @@ export function analyzeChapterContinuity(
     for (const sc of scene.stateChanges ?? []) {
       nextInvolvedCharSet.add(sc.characterId);
     }
+    for (const wid of scene.worldIds) {
+      if (!nextWorldOrderMap.has(wid)) {
+        nextWorldOrderMap.set(wid, nextWorldOrderMap.size);
+      }
+      nextInvolvedWorldSet.add(wid);
+    }
+    for (const wsc of scene.worldStateChanges ?? []) {
+      nextInvolvedWorldSet.add(wsc.worldId);
+    }
   }
 
   // ========== 1. 进入本章前（before）==========
   const charCatHistoryMap = new Map<string, Map<string, ChapterContinuityStateHistoryEntry[]>>();
+  const worldCatHistoryMap = new Map<string, Map<string, ChapterContinuityStateHistoryEntry[]>>();
   for (const sid of prevSceneIds) {
     const scene = sceneMap.get(sid);
-    if (!scene || !scene.stateChanges || scene.stateChanges.length === 0) continue;
+    if (!scene) continue;
     const ch = prevSceneChapterMap.get(sid);
-    for (const sc of scene.stateChanges) {
-      const cat = sc.category.trim() || '状态';
-      let catMap = charCatHistoryMap.get(sc.characterId);
-      if (!catMap) {
-        catMap = new Map<string, ChapterContinuityStateHistoryEntry[]>();
-        charCatHistoryMap.set(sc.characterId, catMap);
+    if (scene.stateChanges && scene.stateChanges.length > 0) {
+      for (const sc of scene.stateChanges) {
+        const cat = sc.category.trim() || '状态';
+        let catMap = charCatHistoryMap.get(sc.characterId);
+        if (!catMap) {
+          catMap = new Map<string, ChapterContinuityStateHistoryEntry[]>();
+          charCatHistoryMap.set(sc.characterId, catMap);
+        }
+        let hist = catMap.get(cat);
+        if (!hist) {
+          hist = [];
+          catMap.set(cat, hist);
+        }
+        hist.push({
+          changeId: sc.id,
+          sceneId: scene.id,
+          sceneTitle: scene.title,
+          chapterId: ch?.id ?? '',
+          chapterTitle: ch?.title ?? '',
+          detail: sc.detail,
+        });
       }
-      let hist = catMap.get(cat);
-      if (!hist) {
-        hist = [];
-        catMap.set(cat, hist);
+    }
+    if (scene.worldStateChanges && scene.worldStateChanges.length > 0) {
+      for (const wsc of scene.worldStateChanges) {
+        const cat = wsc.category.trim() || '状态';
+        let catMap = worldCatHistoryMap.get(wsc.worldId);
+        if (!catMap) {
+          catMap = new Map<string, ChapterContinuityStateHistoryEntry[]>();
+          worldCatHistoryMap.set(wsc.worldId, catMap);
+        }
+        let hist = catMap.get(cat);
+        if (!hist) {
+          hist = [];
+          catMap.set(cat, hist);
+        }
+        hist.push({
+          changeId: wsc.id,
+          sceneId: scene.id,
+          sceneTitle: scene.title,
+          chapterId: ch?.id ?? '',
+          chapterTitle: ch?.title ?? '',
+          detail: wsc.detail,
+        });
       }
-      hist.push({
-        changeId: sc.id,
-        sceneId: scene.id,
-        sceneTitle: scene.title,
-        chapterId: ch?.id ?? '',
-        chapterTitle: ch?.title ?? '',
-        detail: sc.detail,
-      });
     }
   }
 
@@ -1107,6 +1272,52 @@ export function analyzeChapterContinuity(
       return (
         (nextCharOrderMap.get(a.characterId) ?? 9999) -
         (nextCharOrderMap.get(b.characterId) ?? 9999)
+      );
+    }
+    return 0;
+  });
+
+  const beforeWorldStates: ChapterContinuityWorldState[] = [];
+  for (const [wid, catMap] of worldCatHistoryMap.entries()) {
+    const meta = getWorldMeta(wid);
+    const categories: ChapterContinuityCharacterCategoryState[] = [];
+    for (const [category, history] of catMap.entries()) {
+      const latest = history[history.length - 1];
+      categories.push({
+        category,
+        latestDetail: latest.detail,
+        latestSceneId: latest.sceneId,
+        latestSceneTitle: latest.sceneTitle,
+        latestChapterId: latest.chapterId,
+        latestChapterTitle: latest.chapterTitle,
+        historyCount: history.length,
+        history,
+      });
+    }
+    beforeWorldStates.push({
+      worldId: wid,
+      worldTitle: meta.title,
+      worldCategory: meta.category,
+      inCurrentChapter: currentInvolvedWorldSet.has(wid),
+      inNextChapter: nextInvolvedWorldSet.has(wid),
+      categories,
+    });
+  }
+
+  beforeWorldStates.sort((a, b) => {
+    const rankA = a.inCurrentChapter ? 0 : a.inNextChapter ? 1 : 2;
+    const rankB = b.inCurrentChapter ? 0 : b.inNextChapter ? 1 : 2;
+    if (rankA !== rankB) return rankA - rankB;
+    if (rankA === 0) {
+      return (
+        (currentWorldOrderMap.get(a.worldId) ?? 9999) -
+        (currentWorldOrderMap.get(b.worldId) ?? 9999)
+      );
+    }
+    if (rankA === 1) {
+      return (
+        (nextWorldOrderMap.get(a.worldId) ?? 9999) -
+        (nextWorldOrderMap.get(b.worldId) ?? 9999)
       );
     }
     return 0;
@@ -1182,6 +1393,7 @@ export function analyzeChapterContinuity(
 
   // ========== 2. 本章内（current）==========
   const currentStateChanges: ChapterContinuityStateChangeItem[] = [];
+  const currentWorldStateChanges: ChapterContinuityWorldStateChangeItem[] = [];
   for (const sid of currentSceneIds) {
     const scene = sceneMap.get(sid);
     if (!scene) continue;
@@ -1196,6 +1408,19 @@ export function analyzeChapterContinuity(
         characterColor: meta.color,
         category: sc.category.trim() || '状态',
         detail: sc.detail,
+      });
+    }
+    for (const wsc of scene.worldStateChanges ?? []) {
+      const meta = getWorldMeta(wsc.worldId);
+      currentWorldStateChanges.push({
+        changeId: wsc.id,
+        sceneId: scene.id,
+        sceneTitle: scene.title,
+        worldId: wsc.worldId,
+        worldTitle: meta.title,
+        worldCategory: meta.category,
+        category: wsc.category.trim() || '状态',
+        detail: wsc.detail,
       });
     }
   }
@@ -1254,6 +1479,7 @@ export function analyzeChapterContinuity(
 
     const nextScenes: ChapterContinuityNextSceneSummary[] = [];
     const upcomingStateChanges: ChapterContinuityUpcomingStateChange[] = [];
+    const upcomingWorldStateChanges: ChapterContinuityUpcomingWorldStateChange[] = [];
 
     for (const sid of nextSceneIds) {
       const scene = sceneMap.get(sid);
@@ -1282,12 +1508,37 @@ export function analyzeChapterContinuity(
           isCurrentChapterChar: currentInvolvedCharSet.has(sc.characterId),
         });
       }
+
+      for (const wsc of scene.worldStateChanges ?? []) {
+        const meta = getWorldMeta(wsc.worldId);
+        upcomingWorldStateChanges.push({
+          changeId: wsc.id,
+          sceneId: scene.id,
+          sceneTitle: scene.title,
+          worldId: wsc.worldId,
+          worldTitle: meta.title,
+          worldCategory: meta.category,
+          category: wsc.category.trim() || '状态',
+          detail: wsc.detail,
+          isCurrentChapterWorld: currentInvolvedWorldSet.has(wsc.worldId),
+        });
+      }
     }
 
     // 优先展示本章出场人物在下一章的状态变动，组内维持场景顺序
     upcomingStateChanges.sort((a, b) => {
       if (a.isCurrentChapterChar !== b.isCurrentChapterChar) {
         return a.isCurrentChapterChar ? -1 : 1;
+      }
+      return (
+        (nextSceneOrderMap.get(a.sceneId) ?? 9999) -
+        (nextSceneOrderMap.get(b.sceneId) ?? 9999)
+      );
+    });
+
+    upcomingWorldStateChanges.sort((a, b) => {
+      if (a.isCurrentChapterWorld !== b.isCurrentChapterWorld) {
+        return a.isCurrentChapterWorld ? -1 : 1;
       }
       return (
         (nextSceneOrderMap.get(a.sceneId) ?? 9999) -
@@ -1369,6 +1620,7 @@ export function analyzeChapterContinuity(
       transitionOut,
       scenes: nextScenes,
       upcomingStateChanges,
+      upcomingWorldStateChanges,
       upcomingForeshadowings,
       characterMovements,
     };
@@ -1383,10 +1635,12 @@ export function analyzeChapterContinuity(
     nextSceneIds,
     before: {
       characterStates: beforeCharacterStates,
+      worldStates: beforeWorldStates,
       openForeshadowings,
     },
     current: {
       stateChanges: currentStateChanges,
+      worldStateChanges: currentWorldStateChanges,
       foreshadowingMilestones: currentForeshadowingMilestones,
       beatProgress,
       appearingCharacterIds: currentAppearingIds,

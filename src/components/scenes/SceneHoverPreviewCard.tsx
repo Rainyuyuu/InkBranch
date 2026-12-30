@@ -197,9 +197,9 @@ interface LinkedForeshadowingItem {
 
 interface LinkedStateChangeItem {
   id: string;
-  characterId: string;
-  characterName: string;
-  characterColor: string;
+  kind: 'character' | 'world';
+  entityName: string;
+  entityColor: string;
   category: string;
   detail: string;
 }
@@ -262,17 +262,30 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
       }
     }
 
-    const stateChanges: LinkedStateChangeItem[] = (card.stateChanges ?? []).map((sc) => {
-      const ch = charMap.get(sc.characterId);
-      return {
-        id: sc.id,
-        characterId: sc.characterId,
-        characterName: ch?.name ?? tr('未知角色', 'Unknown'),
-        characterColor: ch?.color ?? 'var(--text-faint)',
-        category: sc.category,
-        detail: sc.detail,
-      };
-    });
+    const stateChanges: LinkedStateChangeItem[] = [
+      ...(card.stateChanges ?? []).map((sc) => {
+        const ch = charMap.get(sc.characterId);
+        return {
+          id: sc.id,
+          kind: 'character' as const,
+          entityName: ch?.name ?? tr('未知角色', 'Unknown'),
+          entityColor: ch?.color ?? 'var(--text-faint)',
+          category: sc.category,
+          detail: sc.detail,
+        };
+      }),
+      ...(card.worldStateChanges ?? []).map((wsc) => {
+        const w = worldMap.get(wsc.worldId);
+        return {
+          id: wsc.id,
+          kind: 'world' as const,
+          entityName: w?.title ?? tr('未知设定', 'Unknown lore'),
+          entityColor: 'var(--accent-amber)',
+          category: wsc.category,
+          detail: wsc.detail,
+        };
+      }),
+    ];
 
     const beats = card.beats.map((b) => b.trim()).filter(Boolean);
     const tags = card.tags.map((t) => t.trim()).filter(Boolean);
@@ -689,7 +702,7 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
                   <Activity className="w-3 h-3" />
                   <span>
                     {tr(
-                      `本场人物状态变动 (${resolved.stateChanges.length})`,
+                      `本场状态变动 (${resolved.stateChanges.length})`,
                       `State changes (${resolved.stateChanges.length})`
                     )}
                   </span>
@@ -702,16 +715,29 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
                       style={{ background: 'var(--bg-subtle)' }}
                     >
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: sc.characterColor }}
-                        />
-                        <span className="font-medium">{sc.characterName}</span>
+                        {sc.kind === 'world' ? (
+                          <BookOpen
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{ color: 'var(--accent-amber)' }}
+                          />
+                        ) : (
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ background: sc.entityColor }}
+                          />
+                        )}
+                        <span className="font-medium">{sc.entityName}</span>
                         <span
                           className="px-1.5 py-0.2 rounded text-[10px] font-medium"
                           style={{
-                            background: 'var(--accent-indigo-soft)',
-                            color: 'var(--accent-indigo)',
+                            background:
+                              sc.kind === 'world'
+                                ? 'var(--accent-amber-soft)'
+                                : 'var(--accent-indigo-soft)',
+                            color:
+                              sc.kind === 'world'
+                                ? 'var(--accent-amber)'
+                                : 'var(--accent-indigo)',
                           }}
                         >
                           {sc.category}

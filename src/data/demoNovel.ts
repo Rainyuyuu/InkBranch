@@ -4,6 +4,59 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 
+const WUGANG_MAP_SVG_RAW = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600">
+  <rect width="900" height="600" fill="#E9E2D4"/>
+  <path d="M0 440 Q180 410 360 445 T720 430 T900 455 L900 600 L0 600 Z" fill="#D5DFE4" opacity="0.65"/>
+  <path d="M0 490 Q220 460 450 495 T900 480 L900 600 L0 600 Z" fill="#C2D0D8" opacity="0.7"/>
+  <path d="M120 460 C95 340 165 180 340 110 C495 50 675 95 760 220 C820 310 810 420 715 470 C610 520 460 485 330 500 C215 512 140 495 120 460 Z" fill="#F6F1E7" stroke="#8A7960" stroke-width="3"/>
+  <path d="M240 285 C265 170 435 120 565 155 C655 180 680 265 620 320 C550 385 345 375 240 285 Z" fill="#EFE7D8" stroke="#A6957B" stroke-width="2" stroke-dasharray="6 4"/>
+  <circle cx="450" cy="170" r="34" fill="#FBF8F1" stroke="#B84333" stroke-width="2.5"/>
+  <circle cx="450" cy="170" r="18" fill="none" stroke="#B84333" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <line x1="450" y1="170" x2="450" y2="155" stroke="#B84333" stroke-width="2"/>
+  <line x1="450" y1="170" x2="462" y2="176" stroke="#B84333" stroke-width="2"/>
+  <text x="450" y="222" text-anchor="middle" font-size="14" font-family="serif" fill="#7B3025" font-weight="600">上城区 · 海潮主钟塔</text>
+  <line x1="205" y1="345" x2="695" y2="365" stroke="#6E6353" stroke-width="4" stroke-linecap="round"/>
+  <text x="450" y="340" text-anchor="middle" font-size="12" font-family="serif" fill="#6E6353">潮汐防波堤</text>
+  <path d="M250 390 L610 410" stroke="#A6957B" stroke-width="2" stroke-dasharray="5 5"/>
+  <rect x="215" y="376" width="84" height="46" rx="8" fill="#E9DFCE" stroke="#8A7960" stroke-width="1.5"/>
+  <rect x="335" y="384" width="90" height="40" rx="8" fill="#E9DFCE" stroke="#8A7960" stroke-width="1.5"/>
+  <rect x="615" y="402" width="110" height="50" rx="8" fill="#DFD6C7" stroke="#A87124" stroke-width="1.8" stroke-dasharray="5 3"/>
+  <text x="257" y="404" text-anchor="middle" font-size="12" font-family="serif" fill="#436E5A">修表铺街区</text>
+  <text x="380" y="409" text-anchor="middle" font-size="12" font-family="serif" fill="#2B4C7E">锈锚广场</text>
+  <text x="670" y="432" text-anchor="middle" font-size="12" font-family="serif" fill="#8A5A1A">旧港黑市</text>
+  <text x="450" y="555" text-anchor="middle" font-size="16" font-family="serif" fill="#4A6475" letter-spacing="8">雾港外海 · 潮雾禁区</text>
+  <g transform="translate(805,80)" stroke="#8A7960" fill="none">
+    <circle r="30" stroke-width="1.5"/>
+    <path d="M0 -24 L6 0 L0 24 L-6 0 Z" fill="#8A7960" opacity="0.25"/>
+    <text x="0" y="-34" text-anchor="middle" font-size="12" font-family="serif" fill="#6E6353" stroke="none">N</text>
+  </g>
+  <text x="42" y="54" font-size="22" font-family="serif" fill="#4A4033" font-weight="700" letter-spacing="3">雾港孤岛舆图</text>
+  <text x="42" y="76" font-size="11" font-family="serif" fill="#7D715E">示例测试地图 · 点击「添加钉点」落点 · 双击主钟塔下钻子地图</text>
+</svg>`;
+
+const WUGANG_MAP_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(WUGANG_MAP_SVG_RAW)}`;
+
+const SILENCE_ROOM_MAP_SVG_RAW = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600">
+  <rect width="900" height="600" fill="#EAE4D8"/>
+  <rect x="60" y="60" width="780" height="480" rx="28" fill="#F6F1E7" stroke="#8A7960" stroke-width="3"/>
+  <circle cx="450" cy="300" r="190" fill="#EFE9DD" stroke="#9E3A2F" stroke-width="2" stroke-dasharray="8 6"/>
+  <circle cx="450" cy="300" r="118" fill="#FBF8F1" stroke="#8A7960" stroke-width="2"/>
+  <circle cx="450" cy="230" r="46" fill="#F4EFE4" stroke="#B84333" stroke-width="2.5"/>
+  <circle cx="450" cy="230" r="18" fill="#B84333" opacity="0.22"/>
+  <line x1="450" y1="276" x2="450" y2="395" stroke="#8A7960" stroke-width="2.5" stroke-dasharray="5 4"/>
+  <text x="450" y="295" text-anchor="middle" font-size="13" font-family="serif" fill="#7B3025" font-weight="600">主钟共振摆锤投影区</text>
+  <rect x="175" y="330" width="145" height="72" rx="10" fill="#E6DFD1" stroke="#735D78" stroke-width="2"/>
+  <text x="247" y="370" text-anchor="middle" font-size="12" font-family="serif" fill="#544259">匠师遗言密档台</text>
+  <rect x="580" y="336" width="145" height="72" rx="10" fill="#E3EAE4" stroke="#436E5A" stroke-width="2"/>
+  <text x="652" y="376" text-anchor="middle" font-size="12" font-family="serif" fill="#325444">声纹减压气闸门</text>
+  <path d="M450 490 L450 540" stroke="#2B4C7E" stroke-width="4" stroke-linecap="round"/>
+  <text x="450" y="518" text-anchor="middle" font-size="11" font-family="serif" fill="#2B4C7E">水下暗渠出口</text>
+  <text x="92" y="106" font-size="22" font-family="serif" fill="#4A4033" font-weight="700" letter-spacing="3">海潮主钟塔 · 静音钟室平面图</text>
+  <text x="92" y="128" font-size="11" font-family="serif" fill="#7D715E">子地图示例 · 真空隔离密室 · 点击左上角面包屑返回雾港舆图</text>
+</svg>`;
+
+const SILENCE_ROOM_MAP_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(SILENCE_ROOM_MAP_SVG_RAW)}`;
+
 export const DEMO_BASE_NOVEL: NovelData = {
   schemaVersion: 1,
   meta: {
@@ -101,6 +154,15 @@ export const DEMO_BASE_NOVEL: NovelData = {
       archetype: '体制内的清醒叛逆者',
       age: '28岁',
       faction: '钟楼议会旧档局',
+      factionHistory: [
+        {
+          id: 'cfh-shenyan-1',
+          actId: 'act-3',
+          sceneId: 'plot-5',
+          faction: '雾港下城修表铺',
+          note: '静音钟室摊牌后脱离旧档局，与林深公开并肩',
+        },
+      ],
       summary: '表面严谨冷淡的上城女书记官，暗中记录了十年间被抹去的时间账本。',
       motivation: '替被议会掩盖的兄长昭雪，让雾港不再靠掠夺下城维生。',
       flaw: '对上城仍有归属纠结，行事审慎有时错失良机。',
@@ -170,8 +232,30 @@ export const DEMO_BASE_NOVEL: NovelData = {
       id: 'rel-1',
       sourceId: 'char-linshen',
       targetId: 'char-shenyan',
-      label: '秘密同盟',
-      color: '#436E5A',
+      label: '陌生 / 互相试探',
+      color: '#A87124',
+      dashed: true,
+      startActId: 'act-2',
+      stages: [
+        {
+          id: 'rst-rel1-1',
+          actId: 'act-2',
+          sceneId: 'plot-3',
+          label: '秘密同盟',
+          color: '#436E5A',
+          dashed: false,
+          note: '旧档局雨夜交锋后核对怀表记号，达成情报互换',
+        },
+        {
+          id: 'rst-rel1-2',
+          actId: 'act-3',
+          sceneId: 'plot-5',
+          label: '生死托付',
+          color: '#2B4C7E',
+          dashed: false,
+          note: '静音钟室摊牌后彻底信任彼此',
+        },
+      ],
       description: '从互相戒备到共享禁忌档案，成为彼此唯一信任的搭档。',
     },
     {
@@ -215,6 +299,53 @@ export const DEMO_BASE_NOVEL: NovelData = {
       color: '#735D78',
       dashed: true,
       description: '五十年前共同校准主钟，后因是否启用“抽时阀”彻底决裂。',
+    },
+  ],
+  factionRelations: [
+    {
+      id: 'frel-1',
+      sourceFaction: '钟楼议会',
+      targetFaction: '雾港下城修表铺',
+      label: '抽时压制 / 监管',
+      color: '#B84333',
+      description: '议会借校时权暗中转嫁时间损耗，并监视修表匠群体。',
+    },
+    {
+      id: 'frel-2',
+      sourceFaction: '钟楼议会',
+      targetFaction: '旧港黑市',
+      label: '表面封禁 / 暗中默许',
+      color: '#A87124',
+      dashed: true,
+      stages: [
+        {
+          id: 'rst-frel2-1',
+          actId: 'act-2',
+          sceneId: 'plot-4',
+          label: '全面清剿 / 决裂',
+          color: '#B84333',
+          dashed: false,
+          note: '密账外泄后顾怀章封锁三号排水闸，彻底切断灰区交易',
+        },
+      ],
+      description: '明面清剿走私艇，实则默许黑市流通少量违禁配件。',
+    },
+    {
+      id: 'frel-3',
+      sourceFaction: '旧港黑市',
+      targetFaction: '雾港下城修表铺',
+      label: '灰区互助 / 暗道交易',
+      color: '#436E5A',
+      description: '以精密零件换取情报与潜入上城的排水道通行权。',
+    },
+    {
+      id: 'frel-4',
+      sourceFaction: '钟楼议会旧档局',
+      targetFaction: '钟楼议会',
+      label: '下属机构 / 暗流',
+      color: '#2B4C7E',
+      dashed: true,
+      description: '归属议会管辖，但部分书记官已暗中保存被篡改的原始账本。',
     },
   ],
   worldEntries: [
@@ -269,6 +400,49 @@ export const DEMO_BASE_NOVEL: NovelData = {
         { key: '代表地标', value: '锈锚广场、钟老修表铺' },
       ],
       tags: ['场景', '阶层对照'],
+      mapImage: WUGANG_MAP_SVG,
+      mapPins: [
+        {
+          id: 'pin-demo-tower',
+          x: 50,
+          y: 28,
+          label: '海潮主钟塔 · 静音钟室',
+          color: '#B84333',
+          note: '上城区时间锚点核心，正下方藏有真空静音钟室。',
+          targetKind: 'world',
+          targetId: 'world-silence-room',
+        },
+        {
+          id: 'pin-demo-square',
+          x: 42,
+          y: 58,
+          label: '锈锚广场（停摆案发地）',
+          color: '#2B4C7E',
+          note: '主钟停摆三秒时老船工白发离世，紧握议会内部铜牌。',
+          targetKind: 'plot',
+          targetId: 'plot-1',
+        },
+        {
+          id: 'pin-demo-shop',
+          x: 28,
+          y: 66,
+          label: '钟老修表铺',
+          color: '#436E5A',
+          note: '林深的落脚处，双面青铜怀表在此首次出现逆转。',
+          targetKind: 'character',
+          targetId: 'char-linshen',
+        },
+        {
+          id: 'pin-demo-blackmarket',
+          x: 74,
+          y: 72,
+          label: '旧港黑市三号排水闸',
+          color: '#A87124',
+          note: '涨潮前清场的灰区交易点，连通潜入上城的水下暗梯。',
+          targetKind: 'world',
+          targetId: 'world-blackmarket',
+        },
+      ],
     },
     {
       id: 'world-silence-room',
@@ -281,6 +455,52 @@ export const DEMO_BASE_NOVEL: NovelData = {
         { key: '风险等级', value: '极高（进入后外界时间停滞感知错乱）' },
       ],
       tags: ['密室', '高潮舞台'],
+      mapImage: SILENCE_ROOM_MAP_SVG,
+      mapPins: [
+        {
+          id: 'pin-sr-pendulum',
+          x: 50,
+          y: 38,
+          label: '主钟共振摆锤核心',
+          color: '#B84333',
+          note: '全岛时间流速锚点所在，大满潮前夜在此摊牌。',
+          targetKind: 'plot',
+          targetId: 'plot-5',
+        },
+        {
+          id: 'pin-sr-desk',
+          x: 28,
+          y: 60,
+          label: '初代匠师遗言密档台',
+          color: '#735D78',
+          note: '封存五十年前大退潮日志与钟老留下的逆摆图纸。',
+          targetKind: 'character',
+          targetId: 'char-zhonglao',
+        },
+        {
+          id: 'pin-sr-lock',
+          x: 72,
+          y: 62,
+          label: '声纹减压锁（需双面怀表）',
+          color: '#436E5A',
+          note: '需两面指针重合方可解锁真空隔离气闸门。',
+          targetKind: 'world',
+          targetId: 'world-watch',
+        },
+      ],
+    },
+    {
+      id: 'world-blackmarket',
+      title: '旧港黑市',
+      category: '势力',
+      summary: '盘踞在潮雾排水闸与废弃船坞间的走私网络，流通“静止沙漏”与禁售零件。',
+      details:
+        '没有统一首领，靠三条铁律维持秩序：不问来路、不碰议会正印、涨潮前清场。白汐熟知这里的每条暗渠。',
+      attributes: [
+        { key: '核心地盘', value: '旧港三号排水闸、浮木码头' },
+        { key: '流通硬通货', value: '校准过的老黄铜游丝、纯净煤油' },
+      ],
+      tags: ['势力', '灰区情报'],
     },
   ],
   plotCards: [
@@ -303,13 +523,16 @@ export const DEMO_BASE_NOVEL: NovelData = {
         { id: 'sc-1', characterId: 'char-linshen', category: '持有物', detail: '从下城老人手中获得议会内部铜牌' },
         { id: 'sc-2', characterId: 'char-linshen', category: '已知秘密', detail: '察觉海潮主钟并非自然走时，听见异常低频错拍' },
       ],
+      worldStateChanges: [
+        { id: 'wsc-1', worldId: 'world-rule-tide', category: '规则揭露', detail: '主钟首次停摆三秒，下城出现瞬间白发“失时症”死者' },
+      ],
       position: { x: 80, y: 120 },
     },
     {
       id: 'plot-2',
       title: '怀表夹层的微缩图纸',
-      summary: '林深拆解养父遗留的[[双面青铜怀表]]，发现内壁蚀刻着主钟地下密室的声学密码。',
-      beats: ['怀表在主钟停摆瞬间开始倒转', '显微镜下发现钟老的加密笔迹', '密码指向不存在于公开蓝图中的“[[静音钟室]]”'],
+      summary: '林深拆解养父遗留的双面青铜怀表，发现内壁蚀刻着主钟地下密室的声学密码。',
+      beats: ['怀表在主钟停摆瞬间开始倒转', '显微镜下发现钟老的加密笔迹', '密码指向不存在于公开蓝图中的“静音钟室”'],
       notes: '埋下核心伏笔，为第三卷潜入静音钟室铺路。',
       actId: 'act-1',
       trackId: 'track-secret',
@@ -323,12 +546,15 @@ export const DEMO_BASE_NOVEL: NovelData = {
       stateChanges: [
         { id: 'sc-3', characterId: 'char-linshen', category: '持有物', detail: '解开双面青铜怀表夹层，获得静音钟室声学密码' },
       ],
+      worldStateChanges: [
+        { id: 'wsc-2', worldId: 'world-watch', category: '能力', detail: '在主钟停摆瞬间背面指针倒转激活，表壳内壁显露静音钟室微缩图纸' },
+      ],
       position: { x: 80, y: 360 },
     },
     {
       id: 'plot-3',
       title: '旧档局的雨夜交易',
-      summary: '林深借[[白汐]]的走私通道潜入上城旧档局，与同样在追查失时账本的[[沈砚]]正面撞上。',
+      summary: '林深借白汐的走私通道潜入上城旧档局，与同样在追查失时账本的沈砚正面撞上。',
       beats: ['两人在档案架间短暂交锋', '沈砚认出林深的怀表与兄长遗物同源', '达成秘密情报互换协议'],
       notes: '双主角正式汇合，确立“下城匠人 × 上城书记官”的搭档化学反应。',
       actId: 'act-2',
@@ -346,9 +572,45 @@ export const DEMO_BASE_NOVEL: NovelData = {
       position: { x: 460, y: 270 },
     },
     {
+      id: 'plot-3-a',
+      parentId: 'plot-3',
+      title: '暗道潜入上城',
+      summary: '白汐领着林深穿过潮雾排水闸，用旧港黑市的暗号避开议会夜巡队，从水下暗梯潜入旧档局后窗。',
+      beats: ['排水闸口偶遇黑市接应人，白汐付出一枚游丝换取钥匙', '赶在涨潮封门前卡着最后十秒钻出铁栅'],
+      notes: '短促紧张的开场潜入节拍，顺手展示旧港黑市生态与白汐的机敏。',
+      actId: 'act-2',
+      trackId: 'track-bond',
+      order: 0,
+      timeLabel: '子夜 · 排水暗道',
+      status: 'locked',
+      tension: 5,
+      characterIds: ['char-linshen', 'char-baixi'],
+      worldIds: ['world-blackmarket'],
+      tags: ['潜入', '子情节'],
+      position: { x: 100, y: 660 },
+    },
+    {
+      id: 'plot-3-b',
+      parentId: 'plot-3',
+      title: '档案架间的试探与结盟',
+      summary: '林深翻找铜牌编号时撞见独自抄录密账的沈砚；两人从短兵相接转为核对双面怀表工艺，约定互换情报。',
+      beats: ['沈砚反手锁死档案室铁门质问林深来意', '双面怀表上的声纹刻度让沈砚认出兄长遗物的同源记号', '两人敲定下一次在锈锚广场的联络暗号'],
+      notes: '情绪张力拉满的双主角对手戏，收尾直接接出“抽时阀密账”。',
+      actId: 'act-2',
+      trackId: 'track-bond',
+      order: 1,
+      timeLabel: '雾夜 · 旧档局',
+      status: 'draft',
+      tension: 7,
+      characterIds: ['char-linshen', 'char-shenyan'],
+      worldIds: ['world-council', 'world-watch'],
+      tags: ['对手戏', '子情节'],
+      position: { x: 460, y: 660 },
+    },
+    {
       id: 'plot-4',
       title: '抽时阀的残酷账本',
-      summary: '沈砚破译十年校时密账，证实[[钟楼议会]]并非无法阻止时差，而是刻意将上城损耗转嫁给[[雾港下城区]]。',
+      summary: '沈砚破译十年校时密账，证实钟楼议会并非无法阻止时差，而是刻意将上城损耗转嫁给雾港下城区。',
       beats: ['账本显示每次大潮恰好抽取下城三万小时寿命', '顾怀章亲笔签署了历次放行令', '林深情绪爆发，决定在大满潮前公之于众'],
       notes: '中点反转：从自然灾变转为人为制度性掠夺。',
       actId: 'act-2',
@@ -363,6 +625,10 @@ export const DEMO_BASE_NOVEL: NovelData = {
       stateChanges: [
         { id: 'sc-5', characterId: 'char-linshen', category: '已知秘密', detail: '彻底掌握“抽时阀”掠夺下城寿命的铁证' },
         { id: 'sc-6', characterId: 'char-shenyan', category: '已知秘密', detail: '确认兄长失踪与顾怀章签署的校时密账直接相关' },
+      ],
+      worldStateChanges: [
+        { id: 'wsc-3', worldId: 'world-rule-tide', category: '规则揭露', detail: '证实所谓潮汐损耗实为议会开启“抽时阀”人为转嫁下城三万小时寿命' },
+        { id: 'wsc-4', worldId: 'world-council', category: '势力格局', detail: '十年校时密账被沈砚破译外泄，议会内部维稳派与改良派裂痕加剧' },
       ],
       position: { x: 460, y: 40 },
     },
@@ -381,6 +647,10 @@ export const DEMO_BASE_NOVEL: NovelData = {
       characterIds: ['char-linshen', 'char-shenyan', 'char-gu', 'char-zhonglao'],
       worldIds: ['world-silence-room', 'world-watch'],
       tags: ['分水岭', '高潮对峙'],
+      worldStateChanges: [
+        { id: 'wsc-5', worldId: 'world-watch', category: '状态', detail: '两面指针重合，成功打开静音钟室真空减压气闸门' },
+        { id: 'wsc-6', worldId: 'world-silence-room', category: '状态', detail: '封存五十年的真空密室被开启，钟老留下的原始大退潮日志重见天日' },
+      ],
       position: { x: 830, y: 180 },
     },
   ],
@@ -440,10 +710,11 @@ export const DEMO_BASE_NOVEL: NovelData = {
       order: 0,
       sceneIds: ['plot-1', 'plot-2'],
       status: 'locked',
-      notes: '开篇两个场景连着写，先炸出异象再切回修表铺拆怀表埋钩子。',
+      notes: '开篇两个情节连着写，先炸出异象再切回修表铺拆怀表埋钩子。',
+      hook: '老船工手里的议会铜牌从何而来？钟老留下的怀表又为何在主钟停摆瞬间逆转？',
       targetWords: 3000,
       draft:
-        '霜月朔夜的大潮比往年更沉。修表铺窗外的盐雾裹着铁锈味压下来，[[林深]]正把一枚生锈的擒纵轮浸入煤油，耳膜忽然捕捉到一声极不寻常的哑响。\n\n海潮主钟停了。\n\n不是齿轮卡死的尖啸，而是像一只巨兽在雾港上空屏住了呼吸。铺子里挂满四壁的七十二只旧钟齐刷刷倒跳半格，桌角那枚[[钟老]]留下的[[双面青铜怀表]]，背面从未动过的青铜细针猛地逆转了一圈。\n\n三秒后，门被撞开，浑身湿透的[[白汐]]脸色发白：“林深，锈锚广场出事了——老船工在钟停的那三秒里，头发全白了。”',
+        '霜月朔夜的大潮比往年更沉。修表铺窗外的盐雾裹着铁锈味压下来，林深正把一枚生锈的擒纵轮浸入煤油，耳膜忽然捕捉到一声极不寻常的哑响。\n\n海潮主钟停了。\n\n不是齿轮卡死的尖啸，而是像一只巨兽在雾港上空屏住了呼吸。铺子里挂满四壁的七十二只旧钟齐刷刷倒跳半格，桌角那枚钟老留下的双面青铜怀表，背面从未动过的青铜细针猛地逆转了一圈。\n\n三秒后，门被撞开，浑身湿透的白汐脸色发白：“林深，锈锚广场出事了——老船工在钟停的那三秒里，头发全白了。”',
     },
     {
       id: 'chap-2',
@@ -452,6 +723,9 @@ export const DEMO_BASE_NOVEL: NovelData = {
       sceneIds: ['plot-3', 'plot-4'],
       status: 'draft',
       notes: '双主角碰面与账本揭秘合在一大章里，节奏紧凑。',
+      hook: '沈砚摊开十年校时密账，顾怀章亲笔签署的放行令究竟牵扯多少条人命？',
+      draft:
+        '旧港三号排水闸的铁锈味比街面上更呛鼻。白汐压低帽檐，把一枚校准过的老黄铜游丝弹进闸口哨兵的油灯影里，替林深换来半柱香的空档。\n\n“水下暗梯尽头就是钟楼议会旧档局的后窗，”白汐回头提醒，“天亮涨潮前必须回来，否则整条暗渠都会被灌死。”\n\n林深摸了摸贴在胸口的双面青铜怀表，金属表壳隔着湿衣透出微凉的棱角。他顺着青苔石梯翻进档案架阴影，还没来得及辨认铜牌上的残缺编号，一道冷清的嗓音便贴着耳后响起：“把你手里的东西放下。”',
     },
     {
       id: 'chap-3',

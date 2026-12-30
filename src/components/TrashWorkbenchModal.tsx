@@ -60,7 +60,7 @@ interface FilterTabDef {
 
 const FILTER_TABS: readonly FilterTabDef[] = [
   { id: 'all', zh: '全部', en: 'All', icon: Trash2 },
-  { id: 'plot', zh: '场景', en: 'Scenes', icon: Layers },
+  { id: 'plot', zh: '情节', en: 'Plots', icon: Layers },
   { id: 'chapter', zh: '章节', en: 'Chapters', icon: BookMarked },
   { id: 'character', zh: '角色', en: 'Characters', icon: Users },
   { id: 'world', zh: '设定', en: 'World', icon: BookOpen },
@@ -81,7 +81,7 @@ function getKindMeta(
   switch (kind) {
     case 'plot':
       return {
-        label: isEn ? 'Scene' : '场景',
+        label: isEn ? 'Plot' : '情节',
         icon: Layers,
         color: 'var(--accent-indigo)',
         bg: 'var(--accent-indigo-soft)',
@@ -199,8 +199,8 @@ function buildAssetBadges(record: AnyTrashRecord, locale: 'zh' | 'en'): string[]
     if (record.entity.sceneIds.length > 0) {
       badges.push(
         isEn
-          ? `${record.entity.sceneIds.length} scene(s)`
-          : `${record.entity.sceneIds.length} 个场景`
+          ? `${record.entity.sceneIds.length} plot(s)`
+          : `${record.entity.sceneIds.length} 个情节`
       );
     }
   } else if (record.entityKind === 'character') {
@@ -855,8 +855,8 @@ export const TrashWorkbenchModal: React.FC = () => {
                   <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                     {totalCount === 0
                       ? tr(
-                          '你在任何剧情线删除的场景、章节、角色、设定、伏笔或灵感，都会安全暂存于此，随时可跨分支找回。',
-                          'Deleted scenes, chapters, characters, world entries, clues, and sparks stay safely here and can be restored into any branch.'
+                          '你在任何剧情线删除的情节、章节、角色、设定、伏笔或灵感，都会安全暂存于此，随时可跨分支找回。',
+                          'Deleted plots, chapters, characters, world entries, clues, and sparks stay safely here and can be restored into any branch.'
                         )
                       : tr(
                           '试试切换上方分类筛选，或清空搜索关键词查看全部废稿。',
@@ -1541,7 +1541,7 @@ const PlotDetailPreview: React.FC<{
 
       {entity.summary && (
         <div>
-          <SectionLabel>{tr('场景概要', 'Summary')}</SectionLabel>
+          <SectionLabel>{tr('情节细纲', 'Summary')}</SectionLabel>
           <p className="leading-relaxed whitespace-pre-wrap">{entity.summary}</p>
         </div>
       )}
@@ -1709,11 +1709,11 @@ const ChapterDetailPreview: React.FC<{
 
       <div>
         <SectionLabel>
-          {tr(`原包含场景（${entity.sceneIds.length}）`, `Original Scenes (${entity.sceneIds.length})`)}
+          {tr(`原包含情节（${entity.sceneIds.length}）`, `Original Plots (${entity.sceneIds.length})`)}
         </SectionLabel>
         {entity.sceneIds.length === 0 ? (
           <p className="text-[13px]" style={{ color: 'var(--text-faint)' }}>
-            {tr('本章未编排场景', 'No scenes assigned to this chapter')}
+            {tr('本章未编排情节', 'No plots assigned to this chapter')}
           </p>
         ) : (
           <ol className="space-y-1.5 list-decimal pl-5">

@@ -1,14 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Check, ChevronRight, Layers, Plus } from 'lucide-react';
 import { getObsidianHost } from '../lib/hostBridge';
+import { getPlotTreeIndex, wouldCreatePlotCycle } from '../lib/plotTree';
 import {
   formatSceneOutlineForWriting,
   getChronologicalScenes,
   isSceneUnassigned,
 } from '../lib/storyAnalytics';
-import { suggestWhatIfBranchName } from '../lib/storyConstants';
+import { PLOT_STATUS_MAP, suggestWhatIfBranchName } from '../lib/storyConstants';
 import { getVariantGroupMembers } from '../lib/textDiff';
 import { useInspirations } from '../store/InspirationContext';
 import { useNovel } from '../store/NovelContext';
+import { mutateAddChildPlotCard, mutateReparentPlotCard } from '../store/novelMutations';
 import { useI18n } from '../store/SettingsContext';
 import { useWorkbenchUI } from '../store/WorkbenchUIContext';
 import { getInspirationKind } from '../types/inspiration';
@@ -40,6 +43,7 @@ export const SceneWorkbenchModal: React.FC = () => {
     setInspector,
     jumpToEntityFromScene,
     updatePlotCard,
+    updateNovel,
     deletePlotCard,
     createSceneVariant,
     linkSceneAsVariant,
@@ -51,6 +55,8 @@ export const SceneWorkbenchModal: React.FC = () => {
     deleteForeshadowingMilestone,
     addSceneStateChange,
     deleteSceneStateChange,
+    addSceneWorldStateChange,
+    deleteSceneWorldStateChange,
     uploadAsset,
     resolveAssetUrl,
     openWhatIfModal,
@@ -60,6 +66,7 @@ export const SceneWorkbenchModal: React.FC = () => {
 
   const {
     openChapterInWriter,
+    openPlotCanvasAt,
     setViewMode,
   } = useWorkbenchUI();
 
@@ -72,12 +79,36 @@ export const SceneWorkbenchModal: React.FC = () => {
 
   const [copied, setCopied] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [childSectionExpanded, setChildSectionExpanded] = useState(false);
+  const [newChildTitle, setNewChildTitle] = useState('');
 
   const data = repo?.data;
   const card = useMemo(() => {
     if (!data || !inspector || inspector.kind !== 'plot') return null;
     return data.plotCards.find((p) => p.id === inspector.id) ?? null;
   }, [data, inspector]);
+
+  useEffect(() => {
+    setChildSectionExpanded(false);
+    setNewChildTitle('');
+  }, [card?.id]);
+
+  const treeIndex = useMemo(() => (data ? getPlotTreeIndex(data) : null), [data]);
+  const ancestors = useMemo(
+    () => (card && treeIndex ? (treeIndex.ancestorsById.get(card.id) ?? []) : []),
+    [card, treeIndex]
+  );
+  const childCards = useMemo(
+    () => (card && treeIndex ? (treeIndex.childrenByParent.get(card.id) ?? []) : []),
+    [card, treeIndex]
+  );
+  const selfProgress = card && treeIndex ? treeIndex.progressById.get(card.id) : undefined;
+  const parentCandidates = useMemo(() => {
+    if (!data || !card) return [];
+    return data.plotCards.filter(
+      (c) => c.id !== card.id && !wouldCreatePlotCycle(data, card.id, c.id)
+    );
+  }, [card, data]);
 
   const chronoScenes = useMemo(() => (data ? getChronologicalScenes(data) : []), [data]);
   const curChronoIdx = useMemo(() => {
@@ -91,6 +122,19 @@ export const SceneWorkbenchModal: React.FC = () => {
     for (const p of data?.plotCards ?? []) {
       for (const sc of p.stateChanges ?? []) {
         if (sc.category.trim()) set.add(sc.category.trim());
+      }
+    }
+    return Array.from(set);
+  }, [data?.plotCards, isEn]);
+
+  const existingWorldStateCategories = useMemo(() => {
+    const defaults = isEn
+      ? ['Status', 'Owner', 'Ability', 'Faction', 'Rule', 'Damaged']
+      : ['状态', '归属', '能力', '势力格局', '规则揭露', '损毁'];
+    const set = new Set<string>(defaults);
+    for (const p of data?.plotCards ?? []) {
+      for (const wsc of p.worldStateChanges ?? []) {
+        if (wsc.category.trim()) set.add(wsc.category.trim());
       }
     }
     return Array.from(set);
@@ -221,8 +265,8 @@ export const SceneWorkbenchModal: React.FC = () => {
 
   const handleRequestDelete = () => {
     void confirm({
-      title: tr('删除场景', 'Delete scene'),
-      message: tr(`确定删除场景「${card.title}」吗？`, `Delete scene "${card.title}"?`),
+      title: tr('删除情节', 'Delete plot'),
+      message: tr(`确定删除情节「${card.title}」吗？`, `Delete plot "${card.title}"?`),
       confirmText: tr('删除', 'Delete'),
       cancelText: tr('取消', 'Cancel'),
       danger: true,
@@ -359,7 +403,7 @@ export const SceneWorkbenchModal: React.FC = () => {
       onClick={() => setInspector(null)}
       role="dialog"
       aria-modal="true"
-      aria-label={tr(`场景工作台：${card.title}`, `Scene workbench: ${card.title}`)}
+      aria-label={tr(`情节工作台：${card.title}`, `Plot workbench: ${card.title}`)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -368,6 +412,8 @@ export const SceneWorkbenchModal: React.FC = () => {
         {/* Top Workbench Header */}
         <SceneHeaderBar
           card={card}
+          allCards={data.plotCards}
+          siblingIds={new Set(variantSiblings.map((s) => s.id))}
           unassigned={unassigned}
           primaryChapter={primaryChapter}
           prevScene={prevScene}
@@ -397,35 +443,74 @@ export const SceneWorkbenchModal: React.FC = () => {
           onForkWhatIf={() =>
             openWhatIfModal(card.title, suggestWhatIfBranchName(card.title, locale))
           }
+          onCreateVariant={(variantLabel) => {
+            createSceneVariant(card.id, { variantLabel });
+          }}
+          onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
           onRequestDelete={handleRequestDelete}
           onClose={() => setInspector(null)}
         />
 
+        {/* Ancestor breadcrumb strip when nested */}
+        {ancestors.length > 0 && (
+          <div
+            className="px-5 py-1.5 border-b flex items-center gap-1 text-[11.5px] shrink-0 overflow-x-auto no-scrollbar"
+            style={{
+              borderColor: 'var(--border-ink)',
+              background: 'var(--bg-canvas)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => openPlotCanvasAt(null)}
+              className="px-1 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+              style={{ color: 'var(--text-faint)' }}
+            >
+              {tr('全部剧情', 'All plots')}
+            </button>
+            {ancestors.map((anc) => (
+              <React.Fragment key={anc.id}>
+                <ChevronRight className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                <button
+                  type="button"
+                  onClick={() => setInspector({ kind: 'plot', id: anc.id })}
+                  className="px-1 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer truncate max-w-[180px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {anc.title}
+                </button>
+              </React.Fragment>
+            ))}
+            <ChevronRight className="w-3 h-3 shrink-0" style={{ color: 'var(--text-faint)' }} />
+            <span className="font-medium truncate" style={{ color: 'var(--text-ink)' }}>
+              {card.title}
+            </span>
+          </div>
+        )}
+
         {/* Two-Column Body (side-by-side at >=768px so 150% DPI laptops stay 2-column) */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
-          {/* LEFT COLUMN: Scene Blueprint Editor (~60%) */}
-          <div className="md:col-span-7 xl:col-span-8 overflow-y-auto p-5 space-y-5">
-            {variantSiblings.length >= 2 && (
-              <SceneVariantsBar
-                card={card}
-                allCards={data.plotCards}
-                siblings={variantSiblings}
-                chapters={data.chapters ?? []}
-                inputStyle={inputStyle}
-                onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
-                onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
-                onCreateVariant={(variantLabel) => {
-                  createSceneVariant(card.id, { variantLabel });
-                }}
-                onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
-                onUnlinkVariant={() => unlinkSceneVariant(card.id)}
-                onOpenCompare={() => {
-                  if (card.variantGroupId) {
-                    openVariantCompare(card.variantGroupId, card.id);
-                  }
-                }}
-              />
-            )}
+          {/* LEFT COLUMN: Plot Blueprint Editor (~60%) */}
+          <div className="md:col-span-7 xl:col-span-8 overflow-y-auto p-5 space-y-4">
+            <SceneVariantsBar
+              card={card}
+              allCards={data.plotCards}
+              siblings={variantSiblings}
+              chapters={data.chapters ?? []}
+              inputStyle={inputStyle}
+              onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
+              onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
+              onCreateVariant={(variantLabel) => {
+                createSceneVariant(card.id, { variantLabel });
+              }}
+              onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
+              onUnlinkVariant={() => unlinkSceneVariant(card.id)}
+              onOpenCompare={() => {
+                if (card.variantGroupId) {
+                  openVariantCompare(card.variantGroupId, card.id);
+                }
+              }}
+            />
 
             <ScenePlacementRow
               card={card}
@@ -433,6 +518,10 @@ export const SceneWorkbenchModal: React.FC = () => {
               tracks={data.tracks}
               chapters={data.chapters ?? []}
               assignedChapterIds={assignedChapterIds}
+              parentCandidates={parentCandidates}
+              onReparentCard={(parentId) =>
+                updateNovel((d) => mutateReparentPlotCard(d, card.id, parentId))
+              }
               colLabel={colLabel}
               rowLabel={rowLabel}
               inputStyle={inputStyle}
@@ -442,50 +531,189 @@ export const SceneWorkbenchModal: React.FC = () => {
               onMentionEntity={handleAutoLinkMention}
             />
 
+            {/* Notes directly beneath outline */}
+            <SceneNotesAndTagsSection
+              part="notes"
+              notes={card.notes}
+              tags={card.tags}
+              inputStyle={inputStyle}
+              onChangeNotes={(notes) => patchCard({ notes })}
+              onChangeTags={(tags) => patchCard({ tags })}
+              onMentionEntity={handleAutoLinkMention}
+            />
+
+            {/* Child Plots Breakdown (collapse-when-empty) */}
+            {childCards.length === 0 && !childSectionExpanded ? (
+              <button
+                type="button"
+                onClick={() => setChildSectionExpanded(true)}
+                className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs cursor-pointer transition hover:bg-[var(--bg-hover)] text-left"
+                style={{
+                  background: 'transparent',
+                  border: '1px dashed var(--border-ink)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tr('拆解为子情节（钻进细化）', 'Break down into sub-plots')}</span>
+                </span>
+                <span className="text-[10.5px] shrink-0 hidden sm:inline" style={{ color: 'var(--text-faint)' }}>
+                  {tr('不限层级', 'Unlimited depth')}
+                </span>
+              </button>
+            ) : (
+              <section
+                className="p-3.5 rounded-xl space-y-2.5"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-ink)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
+                    <span>{tr('子情节拆解', 'Sub-plots')}</span>
+                    {selfProgress?.hasChildren && (
+                      <span
+                        className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded inline-flex items-center gap-0.5"
+                        style={
+                          selfProgress.isComplete
+                            ? {
+                                background: 'var(--accent-sage-soft)',
+                                color: 'var(--accent-sage)',
+                              }
+                            : {
+                                background: 'var(--bg-subtle)',
+                                color: 'var(--text-muted)',
+                              }
+                        }
+                      >
+                        {selfProgress.isComplete && <Check className="w-2.5 h-2.5" />}
+                        {selfProgress.done}/{selfProgress.total}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openPlotCanvasAt(card.id)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    <span>{tr('在画布中拆细', 'Open sub-canvas')}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+
+                {childCards.length > 0 && (
+                  <div className="space-y-1">
+                    {childCards.map((child) => {
+                      const cp = treeIndex?.progressById.get(child.id);
+                      const statusMeta = PLOT_STATUS_MAP[child.status];
+                      const dotColor =
+                        child.status === 'locked'
+                          ? 'var(--accent-sage)'
+                          : child.status === 'draft'
+                            ? 'var(--accent-indigo)'
+                            : child.status === 'cut'
+                              ? 'var(--text-faint)'
+                              : 'var(--accent-amber)';
+                      return (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => setInspector({ kind: 'plot', id: child.id })}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition hover:bg-[var(--bg-hover)] text-left"
+                          style={{ background: 'var(--bg-subtle)' }}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ background: dotColor }}
+                            />
+                            <span className="font-medium truncate">{child.title}</span>
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0 text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
+                            {cp?.hasChildren && (
+                              <span className="font-mono-code">
+                                {cp.done}/{cp.total}
+                              </span>
+                            )}
+                            <span>{isEn ? statusMeta.en : statusMeta.zh}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = newChildTitle.trim();
+                    if (!trimmed) return;
+                    updateNovel(
+                      (d) =>
+                        mutateAddChildPlotCard(d, card.id, { title: trimmed }).data
+                    );
+                    setNewChildTitle('');
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    value={newChildTitle}
+                    onChange={(e) => setNewChildTitle(e.target.value)}
+                    placeholder={tr('输入子情节标题，回车添加…', 'Sub-plot title, press Enter…')}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg text-xs outline-none"
+                    style={inputStyle}
+                    autoFocus={childCards.length === 0}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newChildTitle.trim()}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-40"
+                    style={{ background: 'var(--accent-indigo)' }}
+                  >
+                    {tr('+ 添加', '+ Add')}
+                  </button>
+                </form>
+              </section>
+            )}
+
             <SceneBeatsSection
+              cardId={card.id}
               beats={card.beats}
               inputStyle={inputStyle}
               onChangeBeats={(beats) => patchCard({ beats })}
             />
 
             <SceneStateChangesSection
+              cardId={card.id}
               stateChanges={card.stateChanges ?? []}
+              worldStateChanges={card.worldStateChanges ?? []}
               characters={data.characters}
+              worldEntries={data.worldEntries}
               existingCategories={existingStateCategories}
+              existingWorldCategories={existingWorldStateCategories}
               inputStyle={inputStyle}
               onAddStateChange={handleAddStateChange}
               onDeleteStateChange={(changeId) => deleteSceneStateChange(card.id, changeId)}
+              onAddWorldStateChange={(worldId, category, detail) =>
+                addSceneWorldStateChange(card.id, worldId, category, detail)
+              }
+              onDeleteWorldStateChange={(changeId) =>
+                deleteSceneWorldStateChange(card.id, changeId)
+              }
             />
 
             <SceneForeshadowingSection
+              cardId={card.id}
               linkedMilestones={linkedMilestones}
               allForeshadowings={data.foreshadowings ?? []}
               inputStyle={inputStyle}
               onAttachMilestone={handleAttachForeshadowing}
               onDeleteMilestone={deleteForeshadowingMilestone}
             />
-
-            {variantSiblings.length < 2 && (
-              <SceneVariantsBar
-                card={card}
-                allCards={data.plotCards}
-                siblings={variantSiblings}
-                chapters={data.chapters ?? []}
-                inputStyle={inputStyle}
-                onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
-                onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
-                onCreateVariant={(variantLabel) => {
-                  createSceneVariant(card.id, { variantLabel });
-                }}
-                onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
-                onUnlinkVariant={() => unlinkSceneVariant(card.id)}
-                onOpenCompare={() => {
-                  if (card.variantGroupId) {
-                    openVariantCompare(card.variantGroupId, card.id);
-                  }
-                }}
-              />
-            )}
 
             <SceneMediaAndLinksSection
               images={card.images ?? []}
@@ -506,7 +734,9 @@ export const SceneWorkbenchModal: React.FC = () => {
               onOpenLightbox={setLightboxUrl}
             />
 
+            {/* Quiet tags row at the very bottom */}
             <SceneNotesAndTagsSection
+              part="tags"
               notes={card.notes}
               tags={card.tags}
               inputStyle={inputStyle}

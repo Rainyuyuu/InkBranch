@@ -63,20 +63,13 @@ export const PLOT_STATUS_LIST: readonly PlotStatusMeta[] = [
     badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
     dotColor: '#1D7A59',
   },
-  {
-    id: 'cut',
-    zh: '暂弃',
-    en: 'Cut',
-    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-    dotColor: '#C94035',
-  },
 ] as const;
 
 export const PLOT_STATUS_MAP: Record<PlotStatus, PlotStatusMeta> = {
   idea: PLOT_STATUS_LIST[0],
   draft: PLOT_STATUS_LIST[1],
   locked: PLOT_STATUS_LIST[2],
-  cut: PLOT_STATUS_LIST[3],
+  cut: PLOT_STATUS_LIST[0],
 };
 
 export function getPlotStatusLabel(status: PlotStatus | string, locale: Locale = 'zh'): string {

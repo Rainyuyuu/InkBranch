@@ -1,20 +1,28 @@
-import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 
 export interface SceneBeatsSectionProps {
+  cardId?: string;
   beats: string[];
   inputStyle: React.CSSProperties;
   onChangeBeats: (beats: string[]) => void;
 }
 
 export const SceneBeatsSection: React.FC<SceneBeatsSectionProps> = ({
+  cardId,
   beats,
   inputStyle,
   onChangeBeats,
 }) => {
   const { tr } = useI18n();
   const [newBeat, setNewBeat] = useState('');
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+    setNewBeat('');
+  }, [cardId]);
 
   const moveBeat = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
@@ -32,14 +40,29 @@ export const SceneBeatsSection: React.FC<SceneBeatsSectionProps> = ({
     setNewBeat('');
   };
 
+  if (beats.length === 0 && !expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="w-full px-3 py-2 rounded-xl flex items-center gap-1.5 text-xs cursor-pointer transition hover:bg-[var(--bg-hover)] text-left"
+        style={{
+          background: 'transparent',
+          border: '1px dashed var(--border-ink)',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <Plus className="w-3.5 h-3.5 shrink-0" />
+        <span>{tr('拆成逐条关键桥段（可选）', 'Break down into ordered beats (optional)')}</span>
+      </button>
+    );
+  }
+
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <label className="text-xs font-semibold">
-          {tr(
-            '关键桥段（按顺序推进，写正文时逐条照着写）',
-            'Key beats (ordered checkpoints for drafting)'
-          )}
+          {tr('关键桥段', 'Key beats')}
         </label>
         <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
           {tr(`共 ${beats.length} 条`, `${beats.length} total`)}
@@ -119,6 +142,7 @@ export const SceneBeatsSection: React.FC<SceneBeatsSectionProps> = ({
             )}
             className="flex-1 px-3 py-1.5 rounded-xl text-xs outline-none"
             style={inputStyle}
+            autoFocus={beats.length === 0}
           />
           <button
             type="button"

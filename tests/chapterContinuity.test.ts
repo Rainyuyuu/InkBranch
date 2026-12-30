@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBrowserManuscriptBridge } from '../src/lib/browserManuscriptBridge';
 import { validateAndNormalizeNovelData } from '../src/lib/novelSchema';
-import { analyzeChapterContinuity, resolveChapterActId } from '../src/lib/storyAnalytics';
+import {
+  analyzeChapterContinuity,
+  getWorldStateTimeline,
+  getWorldStateUpToScene,
+  resolveChapterActId,
+} from '../src/lib/storyAnalytics';
 import type {
   Chapter,
   Character,
@@ -600,4 +605,90 @@ test('browserManuscriptBridge.renameManuscript safely renames, auto-suffixes on 
   const suffixed3 = await bridge.renameManuscript('小说正文/书/另一章.md', '小说正文/书/重名章.md');
   assert.deepEqual(suffixed3, { ok: true, path: '小说正文/书/重名章 (3).md' });
   assert.equal((await bridge.readManuscript('小说正文/书/重名章 (3).md')).content, '另一章正文');
+});
+
+test('world state timeline & analyzeChapterContinuity track dynamic lore without spoilers', () => {
+  const data = buildMultiChapterStory();
+  data.worldEntries = [
+    {
+      id: 'w-watch',
+      title: '双面怀表',
+      category: '物品',
+      summary: '神秘怀表',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+    {
+      id: 'w-council',
+      title: '钟楼议会',
+      category: '势力',
+      summary: '上城权力机构',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+  ];
+
+  // s1 (ch-1): w-watch 状态初显
+  // s3 (ch-2): w-watch 状态更新 + w-council 格局变化
+  // s4 (ch-3): w-watch 能力揭露 + w-council 状态更新
+  const plotMap = new Map(data.plotCards.map((p) => [p.id, p]));
+  plotMap.get('s1')!.worldIds = ['w-watch'];
+  plotMap.get('s1')!.worldStateChanges = [
+    { id: 'wsc-1', worldId: 'w-watch', category: '状态', detail: '背面指针开始倒转' },
+  ];
+  plotMap.get('s3')!.worldIds = ['w-watch', 'w-council'];
+  plotMap.get('s3')!.worldStateChanges = [
+    { id: 'wsc-2', worldId: 'w-watch', category: '状态', detail: '表壳夹层被打开' },
+    { id: 'wsc-3', worldId: 'w-council', category: '势力格局', detail: '议会内部出现改良派暗流' },
+  ];
+  plotMap.get('s4')!.worldIds = ['w-watch', 'w-council'];
+  plotMap.get('s4')!.worldStateChanges = [
+    { id: 'wsc-4', worldId: 'w-watch', category: '能力', detail: '解锁静音钟室声纹气闸' },
+    { id: 'wsc-5', worldId: 'w-council', category: '势力格局', detail: '密账外泄导致维稳派动摇' },
+  ];
+
+  // 1. Global timeline & up-to-scene helper
+  const watchTimeline = getWorldStateTimeline('w-watch', data);
+  assert.deepEqual(
+    watchTimeline.map((item) => item.change.id),
+    ['wsc-1', 'wsc-2', 'wsc-4']
+  );
+  const upToS3 = getWorldStateUpToScene('w-watch', 's3', data);
+  assert.deepEqual(
+    upToS3.map((item) => item.change.id),
+    ['wsc-1', 'wsc-2']
+  );
+
+  // 2. Continuity at ch-2: before has only s1 (no s3/s4 spoilers), current has s3, next has s4
+  const ch2 = analyzeChapterContinuity('ch-2', data);
+  assert.ok(ch2);
+  assert.equal(ch2.before.worldStates.length, 1);
+  assert.equal(ch2.before.worldStates[0].worldId, 'w-watch');
+  assert.equal(ch2.before.worldStates[0].inCurrentChapter, true);
+  assert.equal(ch2.before.worldStates[0].categories[0].latestDetail, '背面指针开始倒转');
+  assert.deepEqual(
+    ch2.current.worldStateChanges.map((wsc) => wsc.changeId),
+    ['wsc-2', 'wsc-3']
+  );
+  assert.ok(ch2.next);
+  assert.deepEqual(
+    ch2.next.upcomingWorldStateChanges.map((u) => ({
+      id: u.changeId,
+      isCur: u.isCurrentChapterWorld,
+    })),
+    [
+      { id: 'wsc-4', isCur: true },
+      { id: 'wsc-5', isCur: true },
+    ]
+  );
+
+  // 3. Continuity at ch-3: w-watch & w-council history merged cleanly
+  const ch3 = analyzeChapterContinuity('ch-3', data);
+  assert.ok(ch3);
+  const watchBeforeCh3 = ch3.before.worldStates.find((w) => w.worldId === 'w-watch');
+  assert.ok(watchBeforeCh3);
+  assert.equal(watchBeforeCh3.categories[0].historyCount, 2);
+  assert.equal(watchBeforeCh3.categories[0].latestDetail, '表壳夹层被打开');
 });

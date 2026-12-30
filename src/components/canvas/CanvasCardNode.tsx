@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, GitBranch, GitCompare, GitFork, Link2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Flag, GitBranch, GitCompare, GitFork, Layers, Link2 } from 'lucide-react';
+import type { PlotCompletionProgress } from '../../lib/plotTree';
 import {
+  getForeshadowingKindLabel,
   getPlotStatusLabel,
   isOffscreenPlotCard,
   OFFSCREEN_NODE_STYLE,
   PLOT_STATUS_MAP,
 } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
-import type { Character, NovelData, PlotCard } from '../../types/novel';
+import type { Character, ForeshadowingKind, NovelData, PlotCard } from '../../types/novel';
 import { MentionRichText } from '../MentionField';
 import { useSceneHoverPreview } from '../scenes/SceneHoverPreviewCard';
 import { CARD_H, CARD_LAYOUT_H, CARD_W, type RadiateDirection } from './canvasGeometry';
@@ -54,6 +56,10 @@ export interface CanvasCardNodeProps {
   onCommitInlineTitle?: (cardId: string, title: string, nextAction?: 'none' | 'after') => void;
   onCancelInlineTitle?: () => void;
   onRadiate?: (card: PlotCard, direction: RadiateDirection) => void;
+  foreBadges?: Array<{ kind: ForeshadowingKind; order: number; color: string }>;
+  onOpenForeAttach?: (card: PlotCard) => void;
+  childProgress?: PlotCompletionProgress;
+  onDrillDown?: (card: PlotCard) => void;
 }
 
 const PORT_COMMON_CLS =
@@ -97,6 +103,10 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
     onCommitInlineTitle,
     onCancelInlineTitle,
     onRadiate,
+    foreBadges,
+    onOpenForeAttach,
+    childProgress,
+    onDrillDown,
   }) => {
     const { locale, tr } = useI18n();
     const cardElRef = useRef<HTMLDivElement | null>(null);
@@ -325,12 +335,27 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
                 onForkWhatIf(card);
               }}
               className="p-1 rounded-md transition cursor-pointer hover:bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)]"
-              title={tr('从此场景分叉平行剧情线', 'Fork a What-If branch from this scene')}
+              title={tr('从此情节分叉平行剧情线', 'Fork a What-If branch from this plot')}
             >
               <GitFork className="w-3 h-3" />
             </button>
           </div>
         </div>
+
+        {foreBadges && foreBadges.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 mt-1.5">
+            {foreBadges.map((b) => (
+              <span
+                key={`${b.order}-${b.kind}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-white leading-none"
+                style={{ background: b.color }}
+              >
+                <span>{b.order}</span>
+                <span>{getForeshadowingKindLabel(b.kind, locale)}</span>
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="flex items-start justify-between gap-1.5 mt-1.5">
           {isEditingTitle ? (
@@ -389,7 +414,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
                 color: 'var(--accent-amber)',
               }}
               title={tr(
-                `平行场景（共 ${variantCount} 版）· 点击平行对比`,
+                `平行情节（共 ${variantCount} 版）· 点击平行对比`,
                 `Parallel versions (${variantCount}) · Click to compare`
               )}
             >
@@ -406,29 +431,67 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
           {card.summary ? (
             <MentionRichText text={card.summary} />
           ) : (
-            tr('双击打开场景工作台补充概要…', 'Double-click to open scene workbench and add a summary…')
+            tr('双击打开情节工作台补充概要…', 'Double-click to open plot workbench and add a summary…')
           )}
         </div>
 
-        {card.characterIds.length > 0 && (
-          <div className="mt-2.5 flex items-center gap-1 flex-wrap">
-            {card.characterIds.slice(0, 4).map((cid) => {
-              const ch = charMap.get(cid);
-              if (!ch) return null;
-              return (
-                <span
-                  key={cid}
-                  className="ink-dot-chip"
-                  style={{ fontSize: '10.5px', padding: '2px 6px' }}
-                >
+        {(card.characterIds.length > 0 || childProgress?.hasChildren) && (
+          <div className="mt-2.5 flex items-center justify-between gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1 flex-wrap min-w-0">
+              {card.characterIds.slice(0, 4).map((cid) => {
+                const ch = charMap.get(cid);
+                if (!ch) return null;
+                return (
                   <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ background: ch.color }}
-                  />
-                  {ch.name}
+                    key={cid}
+                    className="ink-dot-chip"
+                    style={{ fontSize: '10.5px', padding: '2px 6px' }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ background: ch.color }}
+                    />
+                    {ch.name}
+                  </span>
+                );
+              })}
+            </div>
+            {childProgress?.hasChildren && onDrillDown && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDrillDown(card);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-mono-code font-medium cursor-pointer transition hover:opacity-85 shrink-0 ml-auto"
+                style={
+                  childProgress.isComplete
+                    ? {
+                        background: 'var(--accent-sage-soft)',
+                        color: 'var(--accent-sage)',
+                      }
+                    : {
+                        background: 'var(--bg-subtle)',
+                        color: 'var(--text-muted)',
+                      }
+                }
+                title={tr(
+                  `已拆解 ${childProgress.total} 个子情节，完成 ${childProgress.done} 个 · 点击进入子画布`,
+                  `${childProgress.done}/${childProgress.total} child plots done · Click to drill down`
+                )}
+              >
+                {childProgress.isComplete ? (
+                  <Check className="w-2.5 h-2.5 shrink-0" />
+                ) : (
+                  <Layers className="w-2.5 h-2.5 shrink-0" />
+                )}
+                <span>
+                  {childProgress.done}/{childProgress.total}
                 </span>
-              );
-            })}
+              </button>
+            )}
           </div>
         )}
         {isSelected &&
@@ -482,6 +545,29 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
                 <GitBranch className="w-3 h-3 shrink-0" />
                 {tr('分叉', 'Branch')}
               </button>
+              {onDrillDown && (
+                <button
+                  type="button"
+                  onClick={() => onDrillDown(card)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-ink)' }}
+                  title={tr('进入子画布继续拆细此情节', 'Drill into sub-canvas to refine')}
+                >
+                  <Layers className="w-3 h-3 shrink-0" />
+                  {tr('拆细', 'Refine')}
+                </button>
+              )}
+              {onOpenForeAttach && (
+                <button
+                  type="button"
+                  onClick={() => onOpenForeAttach(card)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition hover:bg-[var(--accent-vermilion-soft)]"
+                  style={{ color: 'var(--accent-vermilion)' }}
+                  title={tr('在此情节上挂伏笔（埋坑/推进/回收）', 'Attach foreshadowing milestone')}
+                >
+                  <Flag className="w-3 h-3 shrink-0" />
+                </button>
+              )}
             </div>
           )}
         </div>

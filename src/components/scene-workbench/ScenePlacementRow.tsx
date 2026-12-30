@@ -15,6 +15,8 @@ export interface ScenePlacementRowProps {
   tracks: TimelineTrack[];
   chapters: Chapter[];
   assignedChapterIds: string[];
+  parentCandidates?: PlotCard[];
+  onReparentCard?: (parentId: string | null) => void;
   colLabel: string;
   rowLabel: string;
   inputStyle: React.CSSProperties;
@@ -30,6 +32,8 @@ export const ScenePlacementRow: React.FC<ScenePlacementRowProps> = ({
   tracks,
   chapters,
   assignedChapterIds,
+  parentCandidates,
+  onReparentCard,
   colLabel,
   rowLabel,
   inputStyle,
@@ -225,6 +229,27 @@ export const ScenePlacementRow: React.FC<ScenePlacementRowProps> = ({
               </select>
             </div>
 
+            {parentCandidates && onReparentCard && (
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
+                  {tr('所属上级情节', 'Parent plot')}
+                </label>
+                <select
+                  value={card.parentId ?? ''}
+                  onChange={(e) => onReparentCard(e.target.value || null)}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none cursor-pointer"
+                  style={inputStyle}
+                >
+                  <option value="">{tr('顶层情节（无上级）', 'Top-level plot (no parent)')}</option>
+                  {parentCandidates.map((pc) => (
+                    <option key={pc.id} value={pc.id}>
+                      {pc.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="sm:col-span-2">
               <input
                 value={card.timeLabel}
@@ -310,18 +335,18 @@ export const ScenePlacementRow: React.FC<ScenePlacementRowProps> = ({
         )}
       </div>
 
-      {/* Scene Summary / Outline (front and center) */}
+      {/* Plot Outline (front and center) */}
       <section className="space-y-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold">
             {isOffscreen
               ? tr('幕后发生了什么', 'What happens offscreen')
-              : tr('场景细纲 / 发生了什么', 'Scene outline / what happens')}
+              : tr('情节细纲 / 发生了什么', 'Plot outline / what happens')}
           </label>
           <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
             {tr(
-              '输入 @ 或 [[ 快速关联人物与设定',
-              'Type @ or [[ to link characters and world entries'
+              '输入 @ 快速联想人物与设定',
+              'Type @ to link characters and world entries'
             )}
           </span>
         </div>

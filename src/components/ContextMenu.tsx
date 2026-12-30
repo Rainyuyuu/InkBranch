@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  BarChart2,
   BookMarked,
   BookOpen,
   Check,
@@ -398,7 +399,15 @@ export const ContextMenuProvider: React.FC<{
           },
           { type: 'divider' },
           {
-            label: tr('切换：场景库 · 列表', 'Switch: Library list'),
+            label: tr('切换：剧情画布', 'Switch: Plot canvas'),
+            active: sceneSubView === 'canvas',
+            icon: <Network className="w-3.5 h-3.5" />,
+            onClick: () => {
+              setSceneSubView('canvas');
+            },
+          },
+          {
+            label: tr('切换：情节清单', 'Switch: Plot list'),
             active: sceneSubView === 'list',
             icon: <LayoutList className="w-3.5 h-3.5" />,
             onClick: () => {
@@ -406,19 +415,19 @@ export const ContextMenuProvider: React.FC<{
             },
           },
           {
-            label: tr('切换：场景线 · 网格', 'Switch: Matrix grid'),
-            active: sceneSubView === 'timeline',
-            icon: <Layers className="w-3.5 h-3.5" />,
+            label: tr('切换：剧情进程图', 'Switch: Plot Gantt'),
+            active: sceneSubView === 'gantt',
+            icon: <BarChart2 className="w-3.5 h-3.5" />,
             onClick: () => {
-              setSceneSubView('timeline');
+              setSceneSubView('gantt');
             },
           },
           {
-            label: tr('切换：场景画布 · 连线', 'Switch: Freeform canvas'),
-            active: sceneSubView === 'canvas',
-            icon: <Network className="w-3.5 h-3.5" />,
+            label: tr('切换：伏笔追踪', 'Switch: Foreshadowing'),
+            active: sceneSubView === 'foreshadowing',
+            icon: <Flag className="w-3.5 h-3.5" />,
             onClick: () => {
-              setSceneSubView('canvas');
+              setSceneSubView('foreshadowing');
             },
           }
         );
@@ -723,6 +732,14 @@ export function useSceneContextMenu() {
         ...(extraItems && extraItems.length > 0 ? [{ type: 'divider' as const }, ...extraItems] : []),
         { type: 'divider' },
         {
+          label: tr('状态：待构思', 'Status: Idea'),
+          active: card.status === 'idea',
+          icon: <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent-amber)' }} />,
+          onClick: () => {
+            updatePlotCard(card.id, { status: 'idea' });
+          },
+        },
+        {
           label: tr('状态：细纲', 'Status: Outline'),
           active: card.status === 'draft',
           icon: <Check className="w-3.5 h-3.5" />,
@@ -736,14 +753,6 @@ export function useSceneContextMenu() {
           icon: <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent-sage)' }} />,
           onClick: () => {
             updatePlotCard(card.id, { status: 'locked' });
-          },
-        },
-        {
-          label: tr('状态：弃稿', 'Status: Cut'),
-          active: card.status === 'cut',
-          icon: <Check className="w-3.5 h-3.5" />,
-          onClick: () => {
-            updatePlotCard(card.id, { status: 'cut' });
           },
         },
         ...(!unassigned

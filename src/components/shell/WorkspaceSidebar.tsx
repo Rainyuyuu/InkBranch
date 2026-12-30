@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BarChart3,
   BookmarkCheck,
-  Check,
   ChevronsUpDown,
   Download,
   Feather,
@@ -306,7 +305,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               />
             </div>
 
-            {/* Auto-save reassurance or error retry */}
+            {/* Save error retry or active saving indicator (hidden when idle/saved) */}
             {saveStatus === 'error' ? (
               <button
                 type="button"
@@ -323,31 +322,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>{tr('未保存 · 点此重试', 'Unsaved · Click to retry')}</span>
               </button>
-            ) : (
+            ) : saveStatus === 'saving' ? (
               <div
-                className="flex items-center justify-between px-2 text-[10.5px]"
+                className="flex items-center px-2 text-[10.5px]"
                 style={{ color: 'var(--text-faint)' }}
               >
                 <span className="inline-flex items-center gap-1">
-                  {saveStatus === 'saving' ? (
-                    <>
-                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                      {tr('正在自动保存…', 'Auto-saving…')}
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-2.5 h-2.5" style={{ color: 'var(--accent-sage)' }} />
-                      {tr('草稿已自动保存', 'Draft auto-saved')}
-                    </>
-                  )}
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  {tr('正在自动保存…', 'Auto-saving…')}
                 </span>
-                {repo.isDirty && (
-                  <span style={{ color: 'var(--accent-amber)' }}>
-                    {tr('有新变动', 'New edits')}
-                  </span>
-                )}
               </div>
-            )}
+            ) : null}
 
             {/* Search trigger */}
             <button
@@ -438,8 +423,16 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
         {/* 3. Grouped navigation sections */}
         <nav className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-          {NAV_SECTIONS.map((sec) => {
-            const secItems = NAV_ITEMS.filter((i) => i.section === sec.id);
+          {NAV_SECTIONS.filter(
+            (sec) => sec.id !== 'git' || repo.branches.length > 1 || viewMode === 'branches'
+          ).map((sec) => {
+            const secItems = NAV_ITEMS.filter(
+              (i) =>
+                i.section === sec.id &&
+                i.id !== 'foreshadowing' &&
+                i.id !== 'chapters' &&
+                i.id !== 'characters'
+            );
             return (
               <div key={sec.id} className="space-y-0.5">
                 {!collapsed && (
@@ -452,7 +445,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 )}
                 {secItems.map((item) => {
                   const Icon = item.icon;
-                  const active = viewMode === item.id;
+                  const active =
+                    viewMode === item.id || (item.id === 'world' && viewMode === 'characters');
                   const badge = getNavBadgeCount(item.id, badgeCounts);
                   const itemLabel = isEn ? item.enLabel : item.label;
                   const itemDesc = isEn ? item.enDesc : item.desc;
@@ -556,8 +550,55 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             );
           })}
 
-          {/* Dashboard quick entry (standalone from the 8 primary tabs) */}
-          <div className="pt-2 border-t" style={{ borderColor: 'var(--border-ink)' }}>
+          {/* Dashboard & quiet single-branch utility entries */}
+          <div className="pt-2 border-t space-y-0.5" style={{ borderColor: 'var(--border-ink)' }}>
+            {repo.branches.length <= 1 && viewMode !== 'branches' && (
+              collapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('branches')}
+                  className="w-full h-9 rounded-xl flex items-center justify-center cursor-pointer transition relative"
+                  style={{
+                    color: 'var(--text-muted)',
+                    border: '1px solid transparent',
+                  }}
+                  title={tr('分支与里程碑 (Ctrl+8)', 'Branches & milestones (Ctrl+8)')}
+                >
+                  <GitBranch className="w-[17px] h-[17px]" />
+                  {repo.isDirty && (
+                    <span
+                      className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full"
+                      style={{ background: 'var(--accent-amber)' }}
+                    />
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('branches');
+                    if (isCompact) onCloseMobileDrawer();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-[6px] rounded-xl text-[12px] cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                  style={{
+                    color: 'var(--text-faint)',
+                    fontWeight: 450,
+                  }}
+                  title={tr('查看历史里程碑或新建平行分支 (Ctrl+8)', 'View milestones or create parallel branches (Ctrl+8)')}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{tr('分支与里程碑', 'Branches & milestones')}</span>
+                  </span>
+                  {repo.isDirty && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ background: 'var(--accent-amber)' }}
+                    />
+                  )}
+                </button>
+              )
+            )}
             {collapsed ? (
               <button
                 type="button"

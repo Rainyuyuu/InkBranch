@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Feather, RotateCw, X } from 'lucide-react';
 import { BranchesView } from './components/BranchesView';
-import { ChaptersView } from './components/ChaptersView';
-import { CharactersView } from './components/CharactersView';
+import { CodexHubView } from './components/CodexHubView';
 import { ConfirmDialogProvider } from './components/ConfirmDialog';
 import { ContextMenuProvider } from './components/ContextMenu';
 import { ForeshadowingView } from './components/ForeshadowingView';
@@ -25,7 +24,6 @@ import { WhatIfModal } from './components/shell/WhatIfModal';
 import { WorkspaceSidebar } from './components/shell/WorkspaceSidebar';
 import { TrashWorkbenchModal } from './components/TrashWorkbenchModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
-import { WorldView } from './components/WorldView';
 import { WritingView } from './components/WritingView';
 import { isObsidianViewActive, isRunningInObsidian } from './lib/hostBridge';
 
@@ -411,10 +409,8 @@ const WorkbenchShell: React.FC = () => {
             <main className="h-full flex-1 min-w-0 min-h-0 overflow-hidden">
               {viewMode === 'inspirations' && <InspirationsView />}
               {viewMode === 'scenes' && <ScenesHubView />}
-              {viewMode === 'chapters' && <ChaptersView />}
-              {viewMode === 'write' && <WritingView />}
-              {viewMode === 'characters' && <CharactersView />}
-              {viewMode === 'world' && <WorldView />}
+              {(viewMode === 'chapters' || viewMode === 'write') && <WritingView />}
+              {(viewMode === 'world' || viewMode === 'characters') && <CodexHubView />}
               {viewMode === 'foreshadowing' && <ForeshadowingView />}
               {viewMode === 'branches' && <BranchesView />}
               {viewMode === 'dashboard' && (

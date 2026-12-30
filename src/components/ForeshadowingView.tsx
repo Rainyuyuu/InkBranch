@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BookmarkCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CircleDashed,
   ClipboardCheck,
   Download,
@@ -57,8 +59,8 @@ function getLocalizedWarnings(
   if (health.missingSceneIds.length > 0) {
     result.push(
       tr(
-        `有 ${health.missingSceneIds.length} 个关联场景已被删除（断头伏笔）`,
-        `${health.missingSceneIds.length} linked scene(s) were deleted (orphaned thread)`
+        `有 ${health.missingSceneIds.length} 个关联情节已被删除（断头伏笔）`,
+        `${health.missingSceneIds.length} linked plot(s) were deleted (orphaned thread)`
       )
     );
   }
@@ -81,15 +83,15 @@ function getLocalizedWarnings(
   if (thread.status === 'resolved' && !hasPayoffScene) {
     result.push(
       tr(
-        '状态为已回收，但尚未绑定任何回收场景',
-        'Marked as Resolved, but no payoff scene is linked yet'
+        '状态为已回收，但尚未绑定任何回收情节',
+        'Marked as Resolved, but no payoff plot is linked yet'
       )
     );
   }
   return result;
 }
 
-export const ForeshadowingView: React.FC = () => {
+export const ForeshadowingView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const confirm = useConfirm();
   const { locale, isEn, tr } = useI18n();
   const {
@@ -111,16 +113,21 @@ export const ForeshadowingView: React.FC = () => {
   const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | ForeshadowingStatus | 'warning'>('all');
   const [search, setSearch] = useState('');
+  const [noteColorOpenOverrides, setNoteColorOpenOverrides] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (focusedItem?.kind === 'foreshadowing') {
       setStatusFilter('all');
       setSearch('');
       setSelectedId(focusedItem.id);
+      const target = repo?.data.foreshadowings?.find((t) => t.id === focusedItem.id);
+      if (target) {
+        setNewKind(target.milestones.some((m) => m.kind === 'plant') ? 'hint' : 'plant');
+      }
       setMobilePane('detail');
       clearFocusedItem();
     }
-  }, [focusedItem, clearFocusedItem]);
+  }, [focusedItem, clearFocusedItem, repo?.data.foreshadowings]);
 
   // Add milestone quick state
   const [newSceneId, setNewSceneId] = useState('');
@@ -129,6 +136,16 @@ export const ForeshadowingView: React.FC = () => {
 
   const data = repo?.data;
   const threads = data?.foreshadowings ?? [];
+  const defaultActiveId = selectedId ?? threads[0]?.id ?? '';
+
+  useEffect(() => {
+    if (!defaultActiveId) return;
+    const t = (repo?.data.foreshadowings ?? []).find((x) => x.id === defaultActiveId);
+    if (t) {
+      setNewKind(t.milestones.some((m) => m.kind === 'plant') ? 'hint' : 'plant');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultActiveId]);
 
   const chronoScenes = useMemo(() => (data ? getChronologicalScenes(data) : []), [data]);
   const actMap = useMemo(() => new Map((data?.acts ?? []).map((a) => [a.id, a.name])), [data]);
@@ -236,19 +253,37 @@ export const ForeshadowingView: React.FC = () => {
   const activeHealth = activeThread ? (analyzedMap.get(activeThread.id) ?? null) : null;
   const activeWarnings =
     activeThread && activeHealth ? getLocalizedWarnings(activeThread, activeHealth, tr) : [];
+  const hasPayoffWhileOpen = Boolean(
+    activeThread &&
+      activeHealth &&
+      activeThread.status === 'open' &&
+      activeHealth.sortedMilestones.some((m) => m.milestone.kind === 'payoff' && m.scene)
+  );
+  const suggestedKind: ForeshadowingKind =
+    activeThread && activeThread.milestones.some((m) => m.kind === 'plant')
+      ? 'hint'
+      : 'plant';
+  const isNoteColorOpen = activeThread
+    ? (noteColorOpenOverrides[activeThread.id] ?? Boolean(activeThread.authorNote.trim()))
+    : false;
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Bar */}
       <header
-        className="h-12 px-5 border-b flex items-center justify-between gap-3 shrink-0"
-        style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
+        className={`${embedded ? 'h-10 px-4' : 'h-12 px-5'} border-b flex items-center justify-between gap-3 shrink-0`}
+        style={{
+          borderColor: 'var(--border-ink)',
+          background: embedded ? 'var(--bg-canvas)' : 'var(--bg-surface)',
+        }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <h2 className="font-serif-editorial font-semibold text-[15px] tracking-tight flex items-center gap-2 shrink-0">
-            <Flag className="w-4 h-4" style={{ color: 'var(--accent-vermilion)' }} />
-            {tr('伏笔与坑位', 'Foreshadowing')}
-          </h2>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {!embedded && (
+            <h2 className="font-serif-editorial font-semibold text-[15px] tracking-tight flex items-center gap-2 shrink-0">
+              <Flag className="w-4 h-4" style={{ color: 'var(--accent-vermilion)' }} />
+              {tr('伏笔与坑位', 'Foreshadowing')}
+            </h2>
+          )}
           {stats.total - stats.dropped > 0 && (
             <span
               className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
@@ -369,7 +404,10 @@ export const ForeshadowingView: React.FC = () => {
             type="button"
             onClick={() => {
               const created = addForeshadowing();
-              if (created) setSelectedId(created.id);
+              if (created) {
+                setSelectedId(created.id);
+                setNewKind('plant');
+              }
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer transition hover:opacity-95 shadow-xs"
             style={{ background: 'var(--accent-indigo)' }}
@@ -440,9 +478,10 @@ export const ForeshadowingView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setSelectedId(t.id);
+                    setNewKind(t.milestones.some((m) => m.kind === 'plant') ? 'hint' : 'plant');
                     setMobilePane('detail');
                   }}
-                  className="block w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1.5 relative overflow-hidden"
+                  className="block w-full text-left px-3 py-2 rounded-xl border transition cursor-pointer space-y-1 relative overflow-hidden"
                   style={{
                     background: isSelected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                     borderColor: isSelected ? t.color : 'var(--border-ink)',
@@ -453,30 +492,22 @@ export const ForeshadowingView: React.FC = () => {
                     className="absolute left-0 top-0 bottom-0 w-1"
                     style={{ background: t.color }}
                   />
-                  <div className="flex items-start justify-between gap-2 pl-1.5">
-                    <span className="font-serif-editorial font-semibold text-xs leading-snug min-w-0 break-words">
+                  <div className="flex items-center justify-between gap-2 pl-1.5">
+                    <span className="font-serif-editorial font-semibold text-xs leading-snug min-w-0 truncate">
                       {t.title}
                     </span>
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 font-medium"
+                      className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 font-medium leading-none"
                       style={{ background: meta.bg, color: meta.color }}
                     >
                       {isEn ? meta.en : meta.zh}
                     </span>
                   </div>
-                  {t.summary && (
-                    <p
-                      className="text-[11px] line-clamp-2 pl-1.5 leading-relaxed"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {t.summary}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-between text-[10.5px] pl-1.5 pt-0.5">
+                  <div className="flex items-center justify-between text-[10.5px] pl-1.5">
                     <span style={{ color: 'var(--text-faint)' }}>
                       {tr(
-                        `埋坑 ${plantCount} · 推进 ${hintCount} · 回收 ${payoffCount}`,
-                        `Plant ${plantCount} · Hint ${hintCount} · Payoff ${payoffCount}`
+                        `埋 ${plantCount} · 推 ${hintCount} · 收 ${payoffCount}`,
+                        `P ${plantCount} · H ${hintCount} · R ${payoffCount}`
                       )}
                     </span>
                     {localWarnings.length > 0 && (
@@ -485,7 +516,7 @@ export const ForeshadowingView: React.FC = () => {
                         style={{ color: 'var(--accent-ochre)' }}
                         title={localWarnings.join(isEn ? '; ' : '；')}
                       >
-                        <AlertTriangle className="w-3 h-3" /> {tr('提醒', 'Alert')}
+                        <AlertTriangle className="w-3 h-3" />
                       </span>
                     )}
                   </div>
@@ -524,12 +555,25 @@ export const ForeshadowingView: React.FC = () => {
                   }}
                 >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
+                  <div className="flex-1 min-w-0 space-y-1">
                     <div className="font-semibold">{tr('连贯性提醒', 'Continuity alert')}</div>
                     {activeWarnings.map((w, i) => (
                       <div key={i}>• {w}</div>
                     ))}
                   </div>
+                  {hasPayoffWhileOpen && (
+                    <button
+                      type="button"
+                      onClick={() => updateForeshadowing(activeThread.id, { status: 'resolved' })}
+                      className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition hover:opacity-90 whitespace-nowrap self-center"
+                      style={{
+                        background: 'var(--accent-sage)',
+                        color: '#ffffff',
+                      }}
+                    >
+                      {tr('标为已回收', 'Mark resolved')}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -569,46 +613,26 @@ export const ForeshadowingView: React.FC = () => {
                   </button>
                 </div>
 
-                {/* Status & Color */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-1.5">
-                    {(['open', 'resolved', 'dropped'] as ForeshadowingStatus[]).map((st) => {
-                      const m = FORESHADOWING_STATUS_MAP[st];
-                      const active = activeThread.status === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => updateForeshadowing(activeThread.id, { status: st })}
-                          className="px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition"
-                          style={{
-                            background: active ? m.color : m.bg,
-                            color: active ? '#fff' : m.color,
-                          }}
-                        >
-                          {isEn ? m.en : m.zh}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-                      {tr('标记色：', 'Color:')}
-                    </span>
-                    {THREAD_COLORS.map((col) => (
+                {/* Status */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['open', 'resolved', 'dropped'] as ForeshadowingStatus[]).map((st) => {
+                    const m = FORESHADOWING_STATUS_MAP[st];
+                    const active = activeThread.status === st;
+                    return (
                       <button
-                        key={col}
+                        key={st}
                         type="button"
-                        onClick={() => updateForeshadowing(activeThread.id, { color: col })}
-                        className="w-5 h-5 rounded-full cursor-pointer transition"
+                        onClick={() => updateForeshadowing(activeThread.id, { status: st })}
+                        className="px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition"
                         style={{
-                          background: col,
-                          outline: activeThread.color === col ? '2px solid var(--text-ink)' : 'none',
-                          outlineOffset: '2px',
+                          background: active ? m.color : m.bg,
+                          color: active ? '#fff' : m.color,
                         }}
-                      />
-                    ))}
-                  </div>
+                      >
+                        {isEn ? m.en : m.zh}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="space-y-1.5">
@@ -636,26 +660,89 @@ export const ForeshadowingView: React.FC = () => {
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-                    {tr('备注', 'Author note')}
-                  </label>
-                  <MentionTextarea
-                    value={activeThread.authorNote}
-                    onChange={(v) => updateForeshadowing(activeThread.id, { authorNote: v })}
-                    rows={2}
-                    placeholder={tr(
-                      '随手记一句提醒，比如打算在第几卷收网、哪条分支怎么处理…',
-                      'Quick reminder, e.g. planned volume for payoff or how alternate branches handle it…'
-                    )}
-                    className="w-full px-3 py-2 rounded-xl text-xs leading-relaxed outline-none"
-                    style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-input)',
-                      boxShadow: 'var(--shadow-input)',
-                      color: 'var(--text-ink)',
-                    }}
-                  />
+                {/* Collapsible Author Note & Color */}
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-canvas)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNoteColorOpenOverrides((prev) => ({
+                        ...prev,
+                        [activeThread.id]: !isNoteColorOpen,
+                      }))
+                    }
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-[var(--bg-hover)] transition"
+                    aria-expanded={isNoteColorOpen}
+                  >
+                    <span className="flex items-center gap-1.5 font-medium shrink-0" style={{ color: 'var(--text-ink)' }}>
+                      {isNoteColorOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ background: activeThread.color }}
+                      />
+                      <span>{tr('备注与标记色', 'Note & color')}</span>
+                    </span>
+                    <span className="text-[10.5px] truncate" style={{ color: 'var(--text-faint)' }}>
+                      {activeThread.authorNote.trim() || tr('可选', 'Optional')}
+                    </span>
+                  </button>
+
+                  {isNoteColorOpen && (
+                    <div
+                      className="p-3 pt-2.5 border-t space-y-3"
+                      style={{ borderColor: 'var(--border-ink)' }}
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                          {tr('标记色：', 'Color:')}
+                        </span>
+                        {THREAD_COLORS.map((col) => (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() => updateForeshadowing(activeThread.id, { color: col })}
+                            className="w-5 h-5 rounded-full cursor-pointer transition"
+                            style={{
+                              background: col,
+                              outline:
+                                activeThread.color === col ? '2px solid var(--text-ink)' : 'none',
+                              outlineOffset: '2px',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          className="text-[11px] font-medium"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {tr('备注', 'Author note')}
+                        </label>
+                        <MentionTextarea
+                          value={activeThread.authorNote}
+                          onChange={(v) => updateForeshadowing(activeThread.id, { authorNote: v })}
+                          rows={2}
+                          placeholder={tr(
+                            '随手记一句提醒，比如打算在第几卷收网、哪条分支怎么处理…',
+                            'Quick reminder, e.g. planned volume for payoff or how alternate branches handle it…'
+                          )}
+                          className="w-full px-3 py-2 rounded-xl text-xs leading-relaxed outline-none"
+                          style={{
+                            background: 'var(--bg-input)',
+                            border: '1px solid var(--border-input)',
+                            boxShadow: 'var(--shadow-input)',
+                            color: 'var(--text-ink)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -671,8 +758,8 @@ export const ForeshadowingView: React.FC = () => {
                   </h3>
                   <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
                     {tr(
-                      `共 ${activeHealth.sortedMilestones.length} 个关联场景`,
-                      `${activeHealth.sortedMilestones.length} linked scenes`
+                      `共 ${activeHealth.sortedMilestones.length} 个关联情节`,
+                      `${activeHealth.sortedMilestones.length} linked plots`
                     )}
                   </span>
                 </div>
@@ -680,8 +767,8 @@ export const ForeshadowingView: React.FC = () => {
                 {activeHealth.sortedMilestones.length === 0 ? (
                   <p className="text-xs py-4 text-center" style={{ color: 'var(--text-faint)' }}>
                     {tr(
-                      '尚未绑定任何场景，请在下方选择一个场景作为「埋坑」或「回收」节点。',
-                      'No scenes linked yet. Choose a scene below to add a plant, hint, or payoff milestone.'
+                      '尚未绑定任何情节，请在下方选择一个情节作为「埋坑」或「回收」节点。',
+                      'No plots linked yet. Choose a plot below to add a plant, hint, or payoff milestone.'
                     )}
                   </p>
                 ) : (
@@ -733,10 +820,10 @@ export const ForeshadowingView: React.FC = () => {
                               <span className="text-xs font-semibold truncate">
                                 {scene
                                   ? scene.title
-                                  : tr('（关联场景已被删除）', '(Linked scene was deleted)')}
+                                  : tr('（关联情节已被删除）', '(Linked plot was deleted)')}
                               </span>
                               <span className="text-[10.5px] shrink-0" style={{ color: 'var(--text-faint)' }}>
-                                {scene ? actName : tr('已删除场景', 'Deleted scene')}
+                                {scene ? actName : tr('已删除情节', 'Deleted plot')}
                                 {scene?.timeLabel ? ` · ${scene.timeLabel}` : ''}
                               </span>
                             </div>
@@ -816,7 +903,7 @@ export const ForeshadowingView: React.FC = () => {
                     className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl text-xs outline-none"
                     style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
                   >
-                    <option value="">{tr('选择要关联的场景…', 'Select a scene to link…')}</option>
+                    <option value="">{tr('选择要关联的情节…', 'Select a plot to link…')}</option>
                     {chronoScenes.map((s) => (
                       <option key={s.id} value={s.id}>
                         [{actMap.get(s.actId) || tr('未分组', 'Unassigned')}] {s.title}
@@ -838,6 +925,9 @@ export const ForeshadowingView: React.FC = () => {
                       addForeshadowingMilestone(activeThread.id, newSceneId, newKind, newNote.trim());
                       setNewSceneId('');
                       setNewNote('');
+                      if (newKind === 'plant' || suggestedKind === 'hint') {
+                        setNewKind('hint');
+                      }
                     }}
                     className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-white cursor-pointer disabled:opacity-40 flex items-center gap-1"
                     style={{ background: 'var(--accent-indigo)' }}

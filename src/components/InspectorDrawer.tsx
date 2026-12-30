@@ -16,6 +16,7 @@ export const InspectorDrawer: React.FC = () => {
   const {
     repo,
     viewMode,
+    worldSubView,
     inspector,
     setInspector,
     returnToSceneId,
@@ -30,7 +31,9 @@ export const InspectorDrawer: React.FC = () => {
     notify,
   } = useNovel();
 
-  const isModalMode = viewMode === 'characters' && Boolean(inspector && inspector.kind !== 'plot');
+  const isModalMode =
+    (viewMode === 'characters' || (viewMode === 'world' && worldSubView === 'graph')) &&
+    Boolean(inspector && inspector.kind !== 'plot');
 
   useEffect(() => {
     if (!isModalMode) return;

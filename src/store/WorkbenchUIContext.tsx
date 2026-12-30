@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { useSettings } from './SettingsContext';
-import type { InspectorTarget, SceneSubView, ViewMode } from '../types/novel';
+import type { InspectorTarget, SceneSubView, ViewMode, WorldSubView } from '../types/novel';
 
 export interface ToastAction {
   label: string;
@@ -35,8 +35,14 @@ export interface VariantCompareState {
 
 export interface WorkbenchUIActionsValue {
   setViewMode: (v: ViewMode) => void;
+  setWritingSubView: (sub: 'write' | 'compose') => void;
+  openChaptersCompose: () => void;
+  setWorldSubView: (sub: WorldSubView) => void;
+  openWorldSubView: (sub: WorldSubView) => void;
   setSceneSubView: (v: SceneSubView) => void;
   openScenesView: (sub?: SceneSubView) => void;
+  setCanvasParentId: (parentId: string | null) => void;
+  openPlotCanvasAt: (parentId: string | null) => void;
   setActiveWriteChapterId: (chapterId: string | null) => void;
   openChapterInWriter: (chapterId: string) => void;
   setInspector: React.Dispatch<React.SetStateAction<InspectorTarget>>;
@@ -66,7 +72,10 @@ export interface FocusedViewItem {
 
 export interface WorkbenchUIContextValue extends WorkbenchUIActionsValue {
   viewMode: ViewMode;
+  writingSubView: 'write' | 'compose';
+  worldSubView: WorldSubView;
   sceneSubView: SceneSubView;
+  canvasParentId: string | null;
   activeWriteChapterId: string | null;
   inspector: InspectorTarget;
   returnToSceneId: string | null;
@@ -83,12 +92,65 @@ const WorkbenchUIContext = createContext<WorkbenchUIContextValue | null>(null);
 
 export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { settings } = useSettings();
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    settings.defaultStartView === 'last' ? 'scenes' : settings.defaultStartView
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    const start = settings.defaultStartView === 'last' ? 'scenes' : settings.defaultStartView;
+    if (start === 'foreshadowing') return 'scenes';
+    if (start === 'chapters') return 'write';
+    if (start === 'characters') return 'world';
+    return start;
+  });
+  const [writingSubView, setWritingSubView] = useState<'write' | 'compose'>(() =>
+    settings.defaultStartView === 'chapters' ? 'compose' : 'write'
   );
-  const [sceneSubView, setSceneSubView] = useState<SceneSubView>(
-    () => settings.defaultSceneSubView || 'timeline'
+  const [worldSubView, setWorldSubView] = useState<WorldSubView>(() =>
+    settings.defaultStartView === 'characters' ? 'characters' : 'codex'
   );
+  const [sceneSubView, setSceneSubViewState] = useState<SceneSubView>(() => {
+    if (settings.defaultStartView === 'foreshadowing') return 'foreshadowing';
+    const raw = settings.defaultSceneSubView as string | undefined;
+    if (raw === 'canvas' || raw === 'list' || raw === 'gantt' || raw === 'foreshadowing') {
+      return raw;
+    }
+    return 'canvas';
+  });
+  const setSceneSubView = useCallback((v: SceneSubView) => {
+    setSceneSubViewState(v);
+  }, []);
+
+  const setViewMode = useCallback((v: ViewMode) => {
+    if (v === 'foreshadowing') {
+      setViewModeState('scenes');
+      setSceneSubViewState('foreshadowing');
+      return;
+    }
+    if (v === 'chapters') {
+      setViewModeState('write');
+      setWritingSubView('compose');
+      return;
+    }
+    if (v === 'write') {
+      setViewModeState('write');
+      setWritingSubView('write');
+      return;
+    }
+    if (v === 'characters') {
+      setViewModeState('world');
+      setWorldSubView('characters');
+      return;
+    }
+    setViewModeState(v);
+  }, []);
+
+  const openChaptersCompose = useCallback(() => {
+    setViewModeState('write');
+    setWritingSubView('compose');
+  }, []);
+
+  const openWorldSubView = useCallback((sub: WorldSubView) => {
+    setViewModeState('world');
+    setWorldSubView(sub);
+  }, []);
+  const [canvasParentId, setCanvasParentId] = useState<string | null>(null);
   const [activeWriteChapterId, setActiveWriteChapterId] = useState<string | null>(null);
   const [inspector, setInspectorState] = useState<InspectorTarget>(null);
   const [returnToSceneId, setReturnToSceneId] = useState<string | null>(null);
@@ -154,9 +216,18 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (sub) setSceneSubView(sub);
   }, []);
 
+  const openPlotCanvasAt = useCallback((parentId: string | null) => {
+    setInspectorState(null);
+    setReturnToSceneId(null);
+    setCanvasParentId(parentId);
+    setSceneSubView('canvas');
+    setViewModeState('scenes');
+  }, []);
+
   const openChapterInWriter = useCallback((chapterId: string) => {
     setActiveWriteChapterId(chapterId);
-    setViewMode('write');
+    setWritingSubView('write');
+    setViewModeState('write');
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -218,8 +289,14 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const actionsValue = useMemo<WorkbenchUIActionsValue>(
     () => ({
       setViewMode,
+      setWritingSubView,
+      openChaptersCompose,
+      setWorldSubView,
+      openWorldSubView,
       setSceneSubView,
       openScenesView,
+      setCanvasParentId,
+      openPlotCanvasAt,
       setActiveWriteChapterId,
       openChapterInWriter,
       setInspector,
@@ -238,7 +315,11 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
       closeVariantCompare,
     }),
     [
+      setViewMode,
+      openChaptersCompose,
+      openWorldSubView,
       openScenesView,
+      openPlotCanvasAt,
       openChapterInWriter,
       setInspector,
       jumpToEntityFromScene,
@@ -259,9 +340,18 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     () => ({
       viewMode,
       setViewMode,
+      writingSubView,
+      setWritingSubView,
+      openChaptersCompose,
+      worldSubView,
+      setWorldSubView,
+      openWorldSubView,
       sceneSubView,
       setSceneSubView,
       openScenesView,
+      canvasParentId,
+      setCanvasParentId,
+      openPlotCanvasAt,
       activeWriteChapterId,
       setActiveWriteChapterId,
       openChapterInWriter,
@@ -290,8 +380,15 @@ export const WorkbenchUIProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }),
     [
       viewMode,
+      setViewMode,
+      writingSubView,
+      openChaptersCompose,
+      worldSubView,
+      openWorldSubView,
       sceneSubView,
       openScenesView,
+      canvasParentId,
+      openPlotCanvasAt,
       activeWriteChapterId,
       openChapterInWriter,
       inspector,

@@ -129,6 +129,7 @@ import {
   mutateAddRelation,
   mutateAddSceneStateChange,
   mutateAddSceneToChapter,
+  mutateAddSceneWorldStateChange,
   mutateAddTrack,
   mutateAssignSceneToChapter,
   mutateCreateSceneVariant,
@@ -136,7 +137,9 @@ import {
   mutateDeleteCanvasFrame,
   mutateDeleteCharacter,
   mutateDeletePlotCard,
+  mutateDeleteSceneWorldStateChange,
   mutateDeleteTrack,
+  mutateDeleteWorldEntry,
   mutateForkAndUpdateSceneInChapter,
   mutateLinkSceneAsVariant,
   mutateMoveAct,
@@ -147,6 +150,7 @@ import {
   mutateReorderSceneInChapter,
   mutateUnlinkSceneVariant,
   mutateUpdateCanvasFrame,
+  mutateUpdateSceneWorldStateChange,
 } from '../src/store/novelMutations';
 import {
   HISTORY_COALESCE_MS,
@@ -4302,4 +4306,81 @@ test('writingMetrics: sliding-window typing speed, 15s warmup smoothing, paste f
   } finally {
     removeVaultStorage(TODAY_WRITING_STORAGE_KEY);
   }
+});
+
+test('worldStateChanges mutations, schema normalization, cascade delete, and trash restore work end-to-end', () => {
+  const base = createBlankNovel();
+  base.acts = [{ id: 'a1', name: '第一卷', timeframe: '', order: 0, description: '' }];
+  base.tracks = [{ id: 't1', name: '主线', color: '#2B4C7E', order: 0, description: '' }];
+  base.worldEntries = [
+    {
+      id: 'w1',
+      title: '青铜怀表',
+      category: '物品',
+      summary: '神秘怀表',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+    {
+      id: 'w2',
+      title: '静音钟室',
+      category: '地点',
+      summary: '真空密室',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+  ];
+  const scene = createPlotCardEntity(base, { id: 'p1', title: '开篇', actId: 'a1', trackId: 't1' });
+  const sceneId = scene.id;
+  let d = mutateAddPlotCard(base, scene);
+
+  // Add auto-links worldId
+  d = mutateAddSceneWorldStateChange(d, sceneId, 'w1', '能力', '倒转激活');
+  assert.deepEqual(d.plotCards[0].worldIds, ['w1']);
+  assert.equal(d.plotCards[0].worldStateChanges?.length, 1);
+  const wscId = d.plotCards[0].worldStateChanges![0].id;
+
+  // Update
+  d = mutateUpdateSceneWorldStateChange(d, sceneId, wscId, { detail: '倒转并显现[[静音钟室]]图纸' });
+  assert.equal(d.plotCards[0].worldStateChanges![0].detail, '倒转并显现[[静音钟室]]图纸');
+
+  // Schema normalization strips legacy [[...]] and drops invalid items
+  const normalized = validateAndNormalizeNovelData({
+    ...d,
+    plotCards: [
+      {
+        ...d.plotCards[0],
+        worldStateChanges: [
+          ...d.plotCards[0].worldStateChanges!,
+          { id: 'bad', worldId: '', detail: 'invalid' },
+        ],
+      },
+    ],
+  });
+  assert.equal(normalized.plotCards[0].worldStateChanges?.length, 1);
+  assert.equal(normalized.plotCards[0].worldStateChanges![0].detail, '倒转并显现静音钟室图纸');
+
+  // Trash extract & restore reattaches worldStateChanges
+  const extracted = extractWorldEntryForTrash(normalized, 'w1', 'main');
+  assert.ok(extracted);
+  assert.deepEqual(extracted.nextData.plotCards[0].worldIds, []);
+  assert.deepEqual(extracted.nextData.plotCards[0].worldStateChanges, []);
+  assert.equal(extracted.record.detached.worldStateChanges?.length, 1);
+
+  const restored = restoreBookRecord(extracted.nextData, extracted.record);
+  assert.ok(restored.nextData.plotCards[0].worldIds.includes('w1'));
+  assert.equal(restored.nextData.plotCards[0].worldStateChanges?.length, 1);
+  assert.equal(restored.nextData.plotCards[0].worldStateChanges![0].worldId, 'w1');
+
+  // Cascade delete & single-item delete
+  let afterDel = mutateAddSceneWorldStateChange(restored.nextData, sceneId, 'w2', '状态', '开启');
+  assert.equal(afterDel.plotCards[0].worldStateChanges?.length, 2);
+  afterDel = mutateDeleteWorldEntry(afterDel, 'w1');
+  assert.equal(afterDel.plotCards[0].worldStateChanges?.length, 1);
+  assert.equal(afterDel.plotCards[0].worldStateChanges![0].worldId, 'w2');
+  const w2ChangeId = afterDel.plotCards[0].worldStateChanges![0].id;
+  afterDel = mutateDeleteSceneWorldStateChange(afterDel, sceneId, w2ChangeId);
+  assert.deepEqual(afterDel.plotCards[0].worldStateChanges, []);
 });

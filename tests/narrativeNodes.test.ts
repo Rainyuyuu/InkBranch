@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateAndNormalizeNovelData } from '../src/lib/novelSchema';
+import {
+  stripLegacyWikiBrackets,
+  validateAndNormalizeNovelData,
+} from '../src/lib/novelSchema';
+import {
+  extractContextSentence,
+  searchPriorMentions,
+} from '../src/lib/priorMentionSearch';
+import {
+  compileEntityUnderlineMatcher,
+  segmentManuscriptForUnderlines,
+} from '../src/lib/manuscriptHighlight';
 import {
   computeBookDashboardStats,
   formatSceneOutlineForWriting,
@@ -13,10 +24,21 @@ import {
   computeRadiatedCardPosition,
 } from '../src/components/canvas/canvasGeometry';
 import {
+  getPlotBreadcrumb,
+  getPlotSpan,
+  getPlotTreeIndex,
+  isLeafPlotCard,
+  isPlotCardEffectivelyCompleted,
+  wouldCreatePlotCycle,
+} from '../src/lib/plotTree';
+import {
   createPlotCardEntity,
+  mutateAddChildPlotCard,
   mutateCreateSceneVariant,
+  mutateDeletePlotCard,
   mutateInsertBridgeCardOnEdge,
   mutateRadiatePlotCard,
+  mutateReparentPlotCard,
 } from '../src/store/novelMutations';
 import type { NovelData, PlotCard } from '../src/types/novel';
 
@@ -405,4 +427,313 @@ test('novelMutations: mutateInsertBridgeCardOnEdge splits A->B into A->mid->B wi
   });
   assert.ok(resCross.card);
   assert.equal(resCross.card.actId, '');
+});
+
+test('novelSchema: normalizes parentId, drops dangling/self links, and breaks 2/3-node cycles', () => {
+  const base = makeBaseNovel();
+  const c0 = base.plotCards[0];
+  const raw: NovelData = {
+    ...base,
+    plotCards: [
+      { ...c0, id: 'p-root', title: 'Root' },
+      { ...c0, id: 'p-child', title: 'Child', parentId: 'p-root' },
+      { ...c0, id: 'p-self', title: 'Self', parentId: 'p-self' },
+      { ...c0, id: 'p-dangling', title: 'Dangling', parentId: 'missing-id' },
+      { ...c0, id: 'cyc-a', title: 'A', parentId: 'cyc-b' },
+      { ...c0, id: 'cyc-b', title: 'B', parentId: 'cyc-a' },
+      { ...c0, id: 'cyc-1', title: '1', parentId: 'cyc-3' },
+      { ...c0, id: 'cyc-2', title: '2', parentId: 'cyc-1' },
+      { ...c0, id: 'cyc-3', title: '3', parentId: 'cyc-2' },
+    ],
+  };
+
+  const normalized = validateAndNormalizeNovelData(raw);
+  const byId = new Map(normalized.plotCards.map((c) => [c.id, c]));
+
+  assert.equal(byId.get('p-root')?.parentId, undefined);
+  assert.equal(byId.get('p-child')?.parentId, 'p-root');
+  assert.equal(byId.get('p-self')?.parentId, undefined);
+  assert.equal(byId.get('p-dangling')?.parentId, undefined);
+  assert.equal(byId.get('cyc-a')?.parentId, undefined);
+  assert.equal(byId.get('cyc-b')?.parentId, 'cyc-a');
+  assert.equal(byId.get('cyc-1')?.parentId, undefined);
+  assert.equal(byId.get('cyc-2')?.parentId, 'cyc-1');
+  assert.equal(byId.get('cyc-3')?.parentId, 'cyc-2');
+});
+
+test('plotTree: WeakMap cache, breadcrumb, recursive completion (offscreen fallback), cycles & span', () => {
+  const base = makeBaseNovel();
+  const data: NovelData = {
+    ...base,
+    chapters: [
+      { id: 'ch-a', title: '第1章', order: 0, sceneIds: ['leaf-1'], notes: '' },
+      { id: 'ch-b', title: '第2章', order: 1, sceneIds: ['leaf-2'], notes: '' },
+    ],
+    plotCards: [
+      { ...base.plotCards[0], id: 'arc', title: '大剧情', status: 'draft', actId: 'act-1' },
+      { ...base.plotCards[0], id: 'sub', title: '中段', status: 'draft', parentId: 'arc', actId: 'act-1' },
+      { ...base.plotCards[0], id: 'leaf-1', title: '细1', status: 'locked', parentId: 'sub', actId: 'act-1' },
+      { ...base.plotCards[0], id: 'leaf-2', title: '细2', status: 'locked', parentId: 'sub', actId: 'act-2' },
+      {
+        ...base.plotCards[0],
+        id: 'leaf-off',
+        title: '幕后暗线子点',
+        status: 'idea',
+        isOffscreen: true,
+        parentId: 'arc',
+        actId: 'act-2',
+      },
+    ],
+  };
+
+  const idx1 = getPlotTreeIndex(data);
+  const idx2 = getPlotTreeIndex(data);
+  assert.equal(idx1, idx2);
+
+  assert.deepEqual(
+    getPlotBreadcrumb(data, 'leaf-1').map((c) => c.id),
+    ['arc', 'sub', 'leaf-1']
+  );
+  assert.equal(isLeafPlotCard(data, 'arc'), false);
+  assert.equal(isLeafPlotCard(data, 'leaf-1'), true);
+
+  // Offscreen uncompleted child should NOT block onscreen parent completion
+  const arcProg = idx1.progressById.get('arc');
+  assert.ok(arcProg);
+  assert.equal(arcProg.hasChildren, true);
+  assert.equal(arcProg.done, 2);
+  assert.equal(arcProg.total, 2);
+  assert.equal(arcProg.isComplete, true);
+  assert.equal(isPlotCardEffectivelyCompleted(data, 'arc'), true);
+
+  assert.equal(wouldCreatePlotCycle(data, 'arc', 'leaf-1'), true);
+  assert.equal(wouldCreatePlotCycle(data, 'leaf-1', 'arc'), false);
+
+  const span = getPlotSpan(data, 'arc');
+  assert.ok(span);
+  assert.equal(span.startChapterIdx, 0);
+  assert.equal(span.endChapterIdx, 1);
+  assert.equal(span.startActIdx, 0);
+  assert.equal(span.endActIdx, 1);
+});
+
+test('novelMutations: addChild, reparent cycle guard, delete promotes children, radiate/bridge preserve parentId', () => {
+  const base = makeBaseNovel();
+  const root = createPlotCardEntity(base, { title: 'Root', actId: 'act-1', trackId: 'tr-1' });
+  let data: NovelData = { ...base, plotCards: [root], plotEdges: [] };
+
+  const c1Res = mutateAddChildPlotCard(data, root.id, { title: 'Child 1' });
+  assert.ok(c1Res.card);
+  assert.equal(c1Res.card.parentId, root.id);
+  data = c1Res.data;
+
+  // Radiate preserves parentId
+  const radRes = mutateRadiatePlotCard(data, c1Res.card.id, {
+    direction: 'after',
+    position: { x: 400, y: 100 },
+  });
+  assert.ok(radRes.card);
+  assert.ok(radRes.edge);
+  assert.equal(radRes.card.parentId, root.id);
+  data = radRes.data;
+
+  // Bridge preserves shared parentId
+  const brRes = mutateInsertBridgeCardOnEdge(data, radRes.edge.id);
+  assert.ok(brRes.card);
+  assert.equal(brRes.card.parentId, root.id);
+  data = brRes.data;
+
+  // Grandchild + cycle block
+  const gcRes = mutateAddChildPlotCard(data, c1Res.card.id, { title: 'Grandchild' });
+  assert.ok(gcRes.card);
+  data = gcRes.data;
+  const blocked = mutateReparentPlotCard(data, root.id, gcRes.card.id);
+  assert.equal(blocked, data);
+
+  // Deleting child promotes grandchild up to root
+  const afterDel = mutateDeletePlotCard(data, c1Res.card.id);
+  const promoted = afterDel.plotCards.find((c) => c.id === gcRes.card!.id);
+  assert.ok(promoted);
+  assert.equal(promoted.parentId, root.id);
+
+  // Deleting root promotes grandchild to top-level (undefined parentId)
+  const afterDelRoot = mutateDeletePlotCard(afterDel, root.id);
+  const topPromoted = afterDelRoot.plotCards.find((c) => c.id === gcRes.card!.id);
+  assert.ok(topPromoted);
+  assert.equal(topPromoted.parentId, undefined);
+});
+
+test('novelSchema: stripLegacyWikiBrackets & normalizePlotCards clean [[...]] without touching chapter draft', () => {
+  assert.equal(
+    stripLegacyWikiBrackets('林深拆解[[双面青铜怀表]]，看到[[地点/静音钟室|静音钟室]]'),
+    '林深拆解双面青铜怀表，看到静音钟室'
+  );
+  assert.equal(stripLegacyWikiBrackets('普通文本没有链接'), '普通文本没有链接');
+
+  const base = makeBaseNovel();
+  const dirty: NovelData = {
+    ...base,
+    plotCards: [
+      {
+        ...base.plotCards[0],
+        summary: '林深打开[[双面青铜怀表]]发现[[密室/静音钟室|静音钟室]]',
+        notes: '提醒[[顾怀章]]出场',
+        beats: ['拿到[[议会铜牌]]', '普通桥段'],
+      },
+    ],
+    chapters: [
+      {
+        id: 'ch-raw',
+        title: '第一章',
+        order: 0,
+        sceneIds: [base.plotCards[0].id],
+        notes: '',
+        draft: '正文保留[[双面青铜怀表]]原样不动。',
+      },
+    ],
+  };
+
+  const normalized = validateAndNormalizeNovelData(dirty);
+  const p0 = normalized.plotCards[0];
+  assert.equal(p0.summary, '林深打开双面青铜怀表发现静音钟室');
+  assert.equal(p0.notes, '提醒顾怀章出场');
+  assert.deepEqual(p0.beats, ['拿到议会铜牌', '普通桥段']);
+  assert.equal(normalized.chapters?.[0].draft, '正文保留[[双面青铜怀表]]原样不动。');
+});
+
+test('priorMentionSearch: extractContextSentence and searchPriorMentions sort prior chapters first and strip frontmatter', () => {
+  const sample = '前一句结束。林深摸出骨笛吹了一声，雾港瞬间安静。下一句开始。';
+  const start = sample.indexOf('骨笛');
+  assert.equal(
+    extractContextSentence(sample, start, start + 2),
+    '林深摸出骨笛吹了一声，雾港瞬间安静。'
+  );
+
+  const results = searchPriorMentions(
+    '骨笛',
+    [
+      {
+        id: 'c1',
+        title: '第一章',
+        order: 0,
+        content: '---\ntags: [骨笛]\n---\n他在旧巷捡到一枚骨笛。',
+      },
+      {
+        id: 'c2',
+        title: '第二章',
+        order: 1,
+        content: '骨笛的裂纹在月光下泛红。后来又响了一次骨笛。',
+      },
+      {
+        id: 'c4',
+        title: '第四章',
+        order: 3,
+        content: '骨笛彻底碎裂。',
+      },
+    ],
+    2
+  );
+
+  // Prior chapters first, descending (c2 before c1), then later chapters (c4)
+  assert.deepEqual(
+    results.map((r) => [r.chapterId, r.isPrior, r.totalHits]),
+    [
+      ['c2', true, 2],
+      ['c1', true, 1],
+      ['c4', false, 1],
+    ]
+  );
+  assert.equal(results[1].snippets[0].match, '骨笛');
+  assert.ok(!results[1].snippets[0].before.includes('tags:'));
+  assert.deepEqual(searchPriorMentions('   ', [], 1), []);
+  assert.deepEqual(searchPriorMentions('不存在的词', [{ id: 'c1', title: '第一章', order: 0, content: '林深走在雨夜。' }], 2), []);
+});
+
+test('manuscriptHighlight: longest-first matching, alias support, >=2 chars, character priority', () => {
+  const chars = [
+    {
+      id: 'c1',
+      name: '林深',
+      alias: '阿深,小林 / 林',
+      role: '主角',
+      color: '#2B4C7E',
+      archetype: '',
+      age: '',
+      faction: '',
+      summary: '',
+      motivation: '',
+      flaw: '',
+      arc: '',
+      fateInBranch: '',
+      notes: '',
+      tags: [],
+      position: { x: 0, y: 0 },
+    },
+    {
+      id: 'c2',
+      name: '甲',
+      alias: '',
+      role: '',
+      color: '#000000',
+      archetype: '',
+      age: '',
+      faction: '',
+      summary: '',
+      motivation: '',
+      flaw: '',
+      arc: '',
+      fateInBranch: '',
+      notes: '',
+      tags: [],
+      position: { x: 0, y: 0 },
+    },
+  ];
+  const worlds = [
+    {
+      id: 'w1',
+      title: '双面青铜怀表',
+      category: '物品',
+      summary: '',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+    {
+      id: 'w2',
+      title: '怀表',
+      category: '物品',
+      summary: '',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+    {
+      id: 'w3',
+      title: '林深',
+      category: '碰撞测试',
+      summary: '',
+      details: '',
+      attributes: [],
+      tags: [],
+    },
+  ];
+
+  const matcher = compileEntityUnderlineMatcher(chars, worlds);
+  const segs = segmentManuscriptForUnderlines('阿深拿着双面青铜怀表，旁边甲和林深回头看怀表。', matcher);
+  assert.deepEqual(
+    segs.filter((s) => s.kind !== 'text').map((s) => [s.kind, s.text, s.id]),
+    [
+      ['character', '阿深', 'c1'],
+      ['world', '双面青铜怀表', 'w1'],
+      ['character', '林深', 'c1'],
+      ['world', '怀表', 'w2'],
+    ]
+  );
+
+  // Empty matcher / null matcher returns plain text
+  const emptyMatcher = compileEntityUnderlineMatcher([], []);
+  assert.equal(emptyMatcher.regex, null);
+  assert.deepEqual(segmentManuscriptForUnderlines('普通文字', emptyMatcher), [
+    { kind: 'text', text: '普通文字' },
+  ]);
 });

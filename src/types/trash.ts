@@ -11,6 +11,7 @@ import type {
   PlotCard,
   PlotEdge,
   WorldEntry,
+  WorldStateChange,
 } from './novel';
 
 export type BookTrashKind = 'plot' | 'chapter' | 'character' | 'world' | 'foreshadowing';
@@ -117,9 +118,16 @@ export interface CharacterTrashRecord extends TrashRecordBase {
   detached: CharacterTrashDetached;
 }
 
+export interface DetachedWorldStateChange {
+  sceneId: string;
+  sceneTitle: string;
+  stateChange: WorldStateChange;
+}
+
 export interface WorldTrashDetached {
   sceneIds: string[];
   sceneTitlesSnapshot: Record<string, string>;
+  worldStateChanges?: DetachedWorldStateChange[];
   mapPinLinks: DetachedMapPinLink[];
 }
 
