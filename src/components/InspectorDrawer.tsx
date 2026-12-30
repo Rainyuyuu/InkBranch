@@ -1,5 +1,6 @@
 ﻿import React from 'react';
 import { useNovel } from '../store/NovelContext';
+import { useI18n } from '../store/SettingsContext';
 import { CharacterInspectorPanel } from './scene-workbench/CharacterInspectorPanel';
 import { WorldInspectorPanel } from './scene-workbench/WorldInspectorPanel';
 
@@ -11,6 +12,7 @@ const INPUT_STYLE: React.CSSProperties = {
 };
 
 export const InspectorDrawer: React.FC = () => {
+  const { tr } = useI18n();
   const {
     repo,
     viewMode,
@@ -18,12 +20,14 @@ export const InspectorDrawer: React.FC = () => {
     setInspector,
     returnToSceneId,
     returnToPreviousScene,
+    addCharacter,
     updateCharacter,
     deleteCharacter,
     updateWorldEntry,
     deleteWorldEntry,
     uploadAsset,
     resolveAssetUrl,
+    notify,
   } = useNovel();
 
   const data = repo?.data;
@@ -55,11 +59,31 @@ export const InspectorDrawer: React.FC = () => {
       <CharacterInspectorPanel
         character={ch}
         data={data}
+        bookId={repo.data.meta.id}
         inputStyle={INPUT_STYLE}
         returnSceneTitle={returnScene?.title}
         onReturnToScene={returnScene ? returnToPreviousScene : undefined}
         resolveAssetUrl={resolveAssetUrl}
         uploadAsset={uploadAsset}
+        onAddCharacter={(partial) => {
+          const created = addCharacter(partial);
+          if (created) setInspector({ kind: 'character', id: created.id });
+          return created;
+        }}
+        onCreateCharacters={(items) => {
+          const created = items
+            .map((p) => addCharacter(p))
+            .filter((c): c is NonNullable<typeof c> => Boolean(c));
+          if (created.length > 0) {
+            setInspector({ kind: 'character', id: created[0].id });
+          }
+          if (created.length > 1) {
+            notify(
+              tr(`已创建 ${created.length} 个新角色`, `Created ${created.length} new characters`),
+              'success'
+            );
+          }
+        }}
         onUpdateCharacter={updateCharacter}
         onDeleteCharacter={deleteCharacter}
         onInspectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}

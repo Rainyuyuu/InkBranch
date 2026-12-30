@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { LayoutGrid, Link2, Network, Plus } from 'lucide-react';
+import { Dices, LayoutGrid, Link2, Network, Plus } from 'lucide-react';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Character } from '../types/novel';
 import { CharacterGraphCanvas } from './characters/CharacterGraphCanvas';
+import { CharacterNameGeneratorModal } from './characters/CharacterNameGeneratorModal';
 import { CharacterProfileGrid } from './characters/CharacterProfileGrid';
 import { CharacterStateEvolutionModal } from './characters/CharacterStateEvolutionModal';
 import { RelationEditorModal } from './characters/RelationEditorModal';
@@ -33,6 +34,7 @@ export const CharactersView: React.FC = () => {
   const [relInitTarget, setRelInitTarget] = useState('');
 
   const [stateModalCharId, setStateModalCharId] = useState<string | null>(null);
+  const [nameGenOpen, setNameGenOpen] = useState(false);
 
   const data = repo?.data;
 
@@ -156,6 +158,20 @@ export const CharactersView: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setNameGenOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-ink)',
+              color: 'var(--accent-indigo)',
+            }}
+          >
+            <Dices className="w-3.5 h-3.5" />
+            {tr('随机起名', 'Random name')}
+          </button>
+
+          <button
+            type="button"
             onClick={() => addCharacter()}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs"
             style={{ background: 'var(--accent-indigo)' }}
@@ -221,6 +237,35 @@ export const CharactersView: React.FC = () => {
         onClose={() => setStateModalCharId(null)}
         onInspectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
         onInspectCharacter={(charId) => setInspector({ kind: 'character', id: charId })}
+      />
+
+      {/* Random Name Generator Modal */}
+      <CharacterNameGeneratorModal
+        open={nameGenOpen}
+        mode="create"
+        bookId={data.meta.id}
+        existingCharacters={data.characters}
+        onClose={() => setNameGenOpen(false)}
+        onCreateCharacters={(items) => {
+          const created = items
+            .map((item) =>
+              addCharacter({
+                name: item.name,
+                ...(item.applyAlias && item.alias ? { alias: item.alias } : {}),
+                ...(item.faction ? { faction: item.faction } : {}),
+              })
+            )
+            .filter((c): c is Character => Boolean(c));
+          if (created.length > 0) {
+            setInspector({ kind: 'character', id: created[0].id });
+          }
+          if (created.length > 1) {
+            notify(
+              tr(`已创建 ${created.length} 个新角色`, `Created ${created.length} new characters`),
+              'success'
+            );
+          }
+        }}
       />
     </div>
   );

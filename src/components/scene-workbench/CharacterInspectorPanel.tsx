@@ -1,10 +1,12 @@
-import React, { useMemo, useRef } from 'react';
-import { Activity, ArrowLeft, ImagePlus, Trash2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Activity, ArrowLeft, Dices, ImagePlus, Trash2, UserPlus, X } from 'lucide-react';
+import { extractSurnameForSibling } from '../../lib/nameGenerator';
 import { getCharacterStateTimeline } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 import { isExternalImageUrl } from '../../types/inspiration';
 import type { Character, NovelData } from '../../types/novel';
 import { AutoResizeTextarea } from '../AutoResizeTextarea';
+import { CharacterNameGeneratorModal } from '../characters/CharacterNameGeneratorModal';
 import { useConfirm } from '../ConfirmDialog';
 import { MentionTextarea } from '../MentionField';
 import { SmartImage } from '../SmartImage';
@@ -12,6 +14,7 @@ import { SmartImage } from '../SmartImage';
 export interface CharacterInspectorPanelProps {
   character: Character;
   data: NovelData;
+  bookId?: string;
   inputStyle: React.CSSProperties;
   returnSceneTitle?: string;
   onReturnToScene?: () => void;
@@ -19,6 +22,8 @@ export interface CharacterInspectorPanelProps {
   uploadAsset: (file: File) => Promise<string | null>;
   onUpdateCharacter: (id: string, patch: Partial<Character>) => void;
   onDeleteCharacter: (id: string) => void;
+  onAddCharacter?: (partial?: Partial<Character>) => Character | null;
+  onCreateCharacters?: (items: Array<Partial<Character>>) => void;
   onInspectScene: (sceneId: string) => void;
   onClose: () => void;
 }
@@ -26,6 +31,7 @@ export interface CharacterInspectorPanelProps {
 export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = ({
   character: ch,
   data,
+  bookId,
   inputStyle,
   returnSceneTitle,
   onReturnToScene,
@@ -33,6 +39,8 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
   uploadAsset,
   onUpdateCharacter,
   onDeleteCharacter,
+  onAddCharacter,
+  onCreateCharacters,
   onInspectScene,
   onClose,
 }) => {
@@ -40,6 +48,7 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
   const confirm = useConfirm();
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const charImgInputRef = useRef<HTMLInputElement | null>(null);
+  const [nameModalMode, setNameModalMode] = useState<'pick' | 'create' | null>(null);
 
   const stateHistory = useMemo(() => getCharacterStateTimeline(ch.id, data), [ch.id, data]);
   const existingRoles = useMemo(
@@ -287,12 +296,28 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
             <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
               {tr('姓名', 'Name')}
             </label>
-            <input
-              value={ch.name}
-              onChange={(e) => onUpdateCharacter(ch.id, { name: e.target.value })}
-              className="w-full px-3 py-1.5 rounded-lg font-serif-editorial font-semibold text-sm outline-none"
-              style={inputStyle}
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                value={ch.name}
+                onChange={(e) => onUpdateCharacter(ch.id, { name: e.target.value })}
+                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg font-serif-editorial font-semibold text-sm outline-none"
+                style={inputStyle}
+              />
+              <button
+                type="button"
+                onClick={() => setNameModalMode('pick')}
+                title={tr('随机取名', 'Random name')}
+                aria-label={tr('随机取名', 'Random name')}
+                className="h-9 w-9 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-ink)',
+                  color: 'var(--accent-indigo)',
+                }}
+              >
+                <Dices className="w-4 h-4" />
+              </button>
+            </div>
           </div>
           <div>
             <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
@@ -342,9 +367,26 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="block mb-1 font-medium" style={{ color: 'var(--text-muted)' }}>
-              {tr('所属阵营', 'Faction')}
-            </label>
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <label className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                {tr('所属阵营', 'Faction')}
+              </label>
+              {(onCreateCharacters || onAddCharacter) && ch.name.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setNameModalMode('create')}
+                  title={tr('锁定当前姓氏快速创建同族/同门角色', 'Create kin or sect member with locked surname')}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer transition hover:opacity-85 whitespace-nowrap"
+                  style={{
+                    background: 'var(--accent-indigo-soft)',
+                    color: 'var(--accent-indigo)',
+                  }}
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>{tr('生成同族', 'Add kin')}</span>
+                </button>
+              )}
+            </div>
             <input
               value={ch.faction}
               onChange={(e) => onUpdateCharacter(ch.id, { faction: e.target.value })}
@@ -488,6 +530,39 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
           />
         </div>
       </div>
+
+      <CharacterNameGeneratorModal
+        open={nameModalMode !== null}
+        mode={nameModalMode ?? 'pick'}
+        bookId={bookId ?? data.meta.id}
+        existingCharacters={data.characters}
+        targetCharacterName={nameModalMode === 'pick' ? ch.name : undefined}
+        initialFaction={nameModalMode === 'create' ? ch.faction : undefined}
+        initialFixedSurname={
+          nameModalMode === 'create' ? extractSurnameForSibling(ch.name) : undefined
+        }
+        onClose={() => setNameModalMode(null)}
+        onPickName={({ name, alias, applyAlias }) => {
+          onUpdateCharacter(ch.id, {
+            name,
+            ...(applyAlias && alias ? { alias } : {}),
+          });
+        }}
+        onCreateCharacters={(items) => {
+          const partials = items.map((item) => ({
+            name: item.name,
+            ...(item.applyAlias && item.alias ? { alias: item.alias } : {}),
+            ...(item.faction ? { faction: item.faction } : {}),
+          }));
+          if (onCreateCharacters) {
+            onCreateCharacters(partials);
+          } else if (onAddCharacter) {
+            for (const p of partials) {
+              onAddCharacter(p);
+            }
+          }
+        }}
+      />
     </aside>
   );
 };

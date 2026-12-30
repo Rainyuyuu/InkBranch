@@ -354,6 +354,7 @@ export interface ObsidianHostBridge {
   saveLocalStorage: (key: string, value: string | null) => void;
   exportTextFile: (dirPath: string | null, fileName: string, content: string) => Promise<string>;
   listMarkdownNotes: () => { path: string; basename: string }[];
+  readVaultNote?: (notePath: string) => Promise<string | null>;
   openVaultNote: (notePath: string) => Promise<boolean>;
   openOrCreateDraftNote: (params: {
     bookTitle: string;

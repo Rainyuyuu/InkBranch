@@ -18,6 +18,9 @@ export default defineConfig({
           if (id.includes('/src/data/demoNovel')) {
             return 'demo-data';
           }
+          if (id.includes('/src/lib/nameGeneratorData')) {
+            return 'name-generator-data';
+          }
           if (
             id.includes('/src/components/writing/') ||
             id.includes('/src/components/WritingView.tsx')

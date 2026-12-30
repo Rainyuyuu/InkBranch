@@ -784,6 +784,13 @@ export default class InkBranchObsidianPlugin extends Plugin {
           .map((f) => ({ path: f.path, basename: f.basename }))
           .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
       },
+      readVaultNote: async (notePath: string) => {
+        const norm = toSafeVaultPath(notePath);
+        if (!norm) return null;
+        const file = this.app.vault.getAbstractFileByPath(norm);
+        if (!(file instanceof TFile)) return null;
+        return this.app.vault.read(file);
+      },
       openVaultNote: async (notePath: string) => {
         const norm = normalizePath(notePath);
         const file = this.app.vault.getAbstractFileByPath(norm);
