@@ -16,6 +16,7 @@ export const NOVEL_DATA_TOP_LEVEL_KEYS: readonly (keyof NovelData)[] = [
   'foreshadowings',
   'characters',
   'relations',
+  'factionRelations',
   'worldEntries',
 ] as const;
 
@@ -168,6 +169,9 @@ export function validateAndNormalizeNovelData(raw: unknown): NovelData {
     foreshadowings: Array.isArray(raw.foreshadowings) ? dedupeById(raw.foreshadowings) : [],
     characters: Array.isArray(raw.characters) ? dedupeById(raw.characters) : [],
     relations: Array.isArray(raw.relations) ? dedupeById(raw.relations) : [],
+    factionRelations: Array.isArray(raw.factionRelations)
+      ? dedupeById(raw.factionRelations)
+      : [],
     worldEntries: Array.isArray(raw.worldEntries) ? dedupeById(raw.worldEntries) : [],
   };
 }

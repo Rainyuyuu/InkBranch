@@ -3,9 +3,11 @@ import { Activity, AlertCircle, Plus, Search } from 'lucide-react';
 import { getCharacterStateTimeline, getEntityPresenceByAct } from '../../lib/storyAnalytics';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, NovelData } from '../../types/novel';
+import { CharacterHoverPreviewTrigger } from './CharacterHoverPreviewCard';
 
 export interface CharacterProfileGridProps {
   data: NovelData;
+  currentBranch?: string;
   filteredChars: Character[];
   uniqueRoles: string[];
   search: string;
@@ -20,6 +22,7 @@ export interface CharacterProfileGridProps {
 
 export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
   data,
+  currentBranch,
   filteredChars,
   uniqueRoles,
   search,
@@ -120,10 +123,19 @@ export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
             const avatarUrl = resolveAssetUrl(ch.avatar);
 
             return (
-              <div
+              <CharacterHoverPreviewTrigger
                 key={ch.id}
+                character={ch}
+                data={data}
+                currentBranch={currentBranch}
+                avatarUrl={avatarUrl || undefined}
+                onOpenEdit={() => onInspectCharacter(ch.id)}
+                onOpenStateEvolution={() => onOpenStateEvolution(ch)}
+                className="flex flex-col"
+              >
+              <div
                 onClick={() => onInspectCharacter(ch.id)}
-                className="paper-surface rounded-xl p-4 cursor-pointer hover:border-[var(--accent-indigo)] transition flex flex-col gap-2.5"
+                className="paper-surface rounded-xl p-4 cursor-pointer hover:border-[var(--accent-indigo)] transition flex flex-col gap-2.5 flex-1"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -280,6 +292,7 @@ export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
                   <span>{tr('点击查看档案 →', 'View profile →')}</span>
                 </div>
               </div>
+              </CharacterHoverPreviewTrigger>
             );
           })}
         </div>

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Dices, LayoutGrid, Link2, Network, Plus } from 'lucide-react';
+import { Dices, LayoutGrid, Link2, Network, Plus, Shield } from 'lucide-react';
+import { collectFactionSuggestions } from '../lib/characterGraphLayout';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Character } from '../types/novel';
@@ -7,6 +8,7 @@ import { CharacterGraphCanvas } from './characters/CharacterGraphCanvas';
 import { CharacterNameGeneratorModal } from './characters/CharacterNameGeneratorModal';
 import { CharacterProfileGrid } from './characters/CharacterProfileGrid';
 import { CharacterStateEvolutionModal } from './characters/CharacterStateEvolutionModal';
+import { FactionRelationModal } from './characters/FactionRelationModal';
 import { RelationEditorModal } from './characters/RelationEditorModal';
 
 export const CharactersView: React.FC = () => {
@@ -21,6 +23,10 @@ export const CharactersView: React.FC = () => {
     addRelation,
     updateRelation,
     deleteRelation,
+    batchUpdateCharacterPositions,
+    addFactionRelation,
+    updateFactionRelation,
+    deleteFactionRelation,
     resolveAssetUrl,
     notify,
   } = useNovel();
@@ -33,6 +39,10 @@ export const CharactersView: React.FC = () => {
   const [relInitSource, setRelInitSource] = useState('');
   const [relInitTarget, setRelInitTarget] = useState('');
 
+  const [factionRelModalOpen, setFactionRelModalOpen] = useState(false);
+  const [factionInitSource, setFactionInitSource] = useState('');
+  const [factionInitTarget, setFactionInitTarget] = useState('');
+
   const [stateModalCharId, setStateModalCharId] = useState<string | null>(null);
   const [nameGenOpen, setNameGenOpen] = useState(false);
 
@@ -41,6 +51,12 @@ export const CharactersView: React.FC = () => {
   const charMap = useMemo(
     () => new Map((data?.characters ?? []).map((c) => [c.id, c])),
     [data?.characters]
+  );
+
+  const factionOptions = useMemo(
+    () =>
+      data ? collectFactionSuggestions(data.characters, data.worldEntries) : [],
+    [data]
   );
 
   // Dynamically collect all custom roles defined by the author
@@ -89,6 +105,15 @@ export const CharactersView: React.FC = () => {
     setRelModalOpen(true);
   };
 
+  const openFactionRelationModal = (sourceFaction?: string, targetFaction?: string) => {
+    const fallbackSrc = sourceFaction || factionOptions[0] || '';
+    const fallbackDst =
+      targetFaction || factionOptions.find((f) => f !== fallbackSrc) || '';
+    setFactionInitSource(fallbackSrc);
+    setFactionInitTarget(fallbackDst);
+    setFactionRelModalOpen(true);
+  };
+
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
       {/* Sleek Single-Row 48px Header */}
@@ -98,13 +123,13 @@ export const CharactersView: React.FC = () => {
       >
         <div className="flex items-center gap-3 min-w-0">
           <div
-            className="flex rounded-xl p-0.5 text-xs"
+            className="flex rounded-xl p-0.5 text-xs shrink-0"
             style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
           >
             <button
               type="button"
               onClick={() => setMode('graph')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
               style={{
                 background: mode === 'graph' ? 'var(--bg-elevated)' : 'transparent',
                 color: mode === 'graph' ? 'var(--text-ink)' : 'var(--text-muted)',
@@ -112,7 +137,7 @@ export const CharactersView: React.FC = () => {
               }}
             >
               <Network
-                className="w-3.5 h-3.5"
+                className="w-3.5 h-3.5 shrink-0"
                 style={{ color: mode === 'graph' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
               {tr('关系网', 'Graph')}
@@ -120,7 +145,7 @@ export const CharactersView: React.FC = () => {
             <button
               type="button"
               onClick={() => setMode('cards')}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
               style={{
                 background: mode === 'cards' ? 'var(--bg-elevated)' : 'transparent',
                 color: mode === 'cards' ? 'var(--text-ink)' : 'var(--text-muted)',
@@ -128,7 +153,7 @@ export const CharactersView: React.FC = () => {
               }}
             >
               <LayoutGrid
-                className="w-3.5 h-3.5"
+                className="w-3.5 h-3.5 shrink-0"
                 style={{ color: mode === 'cards' ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
               />
               {tr('角色档案', 'Profiles')}
@@ -146,37 +171,51 @@ export const CharactersView: React.FC = () => {
           <button
             type="button"
             onClick={() => openRelationModal()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-ink)',
             }}
           >
-            <Link2 className="w-3.5 h-3.5" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             {tr('新增关系', 'Add link')}
           </button>
 
           <button
             type="button"
+            onClick={() => openFactionRelationModal()}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-ink)',
+              color: 'var(--accent-vermilion)',
+            }}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            {tr('势力关系', 'Faction link')}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setNameGenOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)]"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0"
             style={{
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-ink)',
               color: 'var(--accent-indigo)',
             }}
           >
-            <Dices className="w-3.5 h-3.5" />
+            <Dices className="w-3.5 h-3.5 shrink-0" />
             {tr('随机起名', 'Random name')}
           </button>
 
           <button
             type="button"
             onClick={() => addCharacter()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-xs whitespace-nowrap shrink-0"
             style={{ background: 'var(--accent-indigo)' }}
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             {tr('新建角色', 'New character')}
           </button>
         </div>
@@ -191,16 +230,24 @@ export const CharactersView: React.FC = () => {
           selectedCharId={inspector?.kind === 'character' ? inspector.id : null}
           resolveAssetUrl={resolveAssetUrl}
           onInspectCharacter={(charId) => setInspector({ kind: 'character', id: charId })}
+          onInspectWorld={(worldId) => setInspector({ kind: 'world', id: worldId })}
           onUpdateCharacterPosition={(charId, position) => updateCharacter(charId, { position })}
+          onBatchUpdateCharacterPositions={batchUpdateCharacterPositions}
           onDeleteCharacter={deleteCharacter}
           onUpdateRelation={updateRelation}
           onDeleteRelation={deleteRelation}
+          onUpdateFactionRelation={updateFactionRelation}
+          onDeleteFactionRelation={deleteFactionRelation}
           onOpenRelationModal={(sourceId, targetId) => openRelationModal(sourceId, targetId)}
+          onOpenFactionRelationModal={(sourceFaction, targetFaction) =>
+            openFactionRelationModal(sourceFaction, targetFaction)
+          }
           onOpenStateEvolution={(ch) => setStateModalCharId(ch.id)}
         />
       ) : (
         <CharacterProfileGrid
           data={data}
+          currentBranch={repo?.currentBranch ?? ''}
           filteredChars={filteredChars}
           uniqueRoles={uniqueRoles}
           search={search}
@@ -226,6 +273,21 @@ export const CharactersView: React.FC = () => {
           addRelation(sourceId, targetId, label, color, dashed, description);
           setRelModalOpen(false);
           notify(tr('已添加角色关系', 'Character relation added'), 'success');
+        }}
+      />
+
+      {/* Faction Relation Modal */}
+      <FactionRelationModal
+        open={factionRelModalOpen}
+        factionOptions={factionOptions}
+        initialSourceFaction={factionInitSource}
+        initialTargetFaction={factionInitTarget}
+        onClose={() => setFactionRelModalOpen(false)}
+        onValidationError={(msg) => notify(msg, 'error')}
+        onSubmit={({ sourceFaction, targetFaction, label, color, dashed, description }) => {
+          addFactionRelation(sourceFaction, targetFaction, label, color, dashed, description);
+          setFactionRelModalOpen(false);
+          notify(tr('已添加势力关系', 'Faction relation added'), 'success');
         }}
       />
 

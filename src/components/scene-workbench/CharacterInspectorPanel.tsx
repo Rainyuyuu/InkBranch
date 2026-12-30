@@ -26,6 +26,7 @@ export interface CharacterInspectorPanelProps {
   onCreateCharacters?: (items: Array<Partial<Character>>) => void;
   onInspectScene: (sceneId: string) => void;
   onClose: () => void;
+  inModal?: boolean;
 }
 
 export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = ({
@@ -43,6 +44,7 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
   onCreateCharacters,
   onInspectScene,
   onClose,
+  inModal = false,
 }) => {
   const { tr } = useI18n();
   const confirm = useConfirm();
@@ -59,7 +61,11 @@ export const CharacterInspectorPanel: React.FC<CharacterInspectorPanelProps> = (
 
   return (
     <aside
-      className="w-full sm:w-[410px] max-w-full shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
+      className={
+        inModal
+          ? 'w-full h-full flex flex-col overflow-hidden'
+          : 'w-full sm:w-[410px] max-w-full shrink-0 h-full border-l flex flex-col overflow-hidden z-20'
+      }
       style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-elevated)' }}
     >
       {returnSceneTitle && onReturnToScene && (

@@ -112,6 +112,16 @@ export interface CharacterRelation {
   description: string;
 }
 
+export interface FactionRelation {
+  id: string;
+  sourceFaction: string;
+  targetFaction: string;
+  label: string;
+  color: string;
+  dashed?: boolean;
+  description: string;
+}
+
 export interface WorldAttribute {
   key: string;
   value: string;
@@ -212,6 +222,7 @@ export interface NovelData {
   foreshadowings?: ForeshadowingThread[]; // 伏笔 / 坑位追踪
   characters: Character[];
   relations: CharacterRelation[];
+  factionRelations?: FactionRelation[];
   worldEntries: WorldEntry[];
 }
 

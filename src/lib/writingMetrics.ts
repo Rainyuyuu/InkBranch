@@ -672,6 +672,17 @@ function scheduleVaultHistorySync(): void {
 }
 
 /**
+ * 立即清除防抖定时器并触发一次与 Vault `writing-log.json` 的双向合并同步。
+ */
+export async function flushWritingHistoryVaultSync(): Promise<WritingDailyLogEntry[]> {
+  if (vaultSyncTimer !== null) {
+    clearTimeout(vaultSyncTimer);
+    vaultSyncTimer = null;
+  }
+  return syncWritingHistoryWithVault();
+}
+
+/**
  * 将本机码字历史与 Vault 内的 `writing-log.json` 双向合并同步：
  * 拉取远端 -> 按日期取最大值无损合并 -> 回写本机与 Vault（若存在差异）。
  */
@@ -879,12 +890,21 @@ export function saveTodayWritingProgress(progress: TodayWritingProgress): void {
     activeMs: sanitizeNonNegativeInt(progress.activeMs),
     peakSpeedPerHour: sanitizeNonNegativeInt(progress.peakSpeedPerHour),
   };
-  saveVaultStorage(TODAY_WRITING_STORAGE_KEY, JSON.stringify(payload));
 
   const existingHistory = parseRawHistoryPayload(loadVaultStorage(WRITING_HISTORY_STORAGE_KEY));
   const hasAnyMetric =
     payload.netWords > 0 || payload.activeMs > 0 || payload.peakSpeedPerHour > 0;
   const idx = existingHistory.findIndex((item) => item.date === dateKey);
+
+  // 防御过期零值擦除：若本地历史中当日已有非 0 记录而传入全为 0，绝不覆盖
+  if (!hasAnyMetric && idx >= 0) {
+    const existing = existingHistory[idx];
+    if (existing.netWords > 0 || existing.activeMs > 0 || existing.peakSpeedPerHour > 0) {
+      return;
+    }
+  }
+
+  saveVaultStorage(TODAY_WRITING_STORAGE_KEY, JSON.stringify(payload));
 
   if (idx >= 0 || hasAnyMetric) {
     const nextEntry: WritingDailyLogEntry = {

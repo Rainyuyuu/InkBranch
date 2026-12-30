@@ -44,6 +44,7 @@ import {
   mutateAddCanvasFrame,
   mutateAddChapter,
   mutateAddCharacter,
+  mutateAddFactionRelation,
   mutateAddForeshadowing,
   mutateAddForeshadowingMilestone,
   mutateAddPlotCard,
@@ -55,9 +56,11 @@ import {
   mutateAddWorldEntry,
   mutateAssignSceneToChapter,
   mutateAxisLabels,
+  mutateBatchUpdateCharacterPositions,
   mutateCreateSceneVariant,
   mutateDeleteAct,
   mutateDeleteCanvasFrame,
+  mutateDeleteFactionRelation,
   mutateDeleteForeshadowingMilestone,
   mutateDeletePlotEdge,
   mutateDeleteRelation,
@@ -77,6 +80,7 @@ import {
   mutateUpdateCanvasFrame,
   mutateUpdateChapter,
   mutateUpdateCharacter,
+  mutateUpdateFactionRelation,
   mutateUpdateForeshadowing,
   mutateUpdateForeshadowingMilestone,
   mutateUpdatePlotCard,
@@ -106,6 +110,7 @@ import type {
   CharacterRelation,
   CharacterStateChange,
   EvaluationMap,
+  FactionRelation,
   ForeshadowingKind,
   ForeshadowingMilestone,
   ForeshadowingThread,
@@ -114,6 +119,7 @@ import type {
   NovelData,
   PlotCard,
   PlotEdge,
+  Point2D,
   RepoSnapshot,
   TimelineAct,
   TimelineTrack,
@@ -227,6 +233,17 @@ export interface NovelDataContextValue {
   ) => void;
   updateRelation: (id: string, patch: Partial<CharacterRelation>) => void;
   deleteRelation: (id: string) => void;
+  batchUpdateCharacterPositions: (positions: Record<string, Point2D>) => void;
+  addFactionRelation: (
+    sourceFaction: string,
+    targetFaction: string,
+    label: string,
+    color?: string,
+    dashed?: boolean,
+    description?: string
+  ) => void;
+  updateFactionRelation: (id: string, patch: Partial<FactionRelation>) => void;
+  deleteFactionRelation: (id: string) => void;
 
   addWorldEntry: (partial?: Partial<WorldEntry>) => WorldEntry | null;
   updateWorldEntry: (id: string, patch: Partial<WorldEntry>) => void;
@@ -1583,6 +1600,46 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     [updateNovel]
   );
 
+  const batchUpdateCharacterPositions = useCallback(
+    (positions: Record<string, Point2D>) => {
+      updateNovel((d) => mutateBatchUpdateCharacterPositions(d, positions));
+    },
+    [updateNovel]
+  );
+
+  const addFactionRelation = useCallback(
+    (
+      sourceFaction: string,
+      targetFaction: string,
+      label: string,
+      color = '#B84333',
+      dashed = false,
+      description = ''
+    ) => {
+      const src = sourceFaction.trim();
+      const dst = targetFaction.trim();
+      if (!src || !dst || src === dst) return;
+      updateNovel((d) =>
+        mutateAddFactionRelation(d, src, dst, label, color, dashed, description)
+      );
+    },
+    [updateNovel]
+  );
+
+  const updateFactionRelation = useCallback(
+    (id: string, patch: Partial<FactionRelation>) => {
+      updateNovel((d) => mutateUpdateFactionRelation(d, id, patch));
+    },
+    [updateNovel]
+  );
+
+  const deleteFactionRelation = useCallback(
+    (id: string) => {
+      updateNovel((d) => mutateDeleteFactionRelation(d, id));
+    },
+    [updateNovel]
+  );
+
   // World entries
   const addWorldEntry = useCallback(
     (partial?: Partial<WorldEntry>): WorldEntry | null => {
@@ -2556,6 +2613,10 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       addRelation,
       updateRelation,
       deleteRelation,
+      batchUpdateCharacterPositions,
+      addFactionRelation,
+      updateFactionRelation,
+      deleteFactionRelation,
       addWorldEntry,
       updateWorldEntry,
       deleteWorldEntry,
@@ -2653,6 +2714,10 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       addRelation,
       updateRelation,
       deleteRelation,
+      batchUpdateCharacterPositions,
+      addFactionRelation,
+      updateFactionRelation,
+      deleteFactionRelation,
       addWorldEntry,
       updateWorldEntry,
       deleteWorldEntry,

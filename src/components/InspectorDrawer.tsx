@@ -1,4 +1,4 @@
-﻿import React from 'react';
+﻿import React, { useEffect } from 'react';
 import { useNovel } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import { CharacterInspectorPanel } from './scene-workbench/CharacterInspectorPanel';
@@ -30,6 +30,19 @@ export const InspectorDrawer: React.FC = () => {
     notify,
   } = useNovel();
 
+  const isModalMode = viewMode === 'characters' && Boolean(inspector && inspector.kind !== 'plot');
+
+  useEffect(() => {
+    if (!isModalMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspector(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalMode, setInspector]);
+
   const data = repo?.data;
 
   if (!repo || !data || !inspector) return null;
@@ -42,14 +55,35 @@ export const InspectorDrawer: React.FC = () => {
     : null;
 
   const isOverlay = viewMode === 'write';
-  const wrapPanel = (panel: React.ReactNode) =>
-    isOverlay ? (
+  const wrapPanel = (panel: React.ReactNode) => {
+    if (isModalMode) {
+      return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+          onClick={() => setInspector(null)}
+        >
+          <div
+            className="w-full max-w-[540px] h-[min(86vh,760px)] rounded-2xl overflow-hidden shadow-2xl border flex flex-col"
+            style={{
+              background: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {panel}
+          </div>
+        </div>
+      );
+    }
+
+    return isOverlay ? (
       <div className="absolute inset-y-0 right-0 z-30 flex w-full sm:w-auto max-w-full shadow-2xl">
         {panel}
       </div>
     ) : (
       panel
     );
+  };
 
   if (inspector.kind === 'character') {
     const ch = data.characters.find((c) => c.id === inspector.id);
@@ -65,6 +99,7 @@ export const InspectorDrawer: React.FC = () => {
         onReturnToScene={returnScene ? returnToPreviousScene : undefined}
         resolveAssetUrl={resolveAssetUrl}
         uploadAsset={uploadAsset}
+        inModal={isModalMode}
         onAddCharacter={(partial) => {
           const created = addCharacter(partial);
           if (created) setInspector({ kind: 'character', id: created.id });
@@ -104,6 +139,7 @@ export const InspectorDrawer: React.FC = () => {
       onReturnToScene={returnScene ? returnToPreviousScene : undefined}
       resolveAssetUrl={resolveAssetUrl}
       uploadAsset={uploadAsset}
+      inModal={isModalMode}
       onUpdateWorldEntry={updateWorldEntry}
       onDeleteWorldEntry={deleteWorldEntry}
       onClose={() => setInspector(null)}

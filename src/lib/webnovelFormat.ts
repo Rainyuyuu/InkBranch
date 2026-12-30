@@ -1,17 +1,27 @@
 import { splitFrontmatter } from './frontmatter';
 import { countManuscriptWords } from './storyAnalytics';
+import {
+  applySensitiveWordReplacements,
+  normalizeChinesePunctuation,
+  type SensitiveWordEntry,
+} from './webnovelProofread';
 
 export type WebNovelCopyStyle = 'indent-tight' | 'blank-line' | 'indent-blank';
 
 export interface WebNovelFormatOptions {
   style: WebNovelCopyStyle;
   normalizeQuotes?: boolean;
+  normalizePunctuation?: boolean;
+  sensitiveEntries?: readonly SensitiveWordEntry[];
+  replaceSensitiveWords?: boolean;
 }
 
 export interface WebNovelFormatResult {
   text: string;
   wordCount: number;
   paragraphCount: number;
+  punctuationChanges?: number;
+  sensitiveReplacedCount?: number;
 }
 
 export interface TextMatchRange {
@@ -97,9 +107,26 @@ export function formatForWebNovelCopy(
     .map((line) => line.replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, ''))
     .filter((line) => line.length > 0);
 
-  // 8. 可选规范化引号与省略号
-  if (options.normalizeQuotes) {
+  // 8. 可选规整中英文标点 / 引号 / 省略号
+  let punctuationChanges = 0;
+  if (options.normalizePunctuation) {
+    paragraphs = paragraphs.map((p) => {
+      const res = normalizeChinesePunctuation(p);
+      punctuationChanges += res.changeCount;
+      return res.text;
+    });
+  } else if (options.normalizeQuotes) {
     paragraphs = paragraphs.map(normalizeParagraphTypography);
+  }
+
+  // 8.5 可选按敏感词替换表执行脱敏替换
+  let sensitiveReplacedCount = 0;
+  if (options.replaceSensitiveWords && options.sensitiveEntries && options.sensitiveEntries.length > 0) {
+    paragraphs = paragraphs.map((p) => {
+      const res = applySensitiveWordReplacements(p, options.sensitiveEntries ?? []);
+      sensitiveReplacedCount += res.replacedCount;
+      return res.text;
+    });
   }
 
   // 9. 按目标版式拼装段落
@@ -116,12 +143,19 @@ export function formatForWebNovelCopy(
       break;
   }
 
-  // 10. 返回排版结果与精确网文字数、段落数
-  return {
+  // 10. 返回排版结果与精确网文字数、段落数（仅在启用对应选项时附带额外计数，保持旧返回结构 100% 兼容）
+  const result: WebNovelFormatResult = {
     text,
     wordCount: countManuscriptWords(text),
     paragraphCount: paragraphs.length,
   };
+  if (options.normalizePunctuation) {
+    result.punctuationChanges = punctuationChanges;
+  }
+  if (options.replaceSensitiveWords) {
+    result.sensitiveReplacedCount = sensitiveReplacedCount;
+  }
+  return result;
 }
 
 /**

@@ -64,6 +64,7 @@ import {
   normalizeVaultPath,
   sanitizeFolderSegment,
 } from '../lib/vaultMiniGit';
+import { getObsidianHost } from '../lib/hostBridge';
 import {
   findAllMatches,
   formatForWebNovelCopy,
@@ -71,14 +72,24 @@ import {
   type WebNovelCopyStyle,
 } from '../lib/webnovelFormat';
 import {
+  detectUnmatchedQuotes,
+  loadSensitiveWordBank,
+  parseSensitiveWordBank,
+  saveSensitiveWordBank,
+  scanSensitiveWords,
+  type StoredSensitiveWordBank,
+} from '../lib/webnovelProofread';
+import {
   computeSpeedSnapshot,
   createEmptyTodayProgress,
   createTypingSpeedTracker,
+  flushWritingHistoryVaultSync,
   getLocalDateKey,
   loadTodayWritingProgress,
   recordTypingProgress,
   resetTrackerChapter,
   saveTodayWritingProgress,
+  syncWritingHistoryWithVault,
   type SpeedSnapshot,
   type TodayWritingProgress,
   type TypingSpeedTracker,
@@ -99,6 +110,8 @@ import {
   type ManuscriptChangeMeta,
   type ManuscriptEditorHandle,
 } from './writing/ManuscriptEditorSurface';
+import { SensitiveWordsModal } from './writing/SensitiveWordsModal';
+import { WebNovelCopyPopover } from './writing/WebNovelCopyPopover';
 import {
   ManuscriptDiffMergeModal,
   type ManuscriptModalMode,
@@ -466,6 +479,44 @@ export const WritingView: React.FC = () => {
 
   // Toolbar popovers & inline editors
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
+  const [sensitiveModalOpen, setSensitiveModalOpen] = useState(false);
+  const [sensitiveBank, setSensitiveBank] = useState<StoredSensitiveWordBank>(() =>
+    loadSensitiveWordBank()
+  );
+  const sensitiveEntries = useMemo(
+    () => parseSensitiveWordBank(sensitiveBank.text),
+    [sensitiveBank.text]
+  );
+
+  // Sync linked Vault sensitive-word note when opening the copy popover
+  useEffect(() => {
+    if (!copyMenuOpen || !sensitiveBank.notePath) return;
+    const host = getObsidianHost();
+    if (!host?.readVaultNote) return;
+    let cancelled = false;
+    void host
+      .readVaultNote(sensitiveBank.notePath)
+      .then((content) => {
+        if (cancelled || content === null) return;
+        setSensitiveBank((prev) => {
+          if (prev.notePath !== sensitiveBank.notePath || prev.text === content) return prev;
+          const next = { ...prev, text: content };
+          saveSensitiveWordBank(next);
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep last cached local list when linked note is temporarily unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [copyMenuOpen, sensitiveBank.notePath]);
+
+  const handleSaveSensitiveBank = useCallback((nextBank: StoredSensitiveWordBank) => {
+    setSensitiveBank(nextBank);
+    saveSensitiveWordBank(nextBank);
+  }, []);
   const [aaMenuOpen, setAaMenuOpen] = useState(false);
   const [chapterDropdownOpen, setChapterDropdownOpen] = useState(false);
   const [dropdownActFilter, setDropdownActFilter] = useState<'all' | 'unassigned' | string>(
@@ -699,15 +750,88 @@ export const WritingView: React.FC = () => {
     setTitleDraft(activeChapter?.title ?? '');
   }, [activeChapter?.id, activeChapter?.title]);
 
-  const flushTodayProgressNow = useCallback(() => {
-    if (todaySaveTimerRef.current !== null) {
-      window.clearTimeout(todaySaveTimerRef.current);
-      todaySaveTimerRef.current = null;
+  const flushPendingWordStatsNow = useCallback((silent = false) => {
+    if (wordStatsTimerRef.current === null) return;
+    window.clearTimeout(wordStatsTimerRef.current);
+    wordStatsTimerRef.current = null;
+    const changeSource = pendingChangeSourceRef.current;
+    pendingChangeSourceRef.current = 'typing';
+    const doc = docRef.current;
+    if (!doc) return;
+    const stats = analyzeManuscriptWords(doc.body);
+    const chapterKey = `${doc.projectKey}::${doc.chapterId}`;
+    if (trackerRef.current.lastChapterKey === chapterKey) {
+      const res = recordTypingProgress(
+        trackerRef.current,
+        todayProgressRef.current,
+        chapterKey,
+        stats.total,
+        Date.now(),
+        changeSource
+      );
+      trackerRef.current = res.tracker;
+      todayProgressRef.current = res.today;
+      if (res.changed) {
+        todayDirtyRef.current = true;
+      }
+      if (!silent) {
+        setWordStats(stats);
+        setSpeedSnapshot(res.snapshot);
+        setTodayNetWords(res.today.netWords);
+      }
+    } else if (!silent) {
+      setWordStats(stats);
     }
-    if (todayDirtyRef.current) {
-      todayDirtyRef.current = false;
-      saveTodayWritingProgress(todayProgressRef.current);
-    }
+  }, []);
+
+  const flushTodayProgressNow = useCallback(
+    (silent = false) => {
+      flushPendingWordStatsNow(silent);
+      if (todaySaveTimerRef.current !== null) {
+        window.clearTimeout(todaySaveTimerRef.current);
+        todaySaveTimerRef.current = null;
+      }
+      if (todayDirtyRef.current) {
+        todayDirtyRef.current = false;
+        saveTodayWritingProgress(todayProgressRef.current);
+        void flushWritingHistoryVaultSync();
+      }
+    },
+    [flushPendingWordStatsNow]
+  );
+
+  // Sync writing history from Vault on mount so today's baseline never lags behind other devices/tabs
+  useEffect(() => {
+    let cancelled = false;
+    void syncWritingHistoryWithVault().then((merged) => {
+      if (cancelled) return;
+      const todayKey = getLocalDateKey();
+      const entry = merged.find((item) => item.date === todayKey);
+      if (!entry) return;
+      const cur = todayProgressRef.current;
+      const sameDay = cur.date === todayKey;
+      const nextToday: TodayWritingProgress = {
+        date: todayKey,
+        netWords: sameDay ? Math.max(cur.netWords, entry.netWords) : entry.netWords,
+        activeMs: sameDay ? Math.max(cur.activeMs, entry.activeMs) : entry.activeMs,
+        peakSpeedPerHour: sameDay
+          ? Math.max(cur.peakSpeedPerHour, entry.peakSpeedPerHour)
+          : entry.peakSpeedPerHour,
+      };
+      if (
+        !sameDay ||
+        nextToday.netWords !== cur.netWords ||
+        nextToday.activeMs !== cur.activeMs ||
+        nextToday.peakSpeedPerHour !== cur.peakSpeedPerHour
+      ) {
+        todayProgressRef.current = nextToday;
+        setTodayNetWords(nextToday.netWords);
+        setSpeedSnapshot(computeSpeedSnapshot(trackerRef.current, nextToday));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const scheduleSaveTodayProgress = useCallback(() => {
@@ -1281,13 +1405,8 @@ export const WritingView: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
       clearSaveTimers();
+      flushTodayProgressNow(true);
       clearWordStatsTimer();
-      if (todaySaveTimerRef.current !== null) {
-        window.clearTimeout(todaySaveTimerRef.current);
-        todaySaveTimerRef.current = null;
-      }
-      todayDirtyRef.current = false;
-      saveTodayWritingProgress(todayProgressRef.current);
       const doc = docRef.current;
       if (doc && doc.dirty && !doc.conflict && !doc.deletedExternally) {
         void flushNowRef.current({ snapshotOverride: doc });
@@ -2586,40 +2705,119 @@ export const WritingView: React.FC = () => {
     editorRef.current?.insertSnippetWithCursor(before, after);
   }, []);
 
-  // One-click web-novel plain-text formatted copy
-  const handleCopyForWebNovel = useCallback(async () => {
-    const currentBody = docRef.current?.body ?? body;
-    const formatted = formatForWebNovelCopy(currentBody, {
-      style: settings.webNovelCopyStyle,
-      normalizeQuotes: settings.webNovelNormalizeQuotes,
-    });
-    if (!formatted.text || formatted.paragraphCount === 0) {
+  // One-click web-novel plain-text formatted copy (with optional pre-publish quote & sensitive-word check)
+  const handleCopyForWebNovel = useCallback(
+    async (opts?: { forceCopy?: boolean; replaceSensitiveWords?: boolean }) => {
+      const currentBody = docRef.current?.body ?? body;
+      if (!currentBody.trim()) {
+        notify(
+          tr('当前章节暂无正文可复制', 'No prose to copy in this chapter'),
+          'info'
+        );
+        return;
+      }
+
+      if (!opts?.forceCopy && settings.webNovelPreCopyCheck) {
+        const quoteIssues = detectUnmatchedQuotes(currentBody);
+        const sensitiveHits = scanSensitiveWords(currentBody, sensitiveEntries);
+        if (quoteIssues.length > 0 || sensitiveHits.length > 0) {
+          setAaMenuOpen(false);
+          setChapterDropdownOpen(false);
+          setSpeedDashboardOpen(false);
+          setCopyMenuOpen(true);
+          notify(
+            tr(
+              `发稿预检发现 ${sensitiveHits.length} 处敏感词、${quoteIssues.length} 处引号异常，请在面板确认后再复制`,
+              `Pre-flight found ${sensitiveHits.length} sensitive words and ${quoteIssues.length} quote issues — review before copying`
+            ),
+            'info'
+          );
+          return;
+        }
+      }
+
+      const formatted = formatForWebNovelCopy(currentBody, {
+        style: settings.webNovelCopyStyle,
+        normalizeQuotes: settings.webNovelNormalizeQuotes,
+        normalizePunctuation: settings.webNovelFixPunctuation,
+        sensitiveEntries,
+        replaceSensitiveWords: Boolean(opts?.replaceSensitiveWords),
+      });
+      if (!formatted.text || formatted.paragraphCount === 0) {
+        notify(
+          tr('当前章节暂无正文可复制', 'No prose to copy in this chapter'),
+          'info'
+        );
+        return;
+      }
+      const copied = await writeTextToClipboard(formatted.text);
+      if (!copied) {
+        notify(
+          tr('复制失败，请检查剪贴板权限', 'Copy failed — please check clipboard permissions'),
+          'error'
+        );
+        return;
+      }
+      const styleOpt =
+        WEB_NOVEL_COPY_STYLE_OPTIONS.find((o) => o.value === settings.webNovelCopyStyle) ??
+        WEB_NOVEL_COPY_STYLE_OPTIONS[0];
+      const styleLabel = tr(styleOpt.shortZh, styleOpt.shortEn);
+      const extrasZh: string[] = [];
+      const extrasEn: string[] = [];
+      if ((formatted.punctuationChanges ?? 0) > 0) {
+        extrasZh.push(`规整标点 ${formatted.punctuationChanges} 处`);
+        extrasEn.push(`fixed ${formatted.punctuationChanges} punctuation`);
+      }
+      if ((formatted.sensitiveReplacedCount ?? 0) > 0) {
+        extrasZh.push(`脱敏 ${formatted.sensitiveReplacedCount} 处`);
+        extrasEn.push(`masked ${formatted.sensitiveReplacedCount}`);
+      }
+      const suffixZh = extrasZh.length > 0 ? `（${extrasZh.join('，')}）` : '';
+      const suffixEn = extrasEn.length > 0 ? ` (${extrasEn.join(', ')})` : '';
       notify(
-        tr('当前章节暂无正文可复制', 'No prose to copy in this chapter'),
-        'info'
+        tr(
+          `已按「${styleLabel}」复制 ${formatted.wordCount.toLocaleString()} 字${suffixZh}`,
+          `Copied ${formatted.wordCount.toLocaleString()} chars using "${styleLabel}"${suffixEn}`
+        ),
+        'success'
       );
-      return;
-    }
-    const copied = await writeTextToClipboard(formatted.text);
-    if (!copied) {
+    },
+    [
+      body,
+      notify,
+      sensitiveEntries,
+      settings.webNovelCopyStyle,
+      settings.webNovelFixPunctuation,
+      settings.webNovelNormalizeQuotes,
+      settings.webNovelPreCopyCheck,
+      tr,
+    ]
+  );
+
+  const handleJumpToProofreadRange = useCallback(
+    (start: number, end: number) => {
+      setCopyMenuOpen(false);
+      handleChangeSurfaceMode('edit');
+      requestAnimationFrame(() => {
+        editorRef.current?.selectRangeAndScroll(start, end);
+      });
+    },
+    [handleChangeSurfaceMode]
+  );
+
+  const handleApplyPunctuationToBody = useCallback(
+    (nextText: string, changeCount: number) => {
+      handleBodyChange(nextText, { source: 'programmatic' });
       notify(
-        tr('复制失败，请检查剪贴板权限', 'Copy failed — please check clipboard permissions'),
-        'error'
+        tr(
+          `已规整正文 ${changeCount} 处标点/引号（可 Ctrl+Z 撤销）`,
+          `Normalized ${changeCount} punctuation/quote marks (Ctrl+Z to undo)`
+        ),
+        'success'
       );
-      return;
-    }
-    const styleOpt =
-      WEB_NOVEL_COPY_STYLE_OPTIONS.find((o) => o.value === settings.webNovelCopyStyle) ??
-      WEB_NOVEL_COPY_STYLE_OPTIONS[0];
-    const styleLabel = tr(styleOpt.shortZh, styleOpt.shortEn);
-    notify(
-      tr(
-        `已按「${styleLabel}」复制 ${formatted.wordCount.toLocaleString()} 字（${formatted.paragraphCount} 段）`,
-        `Copied ${formatted.wordCount.toLocaleString()} chars (${formatted.paragraphCount} paragraphs) using "${styleLabel}"`
-      ),
-      'success'
-    );
-  }, [body, notify, settings.webNovelCopyStyle, settings.webNovelNormalizeQuotes, tr]);
+    },
+    [handleBodyChange, notify, tr]
+  );
 
   // In-chapter Find & Replace matches and actions
   const findMatches = useMemo(
@@ -3861,166 +4059,38 @@ export const WritingView: React.FC = () => {
         </div>
 
         {copyMenuOpen && (
-          <div
-            ref={copyMenuRef}
-            role="dialog"
-            aria-label={tr('网文排版复制设置', 'Web-novel copy format settings')}
-            className={`absolute ${
-              !leftDocked && isUltraCompactToolbar ? '-right-16' : 'right-0'
-            } top-full mt-2 w-[272px] max-w-[calc(100vw-24px)] rounded-2xl border p-3.5 space-y-3 z-50 text-xs select-none`}
-            style={{
-              background: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              boxShadow: 'var(--shadow-float)',
-              color: 'var(--text-ink)',
+          <WebNovelCopyPopover
+            popoverRef={copyMenuRef}
+            alignUltraCompactRight={!leftDocked && isUltraCompactToolbar}
+            body={body}
+            copyStyle={settings.webNovelCopyStyle}
+            styleOptions={WEB_NOVEL_COPY_STYLE_OPTIONS}
+            fixPunctuation={settings.webNovelFixPunctuation}
+            preCopyCheck={settings.webNovelPreCopyCheck}
+            sensitiveEntries={sensitiveEntries}
+            onClose={() => setCopyMenuOpen(false)}
+            onSelectStyle={(style) => updateSettings({ webNovelCopyStyle: style })}
+            onToggleFixPunctuation={() => {
+              const next = !settings.webNovelFixPunctuation;
+              updateSettings({
+                webNovelFixPunctuation: next,
+                webNovelNormalizeQuotes: next,
+              });
             }}
-          >
-            <div
-              className="flex items-center justify-between gap-2 pb-2 border-b"
-              style={{ borderColor: 'var(--border-ink)' }}
-            >
-              <span
-                className="font-serif-editorial font-semibold text-[12.5px]"
-                style={{ color: 'var(--text-ink)' }}
-              >
-                {tr('网文复制排版格式', 'Web-novel Copy Format')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCopyMenuOpen(false)}
-                className="p-1 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer transition"
-                style={{ color: 'var(--text-faint)' }}
-                aria-label={tr('关闭', 'Close')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div
-              role="radiogroup"
-              aria-label={tr('段落排版样式', 'Paragraph layout style')}
-              className="space-y-1.5"
-            >
-              {WEB_NOVEL_COPY_STYLE_OPTIONS.map((opt) => {
-                const active = settings.webNovelCopyStyle === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() =>
-                      updateSettings({ webNovelCopyStyle: opt.value })
-                    }
-                    className="w-full text-left px-2.5 py-2 rounded-xl border transition cursor-pointer flex items-start justify-between gap-2 hover:bg-[var(--bg-hover)]"
-                    style={
-                      active
-                        ? {
-                            background: 'var(--accent-indigo-soft)',
-                            borderColor:
-                              'color-mix(in srgb, var(--accent-indigo) 40%, transparent)',
-                          }
-                        : {
-                            background: 'var(--bg-subtle)',
-                            borderColor: 'var(--border-ink)',
-                          }
-                    }
-                  >
-                    <span className="min-w-0 flex-1 space-y-0.5">
-                      <span
-                        className="block text-[12px] font-medium leading-tight"
-                        style={{
-                          color: active
-                            ? 'var(--accent-indigo)'
-                            : 'var(--text-ink)',
-                        }}
-                      >
-                        {tr(opt.labelZh, opt.labelEn)}
-                      </span>
-                      <span
-                        className="block text-[10.5px] leading-snug"
-                        style={{ color: 'var(--text-faint)' }}
-                      >
-                        {tr(opt.descZh, opt.descEn)}
-                      </span>
-                    </span>
-                    {active && (
-                      <Check
-                        className="w-3.5 h-3.5 shrink-0 mt-0.5"
-                        style={{ color: 'var(--accent-indigo)' }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              className="pt-2.5 border-t"
-              style={{ borderColor: 'var(--border-ink)' }}
-            >
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.webNovelNormalizeQuotes}
-                onClick={() =>
-                  updateSettings({
-                    webNovelNormalizeQuotes: !settings.webNovelNormalizeQuotes,
-                  })
-                }
-                className="w-full flex items-center justify-between gap-2.5 py-1 px-1.5 -mx-1.5 rounded-xl text-left cursor-pointer transition hover:bg-[var(--bg-hover)]"
-              >
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span
-                    className="block text-[12px] font-medium leading-tight"
-                    style={{ color: 'var(--text-ink)' }}
-                  >
-                    {tr('规范弯引号与省略号', 'Normalize smart quotes & ellipsis')}
-                  </span>
-                  <span
-                    className="block text-[10.5px] leading-snug"
-                    style={{ color: 'var(--text-faint)' }}
-                  >
-                    {tr(
-                      '直引号 "" 转为 “”，... 转为 ……',
-                      'Convert straight "" to “” and ... to ……'
-                    )}
-                  </span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="relative inline-flex items-center shrink-0 w-9 h-5 rounded-full transition-colors duration-200"
-                  style={{
-                    background: settings.webNovelNormalizeQuotes
-                      ? 'var(--accent-indigo)'
-                      : 'var(--border-strong)',
-                  }}
-                >
-                  <span
-                    className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out"
-                    style={{
-                      transform: settings.webNovelNormalizeQuotes
-                        ? 'translateX(18px)'
-                        : 'translateX(2px)',
-                    }}
-                  />
-                </span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setCopyMenuOpen(false);
-                void handleCopyForWebNovel();
-              }}
-              className="w-full py-1.5 rounded-xl text-[11.5px] font-medium text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition hover:opacity-90"
-              style={{ background: 'var(--accent-indigo)' }}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{tr('立即按此格式复制正文', 'Copy manuscript now')}</span>
-            </button>
-          </div>
+            onTogglePreCopyCheck={() =>
+              updateSettings({ webNovelPreCopyCheck: !settings.webNovelPreCopyCheck })
+            }
+            onOpenSensitiveWords={() => {
+              setCopyMenuOpen(false);
+              setSensitiveModalOpen(true);
+            }}
+            onJumpToRange={handleJumpToProofreadRange}
+            onApplyPunctuationToBody={handleApplyPunctuationToBody}
+            onCopy={(opts) => {
+              setCopyMenuOpen(false);
+              void handleCopyForWebNovel(opts);
+            }}
+          />
         )}
       </div>
 
@@ -4833,6 +4903,13 @@ export const WritingView: React.FC = () => {
         onInsertSnippet={handleGitInsertSnippet}
         onRestoreContent={handleGitRestoreCommit}
         onConfirmMerge={handleGitConfirmMerge}
+      />
+      {/* Sensitive Words Manager Modal */}
+      <SensitiveWordsModal
+        open={sensitiveModalOpen}
+        bank={sensitiveBank}
+        onClose={() => setSensitiveModalOpen(false)}
+        onSave={handleSaveSensitiveBank}
       />
     </div>
   );

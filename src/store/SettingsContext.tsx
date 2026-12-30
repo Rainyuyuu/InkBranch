@@ -83,6 +83,8 @@ export interface AppSettings {
   writingShowStatusBar: boolean;
   webNovelCopyStyle: WebNovelCopyStyle;
   webNovelNormalizeQuotes: boolean;
+  webNovelFixPunctuation: boolean;
+  webNovelPreCopyCheck: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -111,6 +113,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   writingShowStatusBar: true,
   webNovelCopyStyle: 'indent-tight',
   webNovelNormalizeQuotes: true,
+  webNovelFixPunctuation: true,
+  webNovelPreCopyCheck: true,
 };
 
 export const THEME_PRESETS: {
@@ -250,6 +254,16 @@ function loadSettings(): AppSettings {
         typeof parsed.webNovelNormalizeQuotes === 'boolean'
           ? parsed.webNovelNormalizeQuotes
           : DEFAULT_SETTINGS.webNovelNormalizeQuotes,
+      webNovelFixPunctuation:
+        typeof parsed.webNovelFixPunctuation === 'boolean'
+          ? parsed.webNovelFixPunctuation
+          : typeof parsed.webNovelNormalizeQuotes === 'boolean'
+            ? parsed.webNovelNormalizeQuotes
+            : DEFAULT_SETTINGS.webNovelFixPunctuation,
+      webNovelPreCopyCheck:
+        typeof parsed.webNovelPreCopyCheck === 'boolean'
+          ? parsed.webNovelPreCopyCheck
+          : DEFAULT_SETTINGS.webNovelPreCopyCheck,
     };
   } catch {
     return obsDefault;

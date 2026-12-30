@@ -7,12 +7,14 @@ import type {
   Character,
   CharacterRelation,
   CharacterStateChange,
+  FactionRelation,
   ForeshadowingKind,
   ForeshadowingMilestone,
   ForeshadowingThread,
   NovelData,
   PlotCard,
   PlotEdge,
+  Point2D,
   TimelineAct,
   TimelineTrack,
   WorldEntry,
@@ -801,6 +803,82 @@ export function mutateDeleteRelation(d: NovelData, id: string): NovelData {
   return {
     ...d,
     relations: d.relations.filter((r) => r.id !== id),
+  };
+}
+
+export function mutateBatchUpdateCharacterPositions(
+  d: NovelData,
+  positions: Record<string, Point2D>
+): NovelData {
+  const keys = Object.keys(positions);
+  if (keys.length === 0) return d;
+  let changed = false;
+  const nextChars = d.characters.map((c) => {
+    const pos = positions[c.id];
+    if (!pos) return c;
+    const nx = Math.max(20, Math.round(pos.x));
+    const ny = Math.max(20, Math.round(pos.y));
+    if (c.position.x === nx && c.position.y === ny) return c;
+    changed = true;
+    return { ...c, position: { x: nx, y: ny } };
+  });
+  return changed ? { ...d, characters: nextChars } : d;
+}
+
+// Faction Relations
+export function mutateAddFactionRelation(
+  d: NovelData,
+  sourceFaction: string,
+  targetFaction: string,
+  label: string,
+  color = '#B84333',
+  dashed = false,
+  description = ''
+): NovelData {
+  const src = sourceFaction.trim();
+  const dst = targetFaction.trim();
+  if (!src || !dst || src === dst) return d;
+  const existing = d.factionRelations ?? [];
+  return {
+    ...d,
+    factionRelations: [
+      ...existing,
+      {
+        id: makeId('frel'),
+        sourceFaction: src,
+        targetFaction: dst,
+        label: label.trim() || '关系',
+        color,
+        dashed,
+        description,
+      },
+    ],
+  };
+}
+
+export function mutateUpdateFactionRelation(
+  d: NovelData,
+  id: string,
+  patch: Partial<FactionRelation>
+): NovelData {
+  const existing = d.factionRelations ?? [];
+  return {
+    ...d,
+    factionRelations: existing.map((r) => {
+      if (r.id !== id) return r;
+      const next = { ...r, ...patch };
+      if (typeof next.sourceFaction === 'string') next.sourceFaction = next.sourceFaction.trim();
+      if (typeof next.targetFaction === 'string') next.targetFaction = next.targetFaction.trim();
+      return next;
+    }),
+  };
+}
+
+export function mutateDeleteFactionRelation(d: NovelData, id: string): NovelData {
+  const existing = d.factionRelations ?? [];
+  return {
+    ...d,
+    factionRelations: existing.filter((r) => r.id !== id),
   };
 }
 

@@ -19,6 +19,7 @@ export interface WorldInspectorPanelProps {
   onUpdateWorldEntry: (id: string, patch: Partial<WorldEntry>) => void;
   onDeleteWorldEntry: (id: string) => void;
   onClose: () => void;
+  inModal?: boolean;
 }
 
 export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
@@ -32,6 +33,7 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
   onUpdateWorldEntry,
   onDeleteWorldEntry,
   onClose,
+  inModal = false,
 }) => {
   const { tr } = useI18n();
   const confirm = useConfirm();
@@ -62,7 +64,11 @@ export const WorldInspectorPanel: React.FC<WorldInspectorPanelProps> = ({
 
   return (
     <aside
-      className="w-full sm:w-[410px] max-w-full shrink-0 h-full border-l flex flex-col overflow-hidden z-20"
+      className={
+        inModal
+          ? 'w-full h-full flex flex-col overflow-hidden'
+          : 'w-full sm:w-[410px] max-w-full shrink-0 h-full border-l flex flex-col overflow-hidden z-20'
+      }
       style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-elevated)' }}
     >
       {returnSceneTitle && onReturnToScene && (

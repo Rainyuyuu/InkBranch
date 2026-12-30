@@ -97,7 +97,7 @@ const WritingTrendChart: React.FC<WritingTrendChartProps> = ({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const chartWidth = 640;
-  const chartHeight = 204;
+  const chartHeight = 186;
   const padLeft = 46;
   const padRight = 16;
   const padTop = 18;
@@ -149,10 +149,10 @@ const WritingTrendChart: React.FC<WritingTrendChartProps> = ({
               </span>
               {activePoint.date === todayKey && (
                 <span
-                  className="text-[10.5px] px-1.5 py-0.5 rounded-md font-medium"
+                  className="text-[10.5px] px-1.5 py-0.5 rounded-md font-semibold"
                   style={{
                     background: 'var(--accent-indigo-soft)',
-                    color: 'var(--accent-text)',
+                    color: 'var(--accent-indigo)',
                   }}
                 >
                   {tr('今日', 'Today')}
@@ -201,7 +201,7 @@ const WritingTrendChart: React.FC<WritingTrendChartProps> = ({
       <div className="w-full overflow-hidden">
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-          className="w-full h-auto block select-none"
+          className="w-full h-auto max-h-[210px] block select-none"
           role="img"
           aria-label={tr('每日码字趋势柱状图', 'Daily writing words bar chart')}
           onMouseLeave={() => setHoveredIdx(null)}
@@ -356,6 +356,21 @@ const WritingTrendChart: React.FC<WritingTrendChartProps> = ({
               </g>
             );
           })}
+
+          {maxDataWords === 0 && (
+            <text
+              x={padLeft + plotWidth / 2}
+              y={padTop + plotHeight / 2 + 12}
+              textAnchor="middle"
+              fontSize="11.5"
+              fill="var(--text-muted)"
+            >
+              {tr(
+                `暂无近 ${series.length} 天码字记录 · 在「写作」页码字后自动统计每日净增`,
+                `No writing records in the last ${series.length} days · tracked automatically while writing`
+              )}
+            </text>
+          )}
         </svg>
       </div>
     </div>
@@ -911,60 +926,65 @@ export const DashboardView: React.FC = () => {
             className="lg:col-span-7 paper-card rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4"
             style={{ background: 'var(--bg-surface)' }}
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4" style={{ color: 'var(--accent-indigo)' }} />
-                  <h2 className="font-serif-editorial text-sm font-bold">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-indigo)' }} />
+                  <h2 className="font-serif-editorial text-sm font-bold truncate">
                     {tr('每日码字趋势', 'Daily writing trend')}
                   </h2>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>
-                    {tr('近 7 日', '7d')}:{' '}
-                    <strong className="font-mono-code" style={{ color: 'var(--text-ink)' }}>
-                      {stats.last7DaysTotalWords.toLocaleString()}
-                    </strong>{' '}
-                    {tr(`字（日均 ${stats.last7DaysAvgWords.toLocaleString()}）`, `w (avg ${stats.last7DaysAvgWords.toLocaleString()})`)}
-                  </span>
-                  <span>
-                    {tr('近 30 日', '30d')}:{' '}
-                    <strong className="font-mono-code" style={{ color: 'var(--text-ink)' }}>
-                      {stats.last30DaysTotalWords.toLocaleString()}
-                    </strong>{' '}
-                    {tr(`字（日均 ${stats.last30DaysAvgWords.toLocaleString()}）`, `w (avg ${stats.last30DaysAvgWords.toLocaleString()})`)}
-                  </span>
-                  <span>
-                    {tr(`最长连打 ${stats.longestStreak} 天`, `Best streak ${stats.longestStreak}d`)}
-                  </span>
+
+                <div
+                  className="inline-flex items-center p-0.5 rounded-xl text-xs shrink-0"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-ink)',
+                  }}
+                >
+                  {([14, 30] as const).map((days) => {
+                    const active = trendRange === days;
+                    return (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setTrendRange(days)}
+                        className="px-2.5 py-1 rounded-lg text-[11.5px] cursor-pointer transition whitespace-nowrap"
+                        style={{
+                          background: active ? 'var(--bg-elevated)' : 'transparent',
+                          color: active ? 'var(--text-ink)' : 'var(--text-muted)',
+                          fontWeight: active ? 600 : 500,
+                          border: active
+                            ? '1px solid var(--border-ink)'
+                            : '1px solid transparent',
+                          boxShadow: active ? 'var(--shadow-card)' : 'none',
+                        }}
+                      >
+                        {tr(`近 ${days} 天`, `${days}d`)}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div
-                className="inline-flex items-center p-0.5 rounded-xl text-xs shrink-0"
-                style={{
-                  background: 'var(--bg-subtle)',
-                  border: '1px solid var(--border-ink)',
-                }}
-              >
-                {([14, 30] as const).map((days) => {
-                  const active = trendRange === days;
-                  return (
-                    <button
-                      key={days}
-                      type="button"
-                      onClick={() => setTrendRange(days)}
-                      className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer transition"
-                      style={{
-                        background: active ? 'var(--bg-surface)' : 'transparent',
-                        color: active ? 'var(--accent-text)' : 'var(--text-muted)',
-                        boxShadow: active ? 'var(--shadow-card)' : 'none',
-                      }}
-                    >
-                      {tr(`近 ${days} 天`, `${days}d`)}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                <span>
+                  {tr('近 7 日', '7d')}:{' '}
+                  <strong className="font-mono-code" style={{ color: 'var(--text-ink)' }}>
+                    {stats.last7DaysTotalWords.toLocaleString()}
+                  </strong>{' '}
+                  {tr(`字（日均 ${stats.last7DaysAvgWords.toLocaleString()}）`, `w (avg ${stats.last7DaysAvgWords.toLocaleString()})`)}
+                </span>
+                <span>
+                  {tr('近 30 日', '30d')}:{' '}
+                  <strong className="font-mono-code" style={{ color: 'var(--text-ink)' }}>
+                    {stats.last30DaysTotalWords.toLocaleString()}
+                  </strong>{' '}
+                  {tr(`字（日均 ${stats.last30DaysAvgWords.toLocaleString()}）`, `w (avg ${stats.last30DaysAvgWords.toLocaleString()})`)}
+                </span>
+                <span>
+                  {tr(`最长连打 ${stats.longestStreak} 天`, `Best streak ${stats.longestStreak}d`)}
+                </span>
               </div>
             </div>
 
@@ -1331,11 +1351,17 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setChapterFilter('attention')}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer transition"
+                  className="px-2 py-0.5 rounded-lg text-[11px] cursor-pointer transition whitespace-nowrap"
                   style={{
-                    background: chapterFilter === 'attention' ? 'var(--bg-surface)' : 'transparent',
+                    background: chapterFilter === 'attention' ? 'var(--bg-elevated)' : 'transparent',
                     color:
-                      chapterFilter === 'attention' ? 'var(--accent-text)' : 'var(--text-muted)',
+                      chapterFilter === 'attention' ? 'var(--text-ink)' : 'var(--text-muted)',
+                    fontWeight: chapterFilter === 'attention' ? 600 : 500,
+                    border:
+                      chapterFilter === 'attention'
+                        ? '1px solid var(--border-ink)'
+                        : '1px solid transparent',
+                    boxShadow: chapterFilter === 'attention' ? 'var(--shadow-card)' : 'none',
                   }}
                 >
                   {tr(`待推进 (${stats.attentionChapters.length})`, `Focus (${stats.attentionChapters.length})`)}
@@ -1343,10 +1369,16 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setChapterFilter('all')}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer transition"
+                  className="px-2 py-0.5 rounded-lg text-[11px] cursor-pointer transition whitespace-nowrap"
                   style={{
-                    background: chapterFilter === 'all' ? 'var(--bg-surface)' : 'transparent',
-                    color: chapterFilter === 'all' ? 'var(--accent-text)' : 'var(--text-muted)',
+                    background: chapterFilter === 'all' ? 'var(--bg-elevated)' : 'transparent',
+                    color: chapterFilter === 'all' ? 'var(--text-ink)' : 'var(--text-muted)',
+                    fontWeight: chapterFilter === 'all' ? 600 : 500,
+                    border:
+                      chapterFilter === 'all'
+                        ? '1px solid var(--border-ink)'
+                        : '1px solid transparent',
+                    boxShadow: chapterFilter === 'all' ? 'var(--shadow-card)' : 'none',
                   }}
                 >
                   {tr(`全部 (${stats.totalChaptersCount})`, `All (${stats.totalChaptersCount})`)}

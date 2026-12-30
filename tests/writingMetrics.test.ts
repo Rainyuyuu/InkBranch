@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { clearHostBridges, setHostBridges } from '../src/lib/hostBridge';
 import { removeVaultStorage } from '../src/lib/storage';
 import {
   ACTIVE_TYPING_GRACE_MS,
@@ -9,11 +10,16 @@ import {
   PASTE_SPIKE_THRESHOLD,
   TODAY_WRITING_STORAGE_KEY,
   WARMUP_ACTIVE_MS,
+  WRITING_HISTORY_STORAGE_KEY,
   computeSpeedSnapshot,
   createEmptyTodayProgress,
   createTypingSpeedTracker,
+  flushWritingHistoryVaultSync,
+  getLocalDateKey,
+  loadWritingHistory,
   recordTypingProgress,
   resetTrackerChapter,
+  saveTodayWritingProgress,
   type TodayWritingProgress,
   type TypingSpeedTracker,
 } from '../src/lib/writingMetrics';
@@ -369,5 +375,54 @@ test('writingMetrics: normal continuous typing, 15s warmup smoothing, idle pause
     assert.equal(tracker.undoableDeletedNetWords, 0);
   } finally {
     removeVaultStorage(TODAY_WRITING_STORAGE_KEY);
+  }
+});
+
+test('writingMetrics: saveTodayWritingProgress refuses stale zero overwrite and flushWritingHistoryVaultSync persists immediately', async () => {
+  const todayKey = getLocalDateKey();
+  const savedSnapshots: Array<Array<{ date: string; netWords: number }>> = [];
+  const owner = Symbol('test-writing-log');
+  setHostBridges(
+    {
+      writingLog: {
+        load: async () => [],
+        save: async (entries) => {
+          savedSnapshots.push(entries.map((e) => ({ date: e.date, netWords: e.netWords })));
+        },
+      },
+    },
+    owner
+  );
+
+  try {
+    saveTodayWritingProgress({
+      date: todayKey,
+      netWords: 420,
+      activeMs: 60_000,
+      peakSpeedPerHour: 2500,
+    });
+    // Attempting to save stale all-zero progress for the same day must NOT wipe out 420
+    saveTodayWritingProgress({
+      date: todayKey,
+      netWords: 0,
+      activeMs: 0,
+      peakSpeedPerHour: 0,
+    });
+    const history = loadWritingHistory();
+    const todayEntry = history.find((e) => e.date === todayKey);
+    assert.ok(todayEntry);
+    assert.equal(todayEntry.netWords, 420);
+
+    const flushed = await flushWritingHistoryVaultSync();
+    assert.equal(flushed.find((e) => e.date === todayKey)?.netWords, 420);
+    assert.ok(savedSnapshots.length >= 1);
+    assert.equal(
+      savedSnapshots[savedSnapshots.length - 1].find((e) => e.date === todayKey)?.netWords,
+      420
+    );
+  } finally {
+    clearHostBridges(owner);
+    removeVaultStorage(TODAY_WRITING_STORAGE_KEY);
+    removeVaultStorage(WRITING_HISTORY_STORAGE_KEY);
   }
 });

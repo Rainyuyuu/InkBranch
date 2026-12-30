@@ -323,6 +323,14 @@ export function semanticMergeNovelData(
     ),
     characters: mergeArrayById('角色', base.characters, ours.characters, theirs.characters, conflicts, preferTheirs),
     relations: mergeArrayById('角色关系', base.relations, ours.relations, theirs.relations, conflicts, preferTheirs),
+    factionRelations: mergeArrayById(
+      '势力关系',
+      base.factionRelations ?? [],
+      ours.factionRelations ?? [],
+      theirs.factionRelations ?? [],
+      conflicts,
+      preferTheirs
+    ),
     worldEntries: mergeArrayById('设定词条', base.worldEntries, ours.worldEntries, theirs.worldEntries, conflicts, preferTheirs),
   };
 
