@@ -9,7 +9,11 @@ import {
   GitFork,
   GripVertical,
 } from 'lucide-react';
-import { getPlotStatusLabel } from '../../lib/storyConstants';
+import {
+  getPlotStatusLabel,
+  isOffscreenPlotCard,
+  OFFSCREEN_NODE_STYLE,
+} from '../../lib/storyConstants';
 import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, PlotCard, WorldEntry } from '../../types/novel';
@@ -75,6 +79,7 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
   const data = repo?.data;
   const statusLabel = getPlotStatusLabel(card.status, locale);
   const statusCls = TIMELINE_STATUS_BADGE_CLASS[card.status];
+  const isOffscreen = isOffscreenPlotCard(card);
   const isDimmedLocked = dimLocked && card.status === 'locked';
   const dimClass = isDimmedLocked
     ? 'opacity-25 saturate-50 hover:opacity-85 transition-opacity'
@@ -125,7 +130,9 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
           border: isSelected
             ? '1.5px solid var(--accent-indigo)'
             : '1px solid var(--border-ink)',
+          borderStyle: isOffscreen ? 'dashed' : 'solid',
           borderLeft: `3px solid ${trackColor}`,
+          borderLeftStyle: 'solid',
         }}
       >
         <GripVertical
@@ -133,6 +140,17 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
           style={{ color: 'var(--text-muted)' }}
         />
         <span className="text-xs font-medium truncate flex-1">{card.title}</span>
+        {isOffscreen && (
+          <span
+            className="text-[9.5px] px-1 py-0.2 rounded whitespace-nowrap shrink-0"
+            style={{
+              background: OFFSCREEN_NODE_STYLE.softBg,
+              color: OFFSCREEN_NODE_STYLE.color,
+            }}
+          >
+            {tr('幕后暗线', 'Offscreen')}
+          </span>
+        )}
         {chapTitle && (
           <span
             className="text-[9.5px] px-1 py-0.2 rounded truncate max-w-[66px] shrink-0"
@@ -170,7 +188,9 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
         border: isSelected
           ? '1.5px solid var(--accent-indigo)'
           : '1px solid var(--border-ink)',
+        borderStyle: isOffscreen ? 'dashed' : 'solid',
         borderLeft: `4px solid ${trackColor}`,
+        borderLeftStyle: 'solid',
         boxShadow: isSelected
           ? '0 0 0 3px var(--accent-indigo-soft)'
           : 'var(--shadow-card)',
@@ -189,6 +209,17 @@ const TimelineSceneCardInner: React.FC<TimelineSceneCardProps> = ({
           ) : (
             <span className="text-[10.5px]" style={{ color: 'var(--text-faint)' }}>
               {tr('场景', 'Scene')}
+            </span>
+          )}
+          {isOffscreen && (
+            <span
+              className="px-1.5 py-0.2 rounded text-[9.5px] font-medium whitespace-nowrap shrink-0"
+              style={{
+                background: OFFSCREEN_NODE_STYLE.softBg,
+                color: OFFSCREEN_NODE_STYLE.color,
+              }}
+            >
+              {tr('幕后暗线', 'Offscreen')}
             </span>
           )}
         </div>

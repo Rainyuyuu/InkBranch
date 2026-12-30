@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, GitCompare, GripVertical, Plus, Search } from 'lucide-react';
+import { isOffscreenPlotCard, OFFSCREEN_NODE_STYLE } from '../../lib/storyConstants';
 import { useNovel } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 import type {
@@ -202,6 +203,7 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
               targetChapter && assignedChapters.some((ch) => ch.id === targetChapter.id)
             );
             const isSelected = inspector?.kind === 'plot' && inspector.id === sc.id;
+            const isOffscreen = isOffscreenPlotCard(sc);
 
             return (
               <SceneHoverPreviewTrigger
@@ -231,7 +233,9 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                     border: isSelected
                       ? '1.5px solid var(--accent-indigo)'
                       : '1px solid var(--border-ink)',
+                    borderStyle: isOffscreen ? 'dashed' : 'solid',
                     borderLeft: `4px solid ${track?.color ?? '#2B4C7E'}`,
+                    borderLeftStyle: 'solid',
                   }}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -248,6 +252,21 @@ export const ChapterScenePoolPanel: React.FC<ChapterScenePoolPanelProps> = ({
                       <span className="font-serif-editorial font-semibold text-xs truncate">
                         {sc.title}
                       </span>
+                      {isOffscreen && (
+                        <span
+                          className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[9.5px] font-medium"
+                          style={{
+                            background: OFFSCREEN_NODE_STYLE.softBg,
+                            color: OFFSCREEN_NODE_STYLE.color,
+                          }}
+                          title={tr(
+                            '幕后发生、不直接写进正文，仍参与因果与伏笔追踪',
+                            'Happens offscreen; still tracked for causality and clues'
+                          )}
+                        >
+                          {tr('幕后暗线', 'Offscreen')}
+                        </span>
+                      )}
                     </div>
                   {targetChapter &&
                     (alreadyInTarget ? (

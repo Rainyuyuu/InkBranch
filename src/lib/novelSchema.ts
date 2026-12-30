@@ -1,4 +1,9 @@
-import type { Chapter, ChapterSceneDirective, NovelData } from '../types/novel';
+import type {
+  Chapter,
+  ChapterSceneDirective,
+  NovelData,
+  PlotCard,
+} from '../types/novel';
 
 /**
  * 所有 NovelData 顶层字段清单（用于合并完整性校验和 schema 规范化）
@@ -34,6 +39,22 @@ function dedupeById<T extends { id?: unknown }>(list: unknown[]): T[] {
     out.push(item as T);
   }
   return out;
+}
+
+function normalizePlotCards(list: unknown[]): PlotCard[] {
+  const deduped = dedupeById<PlotCard>(list);
+  return deduped.map((raw) => {
+    const rec = raw as unknown as Record<string, unknown>;
+    const normalized: PlotCard = { ...raw };
+
+    if (rec.isOffscreen === true) {
+      normalized.isOffscreen = true;
+    } else {
+      delete normalized.isOffscreen;
+    }
+
+    return normalized;
+  });
 }
 
 function normalizeChapters(list: unknown[]): Chapter[] {
@@ -162,7 +183,7 @@ export function validateAndNormalizeNovelData(raw: unknown): NovelData {
     },
     acts: dedupeById(raw.acts),
     tracks: dedupeById(raw.tracks),
-    plotCards: dedupeById(raw.plotCards),
+    plotCards: normalizePlotCards(raw.plotCards),
     plotEdges: Array.isArray(raw.plotEdges) ? dedupeById(raw.plotEdges) : [],
     canvasFrames: Array.isArray(raw.canvasFrames) ? dedupeById(raw.canvasFrames) : [],
     chapters: Array.isArray(raw.chapters) ? normalizeChapters(raw.chapters) : [],

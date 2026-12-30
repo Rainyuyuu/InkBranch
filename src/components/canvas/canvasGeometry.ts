@@ -1045,3 +1045,141 @@ export function getFrameMemberCards(
     })
     .map((c) => ({ id: c.id, x: c.position.x, y: c.position.y }));
 }
+
+export type RadiateDirection = 'after' | 'before' | 'branch';
+
+function rectsOverlapWithMargin(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  marginX: number,
+  marginY: number
+): boolean {
+  return (
+    ax < bx + bw + marginX &&
+    ax + aw + marginX > bx &&
+    ay < by + bh + marginY &&
+    ay + ah + marginY > by
+  );
+}
+
+function hasCardCollision(
+  candidate: Point2D,
+  allCards: readonly PlotCard[],
+  cardHeightMap?: Readonly<Record<string, number>>,
+  candidateHeight = CARD_LAYOUT_H,
+  marginX = 24,
+  marginY = 20
+): boolean {
+  for (const card of allCards) {
+    const ch = cardHeightMap?.[card.id] ?? CARD_LAYOUT_H;
+    if (
+      rectsOverlapWithMargin(
+        candidate.x,
+        candidate.y,
+        CARD_W,
+        candidateHeight,
+        card.position.x,
+        card.position.y,
+        CARD_W,
+        ch,
+        marginX,
+        marginY
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Computes a collision-free position for a newly radiated node (`after` / `before` / `branch`)
+ * relative to `sourceCard`, fanning out vertically when repeated radiations occur.
+ */
+export function computeRadiatedCardPosition(
+  sourceCard: PlotCard,
+  direction: RadiateDirection,
+  allCards: readonly PlotCard[],
+  cardHeightMap?: Readonly<Record<string, number>>
+): Point2D {
+  const stepX = CARD_W + 156;
+  const stepY = CARD_LAYOUT_H + 36;
+  const srcH = cardHeightMap?.[sourceCard.id] ?? CARD_LAYOUT_H;
+
+  if (direction === 'branch') {
+    const baseX = Math.max(24, Math.round(sourceCard.position.x + Math.round(stepX * 0.45)));
+    const baseY = Math.max(24, Math.round(sourceCard.position.y + srcH + 80));
+    for (let col = 0; col < 6; col += 1) {
+      const cx = baseX + col * stepX;
+      for (let row = 0; row < 5; row += 1) {
+        const candidate = { x: cx, y: baseY + row * stepY };
+        if (!hasCardCollision(candidate, allCards, cardHeightMap)) {
+          return candidate;
+        }
+      }
+    }
+    return { x: baseX, y: baseY };
+  }
+
+  const baseX =
+    direction === 'after'
+      ? sourceCard.position.x + stepX
+      : Math.max(24, sourceCard.position.x - stepX);
+  const baseY = Math.max(24, sourceCard.position.y);
+  const rowOffsets = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, 6];
+
+  for (let col = 0; col < 6; col += 1) {
+    const cx = Math.max(24, baseX + col * stepX);
+    for (const rowOff of rowOffsets) {
+      const cy = Math.round(baseY + rowOff * stepY);
+      if (cy < 24) continue;
+      const candidate = { x: Math.round(cx), y: cy };
+      if (!hasCardCollision(candidate, allCards, cardHeightMap)) {
+        return candidate;
+      }
+    }
+  }
+
+  return { x: Math.round(baseX), y: Math.round(baseY) };
+}
+
+/**
+ * Computes a collision-free midpoint position for inserting a bridge node between `srcCard` and `dstCard`.
+ */
+export function computeBridgeCardPosition(
+  srcCard: PlotCard,
+  dstCard: PlotCard,
+  allCards: readonly PlotCard[],
+  cardHeightMap?: Readonly<Record<string, number>>
+): Point2D {
+  const stepX = CARD_W + 156;
+  const stepY = CARD_LAYOUT_H + 36;
+  const midX = Math.max(24, Math.round((srcCard.position.x + dstCard.position.x) / 2));
+  const midY = Math.max(24, Math.round((srcCard.position.y + dstCard.position.y) / 2));
+
+  const offsets: Point2D[] = [
+    { x: 0, y: 0 },
+    { x: 0, y: stepY },
+    { x: 0, y: -stepY },
+    { x: Math.round(stepX * 0.5), y: 0 },
+    { x: 0, y: stepY * 2 },
+  ];
+
+  for (const off of offsets) {
+    const cx = Math.round(midX + off.x);
+    const cy = Math.round(midY + off.y);
+    if (cx < 24 || cy < 24) continue;
+    const candidate = { x: cx, y: cy };
+    if (!hasCardCollision(candidate, allCards, cardHeightMap)) {
+      return candidate;
+    }
+  }
+
+  return { x: midX, y: midY + 96 };
+}

@@ -56,6 +56,7 @@ export interface UseCanvasInteractionParams {
   onUpdateNovel: (updater: (data: NovelData) => NovelData) => void;
   onInspectPlot: (cardId: string) => void;
   onNotifyConnected: () => void;
+  onSpawnFromPortDrop?: (sourceId: string, dropWorldPt: Point2D) => void;
 }
 
 export function useCanvasInteraction({
@@ -69,6 +70,7 @@ export function useCanvasInteraction({
   onUpdateNovel,
   onInspectPlot,
   onNotifyConnected,
+  onSpawnFromPortDrop,
 }: UseCanvasInteractionParams) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
@@ -88,6 +90,7 @@ export function useCanvasInteraction({
 
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
 
   const panStartRef = useRef({ mx: 0, my: 0, px: 0, py: 0 });
   const activePointersRef = useRef<Map<number, Point2D>>(new Map());
@@ -115,6 +118,7 @@ export function useCanvasInteraction({
     onUpdateNovel,
     onInspectPlot,
     onNotifyConnected,
+    onSpawnFromPortDrop,
   });
   liveRef.current = {
     zoom,
@@ -134,6 +138,7 @@ export function useCanvasInteraction({
     onUpdateNovel,
     onInspectPlot,
     onNotifyConnected,
+    onSpawnFromPortDrop,
   };
 
   const cancelConnect = useCallback(() => {
@@ -272,6 +277,7 @@ export function useCanvasInteraction({
         cancelConnect();
         setSelectedEdgeId(null);
         setSelectedFrameId(null);
+        setSelectedCardId(null);
         setIsPanning(true);
         const { pan: curPan } = liveRef.current;
         panStartRef.current = { mx: e.clientX, my: e.clientY, px: curPan.x, py: curPan.y };
@@ -413,6 +419,26 @@ export function useCanvasInteraction({
             : curHoverTarget;
         if (finalTarget && finalTarget !== curConnectSrc) {
           finishConnection(curConnectSrc, finalTarget);
+        } else if (e && liveRef.current.onSpawnFromPortDrop) {
+          const dropPt = clientToWorld(e.clientX, e.clientY);
+          const srcCard = curCards.find((c) => c.id === curConnectSrc);
+          if (srcCard) {
+            const srcPos = getEffectiveCardPos(srcCard);
+            const margin = 24;
+            const outsideSource =
+              dropPt.x < srcPos.x - margin ||
+              dropPt.x > srcPos.x + CARD_W + margin ||
+              dropPt.y < srcPos.y - margin ||
+              dropPt.y > srcPos.y + CARD_H + margin;
+            const distFromCenter = Math.hypot(
+              dropPt.x - (srcPos.x + CARD_W / 2),
+              dropPt.y - (srcPos.y + CARD_H / 2)
+            );
+            if (outsideSource && distFromCenter >= 110) {
+              liveRef.current.onSpawnFromPortDrop(curConnectSrc, dropPt);
+            }
+          }
+          cancelConnect();
         } else {
           cancelConnect();
         }
@@ -508,10 +534,13 @@ export function useCanvasInteraction({
   const handleCardPointerDown = useCallback(
     (e: React.PointerEvent, card: PlotCard) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if ((e.target as HTMLElement).closest('button, [data-port="1"]')) return;
+      if ((e.target as HTMLElement).closest('button, input, textarea, [data-port="1"], [data-radiate="1"]')) return;
       if (liveRef.current.connectSourceId) return;
       e.stopPropagation();
       if (registerCanvasPointerDown(e)) return;
+      setSelectedCardId(card.id);
+      setSelectedEdgeId(null);
+      setSelectedFrameId(null);
       suppressNextCardClickRef.current = false;
       setDraggingCard({
         id: card.id,
@@ -538,7 +567,9 @@ export function useCanvasInteraction({
         finishConnection(curConnectSrc, card.id);
         return;
       }
+      setSelectedCardId(card.id);
       setSelectedEdgeId(null);
+      setSelectedFrameId(null);
     },
     [finishConnection]
   );
@@ -642,6 +673,7 @@ export function useCanvasInteraction({
     setSelectedFrameId(frameId);
     if (frameId !== null) {
       setSelectedEdgeId(null);
+      setSelectedCardId(null);
     }
   }, []);
 
@@ -684,6 +716,9 @@ export function useCanvasInteraction({
     setSelectedEdgeId,
     selectedFrameId,
     setSelectedFrameId,
+    selectedCardId,
+    setSelectedCardId,
+    clientToWorld,
     cancelConnect,
     getEffectiveCardPos,
     handleCanvasPointerDown,

@@ -16,8 +16,10 @@ import {
 import {
   FORESHADOWING_KIND_MAP,
   PLOT_STATUS_MAP,
+  OFFSCREEN_NODE_STYLE,
   getForeshadowingKindLabel,
   getPlotStatusLabel,
+  isOffscreenPlotCard,
 } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type {
@@ -294,6 +296,7 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
   const accentColor = resolved.track?.color || 'var(--accent-amber)';
   const hasSummary = Boolean(card.summary.trim());
   const hasNotes = Boolean(card.notes.trim());
+  const isOffscreen = isOffscreenPlotCard(card);
   const hasLinkedInfo =
     resolved.characters.length > 0 ||
     resolved.worldEntries.length > 0 ||
@@ -349,11 +352,11 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
             <span
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium"
               style={{
-                background: 'var(--accent-amber-soft)',
-                color: 'var(--accent-amber)',
+                background: 'var(--bg-subtle)',
+                color: 'var(--text-muted)',
               }}
             >
-              {tr('待安排 · 游离池', 'Unassigned · Pool')}
+              {tr('自由节点', 'Free node')}
             </span>
           ) : (
             <>
@@ -379,6 +382,22 @@ export const SceneHoverPreviewCard: React.FC<SceneHoverPreviewCardProps> = ({
                 </span>
               )}
             </>
+          )}
+
+          {isOffscreen && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium whitespace-nowrap shrink-0"
+              style={{
+                background: OFFSCREEN_NODE_STYLE.softBg,
+                color: OFFSCREEN_NODE_STYLE.color,
+              }}
+              title={tr(
+                '幕后发生、不直接写进正文，仍参与因果与伏笔追踪',
+                'Happens offscreen; still tracked for causality and clues'
+              )}
+            >
+              <span>{tr('幕后暗线', 'Offscreen')}</span>
+            </span>
           )}
 
           {card.timeLabel && (

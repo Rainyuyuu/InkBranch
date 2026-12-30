@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link2, Trash2, X } from 'lucide-react';
+import { Link2, PlusCircle, Trash2, X } from 'lucide-react';
 import { useI18n } from '../../store/SettingsContext';
 import type { PlotEdge, Point2D } from '../../types/novel';
 import { useContextMenu } from '../ContextMenu';
@@ -36,6 +36,7 @@ export interface CanvasEdgesLayerProps {
   selectedEdgeId: string | null;
   onSelectEdge: (edgeId: string | null) => void;
   onDeleteEdge: (edgeId: string) => void;
+  onInsertBridge?: (edgeId: string) => void;
   connectSourceId: string | null;
   activeConnectStart: Point2D | null;
   cursorWorld: Point2D | null;
@@ -50,6 +51,7 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
   selectedEdgeId,
   onSelectEdge,
   onDeleteEdge,
+  onInsertBridge,
   connectSourceId,
   activeConnectStart,
   cursorWorld,
@@ -135,6 +137,20 @@ const CanvasEdgesLayerImpl: React.FC<CanvasEdgesLayerProps> = ({
                     icon: <Link2 className="w-3.5 h-3.5" />,
                     onClick: () => onSelectEdge(edge.id),
                   },
+                  ...(onInsertBridge
+                    ? [
+                        {
+                          label: tr('中间插入过渡节点', 'Insert bridge node'),
+                          icon: (
+                            <PlusCircle
+                              className="w-3.5 h-3.5"
+                              style={{ color: 'var(--accent-indigo)' }}
+                            />
+                          ),
+                          onClick: () => onInsertBridge(edge.id),
+                        },
+                      ]
+                    : []),
                   {
                     label: tr('删除此连线', 'Delete connection'),
                     danger: true,
@@ -191,6 +207,7 @@ export interface CanvasEdgeLabelsLayerProps {
   selectedEdgeId: string | null;
   onSelectEdge: (edgeId: string | null) => void;
   onDeleteEdge: (edgeId: string) => void;
+  onInsertBridge?: (edgeId: string) => void;
 }
 
 const CanvasEdgeLabelsLayerImpl: React.FC<CanvasEdgeLabelsLayerProps> = ({
@@ -199,6 +216,7 @@ const CanvasEdgeLabelsLayerImpl: React.FC<CanvasEdgeLabelsLayerProps> = ({
   selectedEdgeId,
   onSelectEdge,
   onDeleteEdge,
+  onInsertBridge,
 }) => {
   const { tr } = useI18n();
   const { openContextMenu } = useContextMenu();
@@ -239,6 +257,20 @@ const CanvasEdgeLabelsLayerImpl: React.FC<CanvasEdgeLabelsLayerProps> = ({
                     icon: <Link2 className="w-3.5 h-3.5" />,
                     onClick: () => onSelectEdge(edge.id),
                   },
+                  ...(onInsertBridge
+                    ? [
+                        {
+                          label: tr('中间插入过渡节点', 'Insert bridge node'),
+                          icon: (
+                            <PlusCircle
+                              className="w-3.5 h-3.5"
+                              style={{ color: 'var(--accent-indigo)' }}
+                            />
+                          ),
+                          onClick: () => onInsertBridge(edge.id),
+                        },
+                      ]
+                    : []),
                   {
                     label: tr('删除此连线', 'Delete connection'),
                     danger: true,
@@ -315,12 +347,12 @@ export const CanvasConnectBanner: React.FC<CanvasConnectBannerProps> = ({
       <span>
         {isDragConnecting
           ? tr(
-              `拖到目标场景卡片上松手即可连线（起点：${sourceTitle}）`,
-              `Release over a target scene card to connect (from: ${sourceTitle})`
+              `拖到目标卡片连线，或拖到空白处松手长出新节点（起点：${sourceTitle}）`,
+              `Drop on a card to link, or on blank canvas to spawn a new node (from: ${sourceTitle})`
             )
           : tr(
-              `连线模式：点击另一张场景卡片完成连线（起点：${sourceTitle}）`,
-              `Connect mode: click another scene card to link (from: ${sourceTitle})`
+              `连线模式：点击另一张卡片完成连线（起点：${sourceTitle}）`,
+              `Connect mode: click another card to link (from: ${sourceTitle})`
             )}
       </span>
       {!isDragConnecting && (
@@ -341,12 +373,14 @@ export interface CanvasEdgeInspectorProps {
   edge: PlotEdge;
   onUpdate: (edgeId: string, patch: Partial<PlotEdge>) => void;
   onDelete: (edgeId: string) => void;
+  onInsertBridge?: (edgeId: string) => void;
 }
 
 export const CanvasEdgeInspector: React.FC<CanvasEdgeInspectorProps> = ({
   edge,
   onUpdate,
   onDelete,
+  onInsertBridge,
 }) => {
   const { tr } = useI18n();
 
@@ -381,7 +415,7 @@ export const CanvasEdgeInspector: React.FC<CanvasEdgeInspectorProps> = ({
       <button
         type="button"
         onClick={() => onUpdate(edge.id, { dashed: !edge.dashed })}
-        className="px-2 py-1 rounded-md text-[11px] cursor-pointer shrink-0"
+        className="px-2 py-1 rounded-md text-[11px] cursor-pointer shrink-0 whitespace-nowrap"
         style={{
           background: edge.dashed ? 'var(--accent-indigo-soft)' : 'var(--bg-subtle)',
           color: edge.dashed ? 'var(--accent-indigo)' : 'var(--text-muted)',
@@ -389,6 +423,24 @@ export const CanvasEdgeInspector: React.FC<CanvasEdgeInspectorProps> = ({
       >
         {edge.dashed ? tr('虚线', 'Dashed') : tr('实线', 'Solid')}
       </button>
+      {onInsertBridge && (
+        <button
+          type="button"
+          onClick={() => onInsertBridge(edge.id)}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap hover:opacity-90 transition"
+          style={{
+            background: 'var(--accent-indigo-soft)',
+            color: 'var(--accent-indigo)',
+          }}
+          title={tr(
+            '将当前连线拆开，在中间插入一个过渡节点',
+            'Split this connection and insert a bridge node in the middle'
+          )}
+        >
+          <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+          {tr('中间插节点', 'Insert node')}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onDelete(edge.id)}

@@ -405,25 +405,27 @@ export const SceneWorkbenchModal: React.FC = () => {
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
           {/* LEFT COLUMN: Scene Blueprint Editor (~60%) */}
           <div className="md:col-span-7 xl:col-span-8 overflow-y-auto p-5 space-y-5">
-            <SceneVariantsBar
-              card={card}
-              allCards={data.plotCards}
-              siblings={variantSiblings}
-              chapters={data.chapters ?? []}
-              inputStyle={inputStyle}
-              onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
-              onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
-              onCreateVariant={(variantLabel) => {
-                createSceneVariant(card.id, { variantLabel });
-              }}
-              onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
-              onUnlinkVariant={() => unlinkSceneVariant(card.id)}
-              onOpenCompare={() => {
-                if (card.variantGroupId) {
-                  openVariantCompare(card.variantGroupId, card.id);
-                }
-              }}
-            />
+            {variantSiblings.length >= 2 && (
+              <SceneVariantsBar
+                card={card}
+                allCards={data.plotCards}
+                siblings={variantSiblings}
+                chapters={data.chapters ?? []}
+                inputStyle={inputStyle}
+                onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
+                onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
+                onCreateVariant={(variantLabel) => {
+                  createSceneVariant(card.id, { variantLabel });
+                }}
+                onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
+                onUnlinkVariant={() => unlinkSceneVariant(card.id)}
+                onOpenCompare={() => {
+                  if (card.variantGroupId) {
+                    openVariantCompare(card.variantGroupId, card.id);
+                  }
+                }}
+              />
+            )}
 
             <ScenePlacementRow
               card={card}
@@ -462,6 +464,28 @@ export const SceneWorkbenchModal: React.FC = () => {
               onAttachMilestone={handleAttachForeshadowing}
               onDeleteMilestone={deleteForeshadowingMilestone}
             />
+
+            {variantSiblings.length < 2 && (
+              <SceneVariantsBar
+                card={card}
+                allCards={data.plotCards}
+                siblings={variantSiblings}
+                chapters={data.chapters ?? []}
+                inputStyle={inputStyle}
+                onSelectScene={(sceneId) => setInspector({ kind: 'plot', id: sceneId })}
+                onUpdateVariantLabel={(variantLabel) => patchCard({ variantLabel })}
+                onCreateVariant={(variantLabel) => {
+                  createSceneVariant(card.id, { variantLabel });
+                }}
+                onLinkVariant={(otherId) => linkSceneAsVariant(card.id, otherId)}
+                onUnlinkVariant={() => unlinkSceneVariant(card.id)}
+                onOpenCompare={() => {
+                  if (card.variantGroupId) {
+                    openVariantCompare(card.variantGroupId, card.id);
+                  }
+                }}
+              />
+            )}
 
             <SceneMediaAndLinksSection
               images={card.images ?? []}

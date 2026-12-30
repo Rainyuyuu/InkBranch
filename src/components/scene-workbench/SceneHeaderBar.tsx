@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { getObsidianHost } from '../../lib/hostBridge';
+import { isOffscreenPlotCard, OFFSCREEN_NODE_STYLE } from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { Chapter, PlotCard } from '../../types/novel';
 
@@ -52,6 +53,8 @@ export const SceneHeaderBar: React.FC<SceneHeaderBarProps> = ({
 }) => {
   const { tr } = useI18n();
   const hasObsidianHost = Boolean(getObsidianHost());
+  const isOffscreen = isOffscreenPlotCard(card);
+  const showWriteButton = !isOffscreen || Boolean(primaryChapter);
 
   return (
     <div
@@ -60,14 +63,29 @@ export const SceneHeaderBar: React.FC<SceneHeaderBarProps> = ({
     >
       <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
         <span
-          className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
+          className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap"
           style={{
-            background: unassigned ? 'var(--accent-amber-soft)' : 'var(--accent-indigo-soft)',
-            color: unassigned ? 'var(--accent-amber)' : 'var(--accent-indigo)',
+            background: unassigned ? 'var(--bg-subtle)' : 'var(--accent-indigo-soft)',
+            color: unassigned ? 'var(--text-muted)' : 'var(--accent-indigo)',
           }}
         >
-          {unassigned ? tr('待安排场景', 'Unassigned scene') : tr('场景工作台', 'Scene workbench')}
+          {unassigned ? tr('自由节点', 'Free node') : tr('场景工作台', 'Scene workbench')}
         </span>
+        {isOffscreen && (
+          <span
+            className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap"
+            style={{
+              background: OFFSCREEN_NODE_STYLE.softBg,
+              color: OFFSCREEN_NODE_STYLE.color,
+            }}
+            title={tr(
+              '幕后发生、不直接写进正文，仍参与时间线、因果连线、伏笔与人物状态追踪',
+              'Happens offscreen; still tracked on timeline, edges, clues, and states'
+            )}
+          >
+            {tr('幕后暗线', 'Offscreen')}
+          </span>
+        )}
         <input
           value={card.title}
           onChange={(e) => onChangeTitle(e.target.value)}
@@ -121,29 +139,31 @@ export const SceneHeaderBar: React.FC<SceneHeaderBarProps> = ({
           </button>
         </div>
 
-        {/* Primary CTA: Open chapter in built-in Manuscript studio */}
-        <button
-          type="button"
-          onClick={onOpenInWriter}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-sm transition hover:opacity-90"
-          style={{ background: 'var(--accent-indigo)' }}
-          title={
-            primaryChapter
-              ? tr(
-                  `在插件内置写作工作台打开所属章节「${primaryChapter.title}」写正文`,
-                  `Open chapter "${primaryChapter.title}" in the built-in Manuscript studio`
-                )
-              : tr(
-                  '该场景尚未编入章节，请先在「章节」中编排后再写正文',
-                  'This scene is not in a chapter yet. Arrange it in Chapters before writing prose.'
-                )
-          }
-        >
-          <PenLine className="w-3.5 h-3.5" />
-          {primaryChapter?.linkedNotePath
-            ? tr('打开正文', 'Open prose')
-            : tr('去写正文', 'Write prose')}
-        </button>
+        {/* Primary CTA: Open chapter in built-in Manuscript studio (hidden for unchaptered offscreen nodes) */}
+        {showWriteButton && (
+          <button
+            type="button"
+            onClick={onOpenInWriter}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer shadow-sm transition hover:opacity-90"
+            style={{ background: 'var(--accent-indigo)' }}
+            title={
+              primaryChapter
+                ? tr(
+                    `在插件内置写作工作台打开所属章节「${primaryChapter.title}」写正文`,
+                    `Open chapter "${primaryChapter.title}" in the built-in Manuscript studio`
+                  )
+                : tr(
+                    '该场景尚未编入章节，请先在「章节」中编排后再写正文',
+                    'This scene is not in a chapter yet. Arrange it in Chapters before writing prose.'
+                  )
+            }
+          >
+            <PenLine className="w-3.5 h-3.5" />
+            {primaryChapter?.linkedNotePath
+              ? tr('打开正文', 'Open prose')
+              : tr('去写正文', 'Write prose')}
+          </button>
+        )}
 
         {/* Secondary CTA: Copy Clean Scene Brief for Writing App */}
         <button

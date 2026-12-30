@@ -1,11 +1,16 @@
-import React, { useCallback, useEffect, useRef } from 'react';
-import { GitCompare, GitFork, Link2 } from 'lucide-react';
-import { getPlotStatusLabel, PLOT_STATUS_MAP } from '../../lib/storyConstants';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, GitBranch, GitCompare, GitFork, Link2 } from 'lucide-react';
+import {
+  getPlotStatusLabel,
+  isOffscreenPlotCard,
+  OFFSCREEN_NODE_STYLE,
+  PLOT_STATUS_MAP,
+} from '../../lib/storyConstants';
 import { useI18n } from '../../store/SettingsContext';
 import type { Character, NovelData, PlotCard } from '../../types/novel';
 import { MentionRichText } from '../MentionField';
 import { useSceneHoverPreview } from '../scenes/SceneHoverPreviewCard';
-import { CARD_H, CARD_LAYOUT_H, CARD_W } from './canvasGeometry';
+import { CARD_H, CARD_LAYOUT_H, CARD_W, type RadiateDirection } from './canvasGeometry';
 
 export interface CanvasCardNodeProps {
   card: PlotCard;
@@ -45,6 +50,10 @@ export interface CanvasCardNodeProps {
   ) => void;
   onToggleConnect: (card: PlotCard) => void;
   onForkWhatIf: (card: PlotCard) => void;
+  isEditingTitle?: boolean;
+  onCommitInlineTitle?: (cardId: string, title: string, nextAction?: 'none' | 'after') => void;
+  onCancelInlineTitle?: () => void;
+  onRadiate?: (card: PlotCard, direction: RadiateDirection) => void;
 }
 
 const PORT_COMMON_CLS =
@@ -84,16 +93,40 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
     onPortPointerDown,
     onToggleConnect,
     onForkWhatIf,
+    isEditingTitle = false,
+    onCommitInlineTitle,
+    onCancelInlineTitle,
+    onRadiate,
   }) => {
     const { locale, tr } = useI18n();
     const cardElRef = useRef<HTMLDivElement | null>(null);
     const lastReportedHeightRef = useRef<number>(0);
+    const [draftTitle, setDraftTitle] = useState(card.title);
+    const titleInputRef = useRef<HTMLInputElement | null>(null);
+    const committedRef = useRef(false);
+
+    useEffect(() => {
+      if (!isEditingTitle) return;
+      committedRef.current = false;
+      setDraftTitle(card.title);
+      const raf = requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      });
+      return () => cancelAnimationFrame(raf);
+    }, [isEditingTitle, card.title]);
+
+    const commitTitle = (nextAction: 'none' | 'after' = 'none') => {
+      if (committedRef.current) return;
+      committedRef.current = true;
+      onCommitInlineTitle?.(card.id, draftTitle, nextAction);
+    };
 
     const preview = useSceneHoverPreview({
       card,
       data,
       disabled: Boolean(
-        isDragging || isPanning || isConnecting || isAnyDragging || connectModeActive
+        isEditingTitle || isDragging || isPanning || isConnecting || isAnyDragging || connectModeActive
       ),
       onOpenScene,
       onNavigateEntity,
@@ -129,6 +162,7 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
 
     const statusMeta = PLOT_STATUS_MAP[card.status];
     const statusLabel = getPlotStatusLabel(card.status, locale);
+    const isOffscreen = isOffscreenPlotCard(card);
     const portTitle = tr('按住拖到另一张卡片连线', 'Drag to another card to connect');
     const getPortHeight = () =>
       cardElRef.current?.offsetHeight || measuredHeight || CARD_LAYOUT_H;
@@ -184,7 +218,9 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
               : isSelected
                 ? '2px solid var(--accent-indigo)'
                 : '1px solid var(--border-ink)',
+          borderStyle: isOffscreen && !isConnectTargetHover && !isConnectSrc ? 'dashed' : 'solid',
           borderTop: `4px solid ${trackColor}`,
+          borderTopStyle: 'solid',
           boxShadow: isConnectTargetHover
             ? '0 0 0 5px var(--accent-indigo-soft)'
             : isSelected
@@ -244,11 +280,22 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
             />
             <span
               className="text-[11px] truncate"
-              style={{ color: isUnassignedAct ? 'var(--accent-amber)' : 'var(--text-faint)' }}
+              style={{ color: 'var(--text-faint)' }}
             >
-              {actLabel}
+              {isUnassignedAct && !card.timeLabel ? tr('自由节点', 'Free node') : actLabel}
               {card.timeLabel ? ` · ${card.timeLabel}` : ''}
             </span>
+            {isOffscreen && (
+              <span
+                className="shrink-0 whitespace-nowrap px-1.5 py-0.2 rounded text-[9.5px] font-medium"
+                style={{
+                  background: OFFSCREEN_NODE_STYLE.softBg,
+                  color: OFFSCREEN_NODE_STYLE.color,
+                }}
+              >
+                {tr('幕后暗线', 'Offscreen')}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
@@ -286,9 +333,49 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
         </div>
 
         <div className="flex items-start justify-between gap-1.5 mt-1.5">
-          <h4 className="font-serif-editorial font-semibold text-sm leading-snug">
-            {card.title}
-          </h4>
+          {isEditingTitle ? (
+            <input
+              ref={titleInputRef}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitTitle('none');
+                } else if (e.key === 'Tab') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitTitle(e.shiftKey ? 'none' : 'after');
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  committedRef.current = true;
+                  onCancelInlineTitle?.();
+                }
+              }}
+              onBlur={() => {
+                if (!committedRef.current) {
+                  commitTitle('none');
+                }
+              }}
+              placeholder={tr('输入情节标题…', 'Enter plot title…')}
+              className="font-serif-editorial font-semibold text-sm leading-snug w-full px-1.5 py-0.5 rounded outline-none"
+              style={{
+                background: 'var(--bg-input)',
+                border: '1px solid var(--accent-indigo)',
+                color: 'var(--text-ink)',
+              }}
+            />
+          ) : (
+            <h4 className="font-serif-editorial font-semibold text-sm leading-snug">
+              {card.title}
+            </h4>
+          )}
           {variantCount >= 2 && card.variantGroupId && onOpenVariantCompare && (
             <button
               type="button"
@@ -344,6 +431,59 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
             })}
           </div>
         )}
+        {isSelected &&
+          !isEditingTitle &&
+          !isDragging &&
+          !isAnyDragging &&
+          !connectModeActive &&
+          !isDimmed &&
+          onRadiate && (
+            <div
+              data-radiate="1"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="absolute left-1/2 -translate-x-1/2 -bottom-9 z-30 rounded-full p-0.5 flex items-center gap-0.5 shadow-md"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border-ink)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onRadiate(card, 'before')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+                title={tr('向前长出前因节点 (Shift+Tab)', 'Add preceding cause (Shift+Tab)')}
+              >
+                <ArrowLeft className="w-3 h-3 shrink-0" />
+                {tr('前因', 'Cause')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onRadiate(card, 'after')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition hover:opacity-90"
+                style={{
+                  background: 'var(--accent-indigo-soft)',
+                  color: 'var(--accent-indigo)',
+                }}
+                title={tr('向后长出后续节点 (Tab)', 'Add consequence (Tab)')}
+              >
+                {tr('后果', 'Next')}
+                <ArrowRight className="w-3 h-3 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onRadiate(card, 'branch')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+                title={tr('拉出一条虚线分叉节点', 'Branch out a dashed alternate node')}
+              >
+                <GitBranch className="w-3 h-3 shrink-0" />
+                {tr('分叉', 'Branch')}
+              </button>
+            </div>
+          )}
         </div>
         {preview.portal}
       </>

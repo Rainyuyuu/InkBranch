@@ -107,7 +107,10 @@ export const ChaptersView: React.FC = () => {
   const poolScenes = useMemo(() => {
     if (!data) return [];
     return data.plotCards.filter((sc) => {
-      if (poolFilter === 'unassigned' && (sceneChaptersMap.get(sc.id)?.length ?? 0) > 0) {
+      if (
+        poolFilter === 'unassigned' &&
+        (sc.isOffscreen || (sceneChaptersMap.get(sc.id)?.length ?? 0) > 0)
+      ) {
         return false;
       }
       if (actFilter !== 'all' && sc.actId !== actFilter) return false;
@@ -128,7 +131,7 @@ export const ChaptersView: React.FC = () => {
   const targetChapter = chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null;
 
   const unassignedCount = data.plotCards.filter(
-    (s) => (sceneChaptersMap.get(s.id)?.length ?? 0) === 0
+    (s) => !s.isOffscreen && (sceneChaptersMap.get(s.id)?.length ?? 0) === 0
   ).length;
 
   const clearDragState = () => {

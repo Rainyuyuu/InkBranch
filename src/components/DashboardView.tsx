@@ -839,9 +839,28 @@ export const DashboardView: React.FC = () => {
                   `Beats ${stats.checkedBeats}/${stats.totalBeats} (${stats.beatCompletionPercent}%)`
                 )}
               </span>
-              {stats.unchapteredScenesCount > 0 && (
-                <span style={{ color: 'var(--accent-amber)' }}>
-                  {tr(`${stats.unchapteredScenesCount} 未编章`, `${stats.unchapteredScenesCount} unchaptered`)}
+              {(stats.unchapteredScenesCount > 0 || stats.offscreenScenesCount > 0) && (
+                <span
+                  className="text-right truncate"
+                  style={{ color: 'var(--text-faint)' }}
+                  title={tr(
+                    '尚未编入章节的节点，可待成文阶段再编排；幕后暗线不计入未编章',
+                    'Nodes not yet assigned to chapters can be arranged when drafting; offscreen nodes are excluded'
+                  )}
+                >
+                  {stats.unchapteredScenesCount > 0
+                    ? tr(
+                        `${stats.unchapteredScenesCount} 待编章`,
+                        `${stats.unchapteredScenesCount} pending`
+                      )
+                    : ''}
+                  {stats.unchapteredScenesCount > 0 && stats.offscreenScenesCount > 0 ? ' · ' : ''}
+                  {stats.offscreenScenesCount > 0
+                    ? tr(
+                        `${stats.offscreenScenesCount} 幕后`,
+                        `${stats.offscreenScenesCount} offscreen`
+                      )
+                    : ''}
                 </span>
               )}
             </div>

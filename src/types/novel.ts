@@ -69,6 +69,8 @@ export interface PlotCard {
   variantGroupId?: string;
   /** 本平行版本的细微差异标注（例如：初次发生 / 二次循环 / 沈砚视角 / 记忆扭曲版） */
   variantLabel?: string;
+  /** 幕后暗线：不在正文直接呈现，但仍参与时间线、因果连线、伏笔与人物状态追踪 */
+  isOffscreen?: boolean;
   position: Point2D;
 }
 

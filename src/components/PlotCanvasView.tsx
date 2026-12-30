@@ -1,10 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderPlus, Link2, Maximize2, Plus, Wand2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FolderPlus, GitBranch, Link2, Maximize2, Plus, Wand2 } from 'lucide-react';
 import { buildVariantGroupMap } from '../lib/textDiff';
 import { suggestWhatIfBranchName } from '../lib/storyConstants';
 import { useNovel } from '../store/NovelContext';
+import {
+  createPlotCardEntity,
+  mutateAddPlotCard,
+  mutateInsertBridgeCardOnEdge,
+  mutateRadiatePlotCard,
+} from '../store/novelMutations';
 import { useI18n } from '../store/SettingsContext';
-import type { PlotCard, PlotEdge } from '../types/novel';
+import type { PlotCard, PlotEdge, Point2D } from '../types/novel';
 import { useContextMenu, useSceneContextMenu } from './ContextMenu';
 import { CanvasBoardMode } from './canvas/CanvasBoardMode';
 import { CanvasCardNode } from './canvas/CanvasCardNode';
@@ -20,12 +26,15 @@ import {
   CARD_LAYOUT_H,
   CARD_W,
   computeAutoLayout,
+  computeBridgeCardPosition,
   computeDynamicCanvasBounds,
+  computeRadiatedCardPosition,
   computeRoutedEdges,
   computeVisibleWorldRect,
   getFrameMemberCards,
   isCardInWorldRect,
   type CardRect,
+  type RadiateDirection,
 } from './canvas/canvasGeometry';
 import {
   CanvasFloatingDocks,
@@ -65,6 +74,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
   const [filterCharId, setFilterCharId] = useState<string>('all');
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(() => new Set());
   const [cardHeightMap, setCardHeightMap] = useState<Record<string, number>>({});
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 1280,
     height: 800,
@@ -208,6 +218,14 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     );
   }, [notify, tr]);
 
+  const spawnFromPortDropRef = useRef<(sourceId: string, dropWorldPt: Point2D) => void>(() => {});
+  const handleSpawnFromPortDropStable = useCallback(
+    (sourceId: string, dropWorldPt: Point2D) => {
+      spawnFromPortDropRef.current(sourceId, dropWorldPt);
+    },
+    []
+  );
+
   const interaction = useCanvasInteraction({
     plotCards: data?.plotCards ?? [],
     cardMap,
@@ -219,13 +237,230 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     onUpdateNovel: updateNovel,
     onInspectPlot: handleInspectPlot,
     onNotifyConnected: handleNotifyConnected,
+    onSpawnFromPortDrop: handleSpawnFromPortDropStable,
   });
 
-  const { startClickConnectFromCard } = interaction;
+  const {
+    startClickConnectFromCard,
+    setSelectedCardId,
+    setSelectedEdgeId,
+    setSelectedFrameId,
+  } = interaction;
+
+  const handleSelectEdge = useCallback(
+    (edgeId: string | null) => {
+      setSelectedEdgeId(edgeId);
+      if (edgeId !== null) {
+        setSelectedCardId(null);
+        setSelectedFrameId(null);
+        setEditingCardId(null);
+      }
+    },
+    [setSelectedCardId, setSelectedEdgeId, setSelectedFrameId]
+  );
+
+  const handleRadiateCard = useCallback(
+    (sourceCard: PlotCard, direction: RadiateDirection) => {
+      const currentData = repo?.data;
+      if (!currentData) return;
+      const position = computeRadiatedCardPosition(
+        sourceCard,
+        direction,
+        currentData.plotCards,
+        cardHeightMap
+      );
+      const title =
+        direction === 'before'
+          ? tr('前因情节', 'Cause')
+          : direction === 'branch'
+            ? tr('分叉情节', 'Branch')
+            : tr('后续情节', 'Consequence');
+
+      let createdId: string | null = null;
+      updateNovel((d) => {
+        const res = mutateRadiatePlotCard(d, sourceCard.id, {
+          direction,
+          position,
+          title,
+          edgeColor: newEdgeColor,
+        });
+        createdId = res.card?.id ?? null;
+        return res.data;
+      });
+      if (createdId) {
+        setSelectedCardId(createdId);
+        setSelectedEdgeId(null);
+        setSelectedFrameId(null);
+        setEditingCardId(createdId);
+      }
+    },
+    [
+      cardHeightMap,
+      newEdgeColor,
+      repo?.data,
+      setSelectedCardId,
+      setSelectedEdgeId,
+      setSelectedFrameId,
+      tr,
+      updateNovel,
+    ]
+  );
+
+  spawnFromPortDropRef.current = (sourceId: string, dropWorldPt: Point2D) => {
+    const direction: RadiateDirection = newEdgeDashed ? 'branch' : 'after';
+    const position = {
+      x: Math.max(24, Math.round(dropWorldPt.x - CARD_W / 2)),
+      y: Math.max(24, Math.round(dropWorldPt.y - 64)),
+    };
+    const title =
+      direction === 'branch' ? tr('分叉情节', 'Branch') : tr('后续情节', 'Consequence');
+    let createdId: string | null = null;
+    updateNovel((d) => {
+      const res = mutateRadiatePlotCard(d, sourceId, {
+        direction,
+        position,
+        title,
+        edgeColor: newEdgeColor,
+      });
+      createdId = res.card?.id ?? null;
+      return res.data;
+    });
+    if (createdId) {
+      setSelectedCardId(createdId);
+      setSelectedEdgeId(null);
+      setSelectedFrameId(null);
+      setEditingCardId(createdId);
+    }
+  };
+
+  const handleCreateFreeCardAtWorld = useCallback(
+    (worldX: number, worldY: number) => {
+      const currentData = repo?.data;
+      if (!currentData) return;
+      const card = createPlotCardEntity(currentData, {
+        actId: '',
+        trackId: '',
+        title: tr('新情节', 'New plot point'),
+        status: 'idea',
+        position: {
+          x: Math.max(24, Math.round(worldX - CARD_W / 2)),
+          y: Math.max(24, Math.round(worldY - 64)),
+        },
+      });
+      updateNovel((d) => mutateAddPlotCard(d, card));
+      setSelectedCardId(card.id);
+      setSelectedEdgeId(null);
+      setSelectedFrameId(null);
+      setEditingCardId(card.id);
+    },
+    [repo?.data, setSelectedCardId, setSelectedEdgeId, setSelectedFrameId, tr, updateNovel]
+  );
+
+  const handleInsertBridgeOnEdge = useCallback(
+    (edgeId: string) => {
+      const currentData = repo?.data;
+      if (!currentData) return;
+      const edge = currentData.plotEdges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const src = currentData.plotCards.find((c) => c.id === edge.sourceId);
+      const dst = currentData.plotCards.find((c) => c.id === edge.targetId);
+      if (!src || !dst) return;
+      const position = computeBridgeCardPosition(src, dst, currentData.plotCards, cardHeightMap);
+      let createdId: string | null = null;
+      updateNovel((d) => {
+        const res = mutateInsertBridgeCardOnEdge(d, edgeId, {
+          position,
+          title: tr('过渡情节', 'Bridge plot point'),
+        });
+        createdId = res.card?.id ?? null;
+        return res.data;
+      });
+      if (createdId) {
+        setSelectedEdgeId(null);
+        setSelectedCardId(createdId);
+        setSelectedFrameId(null);
+        setEditingCardId(createdId);
+      }
+    },
+    [
+      cardHeightMap,
+      repo?.data,
+      setSelectedCardId,
+      setSelectedEdgeId,
+      setSelectedFrameId,
+      tr,
+      updateNovel,
+    ]
+  );
+
+  const handleCommitInlineTitle = useCallback(
+    (cardId: string, rawTitle: string, nextAction: 'none' | 'after' = 'none') => {
+      const trimmed = rawTitle.trim();
+      const existing = cardMap.get(cardId);
+      if (trimmed && existing && trimmed !== existing.title) {
+        updatePlotCard(cardId, { title: trimmed });
+      }
+      setEditingCardId(null);
+      if (nextAction === 'after' && existing) {
+        handleRadiateCard(
+          trimmed ? { ...existing, title: trimmed } : existing,
+          'after'
+        );
+      }
+    },
+    [cardMap, handleRadiateCard, updatePlotCard]
+  );
+
+  const handleCancelInlineTitle = useCallback(() => {
+    setEditingCardId(null);
+  }, []);
+
+  // Keyboard shortcuts: Tab -> radiate consequence, Shift+Tab -> radiate cause
+  useEffect(() => {
+    if (subMode !== 'canvas') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (editingCardId || inspector) return;
+      const selectedId = interaction.selectedCardId;
+      if (!selectedId) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      const card = cardMap.get(selectedId);
+      if (!card) return;
+      e.preventDefault();
+      handleRadiateCard(card, e.shiftKey ? 'before' : 'after');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cardMap, editingCardId, handleRadiateCard, inspector, interaction.selectedCardId, subMode]);
 
   const handleCardContextMenu = useCallback(
     (e: React.MouseEvent, card: PlotCard) => {
       openSceneMenu(e, card, [
+        {
+          label: tr('长出前因节点 (Shift+Tab)', 'Add preceding cause (Shift+Tab)'),
+          icon: <ArrowLeft className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />,
+          onClick: () => handleRadiateCard(card, 'before'),
+        },
+        {
+          label: tr('长出后续节点 (Tab)', 'Add consequence (Tab)'),
+          icon: <ArrowRight className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
+          onClick: () => handleRadiateCard(card, 'after'),
+        },
+        {
+          label: tr('拉出分叉节点', 'Branch out alternate node'),
+          icon: <GitBranch className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />,
+          onClick: () => handleRadiateCard(card, 'branch'),
+        },
+        { type: 'divider' },
         {
           label: tr('从此卡片开始连线…', 'Connect from this card…'),
           icon: <Link2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />,
@@ -233,7 +468,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
         },
       ]);
     },
-    [openSceneMenu, startClickConnectFromCard, tr]
+    [handleRadiateCard, openSceneMenu, startClickConnectFromCard, tr]
   );
 
   const handleForkWhatIf = useCallback(
@@ -352,14 +587,18 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
     }
     if (interaction.connectSourceId) pinned.add(interaction.connectSourceId);
     if (interaction.hoverTargetCardId) pinned.add(interaction.hoverTargetCardId);
+    if (interaction.selectedCardId) pinned.add(interaction.selectedCardId);
+    if (editingCardId) pinned.add(editingCardId);
     if (inspectedPlotId) pinned.add(inspectedPlotId);
     return pinned;
   }, [
     draggingCardId,
     draggingFrameMoveMembers,
+    editingCardId,
     inspectedPlotId,
     interaction.connectSourceId,
     interaction.hoverTargetCardId,
+    interaction.selectedCardId,
   ]);
 
   const visibleCards = useMemo(() => {
@@ -540,6 +779,14 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                 : 'grab',
           }}
           onPointerDown={interaction.handleCanvasPointerDown}
+          onDoubleClick={(e) => {
+            if (interaction.connectSourceId) return;
+            const isBg =
+              e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg === '1';
+            if (!isBg) return;
+            const pt = interaction.clientToWorld(e.clientX, e.clientY);
+            handleCreateFreeCardAtWorld(pt.x, pt.y);
+          }}
           onContextMenu={(e) => {
             const rect = interaction.canvasRef.current?.getBoundingClientRect();
             const worldX = rect
@@ -631,6 +878,7 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
             <CanvasEdgeInspector
               edge={selectedEdge}
               onUpdate={updatePlotEdge}
+              onInsertBridge={handleInsertBridgeOnEdge}
               onDelete={(edgeId) => {
                 deletePlotEdge(edgeId);
                 interaction.setSelectedEdgeId(null);
@@ -667,8 +915,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               routedEdges={routedEdges}
               dimmedCardIds={dimmedCardIds}
               selectedEdgeId={interaction.selectedEdgeId}
-              onSelectEdge={interaction.setSelectedEdgeId}
+              onSelectEdge={handleSelectEdge}
               onDeleteEdge={deletePlotEdge}
+              onInsertBridge={handleInsertBridgeOnEdge}
               connectSourceId={interaction.connectSourceId}
               activeConnectStart={interaction.activeConnectStart}
               cursorWorld={interaction.cursorWorld}
@@ -699,7 +948,11 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                     act ? act.name.split('·')[0].trim() : tr('待安排', 'Unassigned')
                   }
                   isUnassignedAct={!act}
-                  isSelected={inspector?.kind === 'plot' && inspector.id === card.id}
+                  isSelected={
+                    interaction.selectedCardId === card.id ||
+                    (inspector?.kind === 'plot' && inspector.id === card.id)
+                  }
+                  isEditingTitle={editingCardId === card.id}
                   isDragging={interaction.draggingCard?.id === card.id}
                   isPanning={interaction.isPanning}
                   isConnecting={isConnecting}
@@ -727,6 +980,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
                   onPortPointerDown={interaction.handlePortPointerDown}
                   onToggleConnect={interaction.handleToggleConnect}
                   onForkWhatIf={handleForkWhatIf}
+                  onCommitInlineTitle={handleCommitInlineTitle}
+                  onCancelInlineTitle={handleCancelInlineTitle}
+                  onRadiate={handleRadiateCard}
                 />
               );
             })}
@@ -736,8 +992,9 @@ export const PlotCanvasView: React.FC<{ embedded?: boolean }> = ({ embedded = fa
               routedEdges={routedEdges}
               dimmedCardIds={dimmedCardIds}
               selectedEdgeId={interaction.selectedEdgeId}
-              onSelectEdge={interaction.setSelectedEdgeId}
+              onSelectEdge={handleSelectEdge}
               onDeleteEdge={deletePlotEdge}
+              onInsertBridge={handleInsertBridgeOnEdge}
             />
           </div>
         </div>

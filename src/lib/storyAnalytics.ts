@@ -11,7 +11,7 @@ import type {
   PlotStatus,
   TimelineAct,
 } from '../types/novel';
-import { TRACK_COLORS } from './storyConstants';
+import { isOffscreenPlotCard, TRACK_COLORS } from './storyConstants';
 import {
   buildDailyTrendSeries,
   computeWritingStreak,
@@ -582,8 +582,9 @@ export function formatSceneOutlineForWriting(scene: PlotCard, data: NovelData): 
   const act = data.acts.find((a) => a.id === scene.actId);
   const track = data.tracks.find((t) => t.id === scene.trackId);
   const chapters = (data.chapters ?? []).filter((ch) => ch.sceneIds.includes(scene.id));
+  const kindLabel = isOffscreenPlotCard(scene) ? '幕后暗线' : '场景';
 
-  lines.push(`【场景】${scene.title}`);
+  lines.push(`【${kindLabel}】${scene.title}`);
   const locParts = [
     act ? act.name : '待安排',
     track ? track.name : '',
@@ -1485,6 +1486,7 @@ export interface BookDashboardStats {
   totalScenesCount: number;
   lockedScenesCount: number;
   unchapteredScenesCount: number;
+  offscreenScenesCount: number;
   unplacedMatrixScenesCount: number;
   checkedBeats: number;
   totalBeats: number;
@@ -1641,6 +1643,7 @@ export function computeBookDashboardStats(
     cut: 0,
   };
   let unchapteredScenesCount = 0;
+  let offscreenScenesCount = 0;
   let unplacedMatrixScenesCount = 0;
   let globalTotalBeats = 0;
   let globalCheckedBeats = 0;
@@ -1656,7 +1659,10 @@ export function computeBookDashboardStats(
         : 'idea';
     sceneStatusCounts[status] += 1;
 
-    if (!chapterAssignedSceneIds.has(scene.id)) {
+    const isOffscreen = isOffscreenPlotCard(scene);
+    if (isOffscreen) {
+      offscreenScenesCount += 1;
+    } else if (!chapterAssignedSceneIds.has(scene.id)) {
       unchapteredScenesCount += 1;
     }
     if (isSceneUnassigned(scene, data)) {
@@ -1873,6 +1879,7 @@ export function computeBookDashboardStats(
     totalScenesCount: data.plotCards.length,
     lockedScenesCount: sceneStatusCounts.locked,
     unchapteredScenesCount,
+    offscreenScenesCount,
     unplacedMatrixScenesCount,
     checkedBeats: globalCheckedBeats,
     totalBeats: globalTotalBeats,

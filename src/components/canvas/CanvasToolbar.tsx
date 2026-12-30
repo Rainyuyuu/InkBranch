@@ -412,8 +412,8 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
         <p className="text-xs hidden xl:block" style={{ color: 'var(--text-faint)' }}>
           {subMode === 'canvas'
             ? tr(
-                '拖边缘圆点连线 · 拖空白处平移 · Ctrl+滚轮缩放',
-                'Drag edge dots to link · Drag background to pan · Ctrl+scroll to zoom'
+                '双击空白建点 · 拖圆点连线或长新点 · Tab 发散',
+                'Double-click blank to add · Drag dot to link/spawn · Tab to radiate'
               )
             : tr(
                 `按「${colLabel}」分栏纵览 · 点击卡片打开场景工作台`,

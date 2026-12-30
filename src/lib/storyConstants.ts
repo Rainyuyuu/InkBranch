@@ -2,6 +2,7 @@ import type { Locale } from './i18n';
 import type {
   ForeshadowingKind,
   ForeshadowingStatus,
+  PlotCard,
   PlotStatus,
 } from '../types/novel';
 
@@ -82,6 +83,15 @@ export function getPlotStatusLabel(status: PlotStatus | string, locale: Locale =
   const meta = PLOT_STATUS_MAP[status as PlotStatus];
   if (!meta) return String(status);
   return locale === 'en' ? meta.en : meta.zh;
+}
+
+export const OFFSCREEN_NODE_STYLE = {
+  color: '#735D78',
+  softBg: 'rgba(115, 93, 120, 0.14)',
+} as const;
+
+export function isOffscreenPlotCard(card: Pick<PlotCard, 'isOffscreen'>): boolean {
+  return Boolean(card.isOffscreen);
 }
 
 export interface ForeshadowingStatusMeta {

@@ -173,6 +173,7 @@ export function createPlotCardEntity(current: NovelData, partial?: Partial<PlotC
   };
   if (partial?.tension !== undefined) card.tension = partial.tension;
   if (partial?.linkedNotePath !== undefined) card.linkedNotePath = partial.linkedNotePath;
+  if (partial?.isOffscreen) card.isOffscreen = true;
   return card;
 }
 
@@ -280,6 +281,7 @@ export function mutateCreateSceneVariant(
     })),
     variantGroupId: groupId,
     variantLabel,
+    ...(source.isOffscreen ? { isOffscreen: true } : {}),
     position: {
       x: (source.position?.x ?? 100) + 46,
       y: (source.position?.y ?? 100) + 40,
@@ -1129,5 +1131,123 @@ export function mutateDeleteCanvasFrame(d: NovelData, id: string): NovelData {
   return {
     ...d,
     canvasFrames: (d.canvasFrames ?? []).filter((f) => f.id !== id),
+  };
+}
+
+export type PlotRadiateDirection = 'after' | 'before' | 'branch';
+
+export function mutateRadiatePlotCard(
+  d: NovelData,
+  sourceId: string,
+  options: {
+    direction: PlotRadiateDirection;
+    position: { x: number; y: number };
+    title?: string;
+    edgeColor?: string;
+    edgeLabel?: string;
+  }
+): { data: NovelData; card: PlotCard | null; edge: PlotEdge | null } {
+  const source = d.plotCards.find((c) => c.id === sourceId);
+  if (!source) return { data: d, card: null, edge: null };
+
+  const trackColor = d.tracks.find((t) => t.id === source.trackId)?.color;
+  const defaultTitle =
+    options.direction === 'before'
+      ? '前因情节'
+      : options.direction === 'branch'
+        ? '分叉情节'
+        : '后续情节';
+
+  const card = createPlotCardEntity(d, {
+    actId: source.actId,
+    trackId: source.trackId,
+    title: options.title ?? defaultTitle,
+    status: 'idea',
+    ...(source.isOffscreen ? { isOffscreen: true } : {}),
+    position: options.position,
+  });
+
+  const edge: PlotEdge = {
+    id: makeId('edge'),
+    sourceId: options.direction === 'before' ? card.id : source.id,
+    targetId: options.direction === 'before' ? source.id : card.id,
+    label: options.edgeLabel ?? '',
+    color: options.edgeColor || trackColor || '#2B4C7E',
+    dashed: options.direction === 'branch',
+  };
+
+  return {
+    data: {
+      ...d,
+      plotCards: [...d.plotCards, card],
+      plotEdges: [...d.plotEdges, edge],
+    },
+    card,
+    edge,
+  };
+}
+
+export function mutateInsertBridgeCardOnEdge(
+  d: NovelData,
+  edgeId: string,
+  options?: { position?: { x: number; y: number }; title?: string }
+): { data: NovelData; card: PlotCard | null; edges: [PlotEdge, PlotEdge] | null } {
+  const edge = d.plotEdges.find((e) => e.id === edgeId);
+  if (!edge) return { data: d, card: null, edges: null };
+
+  const src = d.plotCards.find((c) => c.id === edge.sourceId);
+  const dst = d.plotCards.find((c) => c.id === edge.targetId);
+  if (!src || !dst) return { data: d, card: null, edges: null };
+
+  const actId = src.actId && src.actId === dst.actId ? src.actId : '';
+  const trackId =
+    src.trackId && src.trackId === dst.trackId ? src.trackId : (src.trackId || dst.trackId);
+  const pos = options?.position ?? {
+    x: Math.max(24, Math.round((src.position.x + dst.position.x) / 2)),
+    y: Math.max(24, Math.round((src.position.y + dst.position.y) / 2)),
+  };
+
+  const card = createPlotCardEntity(d, {
+    actId,
+    trackId,
+    title: options?.title ?? '过渡情节',
+    status: 'idea',
+    position: pos,
+  });
+
+  const edge1: PlotEdge = {
+    id: makeId('edge'),
+    sourceId: edge.sourceId,
+    targetId: card.id,
+    label: edge.label,
+    color: edge.color,
+    dashed: edge.dashed,
+  };
+  const edge2: PlotEdge = {
+    id: makeId('edge'),
+    sourceId: card.id,
+    targetId: edge.targetId,
+    label: '',
+    color: edge.color,
+    dashed: edge.dashed,
+  };
+
+  const nextEdges: PlotEdge[] = [];
+  for (const e of d.plotEdges) {
+    if (e.id === edgeId) {
+      nextEdges.push(edge1, edge2);
+    } else {
+      nextEdges.push(e);
+    }
+  }
+
+  return {
+    data: {
+      ...d,
+      plotCards: [...d.plotCards, card],
+      plotEdges: nextEdges,
+    },
+    card,
+    edges: [edge1, edge2],
   };
 }
