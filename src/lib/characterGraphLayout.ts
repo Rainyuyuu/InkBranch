@@ -752,6 +752,7 @@ export function computeObstacleAwareEdgeGeometry(
     labelWidth?: number;
     labelHeight?: number;
     placedLabels?: readonly NodeRect[];
+    fastMode?: boolean;
   }
 ): ObstacleAwareEdgeGeometry {
   const pairIndex = options?.pairIndex ?? 0;
@@ -759,6 +760,7 @@ export function computeObstacleAwareEdgeGeometry(
   const labelWidth = options?.labelWidth ?? 0;
   const labelHeight = options?.labelHeight ?? 22;
   const placedLabels = options?.placedLabels ?? [];
+  const fastMode = Boolean(options?.fastMode);
 
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -788,12 +790,69 @@ export function computeObstacleAwareEdgeGeometry(
   const baseSpacing = Math.min(48, Math.max(28, len * 0.14));
   const baseOffset = pairCount <= 1 ? 0 : baseRank * baseSpacing;
 
+  if (fastMode) {
+    const cx = midX + nx * baseOffset;
+    const cy = midY + ny * baseOffset;
+    const lx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+    const ly = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
+    return {
+      pathD:
+        Math.abs(baseOffset) < 0.5
+          ? `M ${x1} ${y1} L ${x2} ${y2}`
+          : `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`,
+      labelX: lx,
+      labelY: ly,
+      labelRect: {
+        x: lx - labelWidth / 2,
+        y: ly - labelHeight / 2,
+        width: labelWidth,
+        height: labelHeight,
+      },
+      avoidedObstacle: false,
+    };
+  }
+
   const preferredSign = baseOffset >= 0 ? 1 : -1;
   const mags = [96, 136, 180, 228, 280, 340];
   const candidateOffsets: number[] = [baseOffset];
   for (const mag of mags) {
     candidateOffsets.push(preferredSign * mag);
     candidateOffsets.push(-preferredSign * mag);
+  }
+
+  const maxCandidateMag = Math.max(Math.abs(baseOffset), 340);
+  const envPad = maxCandidateMag + Math.max(labelWidth, labelHeight) + 24;
+  const envMinX = Math.min(x1, x2) - envPad;
+  const envMaxX = Math.max(x1, x2) + envPad;
+  const envMinY = Math.min(y1, y2) - envPad;
+  const envMaxY = Math.max(y1, y2) + envPad;
+
+  const nearObstacles: NodeRect[] = [];
+  for (let i = 0; i < obstacles.length; i++) {
+    const r = obstacles[i];
+    if (
+      r.x <= envMaxX &&
+      r.x + r.width >= envMinX &&
+      r.y <= envMaxY &&
+      r.y + r.height >= envMinY
+    ) {
+      nearObstacles.push(r);
+    }
+  }
+
+  const nearPlacedLabels: NodeRect[] = [];
+  if (labelWidth > 0 && placedLabels.length > 0) {
+    for (let i = 0; i < placedLabels.length; i++) {
+      const p = placedLabels[i];
+      if (
+        p.x <= envMaxX &&
+        p.x + p.width >= envMinX &&
+        p.y <= envMaxY &&
+        p.y + p.height >= envMinY
+      ) {
+        nearPlacedLabels.push(p);
+      }
+    }
   }
 
   const labelTs = [0.5, 0.38, 0.62, 0.3, 0.7];
@@ -804,18 +863,36 @@ export function computeObstacleAwareEdgeGeometry(
     const cy = midY + ny * curveOffset;
 
     let pathHits = 0;
-    if (obstacles.length > 0) {
-      let prevX = x1;
-      let prevY = y1;
-      for (let s = 1; s <= SEGMENTS; s++) {
-        const pt = evalQuadBezier(x1, y1, cx, cy, x2, y2, s / SEGMENTS);
-        for (const rect of obstacles) {
-          if (segmentIntersectsRect(prevX, prevY, pt.x, pt.y, rect, 14)) {
-            pathHits++;
-          }
+    if (nearObstacles.length > 0) {
+      const curveMinX = Math.min(x1, cx, x2) - 14;
+      const curveMaxX = Math.max(x1, cx, x2) + 14;
+      const curveMinY = Math.min(y1, cy, y2) - 14;
+      const curveMaxY = Math.max(y1, cy, y2) + 14;
+      const curveObs: NodeRect[] = [];
+      for (let i = 0; i < nearObstacles.length; i++) {
+        const rect = nearObstacles[i];
+        if (
+          rect.x <= curveMaxX &&
+          rect.x + rect.width >= curveMinX &&
+          rect.y <= curveMaxY &&
+          rect.y + rect.height >= curveMinY
+        ) {
+          curveObs.push(rect);
         }
-        prevX = pt.x;
-        prevY = pt.y;
+      }
+      if (curveObs.length > 0) {
+        let prevX = x1;
+        let prevY = y1;
+        for (let s = 1; s <= SEGMENTS; s++) {
+          const pt = evalQuadBezier(x1, y1, cx, cy, x2, y2, s / SEGMENTS);
+          for (let i = 0; i < curveObs.length; i++) {
+            if (segmentIntersectsRect(prevX, prevY, pt.x, pt.y, curveObs[i], 14)) {
+              pathHits++;
+            }
+          }
+          prevX = pt.x;
+          prevY = pt.y;
+        }
       }
     }
 
@@ -846,11 +923,11 @@ export function computeObstacleAwareEdgeGeometry(
       let labelOverlaps = 0;
 
       if (labelWidth > 0) {
-        for (const rect of obstacles) {
-          if (rectsOverlap(lRect, rect, 8)) cardOverlaps++;
+        for (let i = 0; i < nearObstacles.length; i++) {
+          if (rectsOverlap(lRect, nearObstacles[i], 8)) cardOverlaps++;
         }
-        for (const placed of placedLabels) {
-          if (rectsOverlap(lRect, placed, 6)) labelOverlaps++;
+        for (let i = 0; i < nearPlacedLabels.length; i++) {
+          if (rectsOverlap(lRect, nearPlacedLabels[i], 6)) labelOverlaps++;
         }
       }
 

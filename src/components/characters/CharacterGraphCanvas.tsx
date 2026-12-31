@@ -171,35 +171,33 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
   // Measure actual rendered character card sizes so faction boxes & edge routing never clip/overlap
   const nodeElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [nodeSizes, setNodeSizes] = useState<Record<string, NodeSize>>({});
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 800,
+  });
 
+  // Track graph viewport dimensions for viewport culling on large casts
   useEffect(() => {
-    const els = nodeElRefs.current;
-    const updateAll = () => {
-      setNodeSizes((prev) => {
-        let next: Record<string, NodeSize> | null = null;
-        for (const [id, el] of els.entries()) {
-          const w = Math.round(el.offsetWidth);
-          const h = Math.round(el.offsetHeight);
-          if (w <= 0 || h <= 0) continue;
-          const old = prev[id];
-          if (!old || Math.abs(old.width - w) >= 1 || Math.abs(old.height - h) >= 1) {
-            if (!next) next = { ...prev };
-            next[id] = { width: w, height: h };
-          }
-        }
-        return next ?? prev;
-      });
+    const el = graphRef.current;
+    if (!el) return;
+    const updateSize = (w: number, h: number) => {
+      const nextW = Math.round(w);
+      const nextH = Math.round(h);
+      if (nextW <= 0 || nextH <= 0) return;
+      setViewportSize((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+      );
     };
-
-    updateAll();
-
+    const rect = el.getBoundingClientRect();
+    updateSize(rect.width, rect.height);
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateAll);
-    for (const el of els.values()) {
-      ro.observe(el);
-    }
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr) updateSize(cr.width, cr.height);
+    });
+    ro.observe(el);
     return () => ro.disconnect();
-  }, [data.characters]);
+  }, []);
 
   const getNodeSize = (chId: string): NodeSize =>
     nodeSizes[chId] ?? { width: CHAR_NODE_W, height: CHAR_NODE_H };
@@ -353,6 +351,91 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     () => new Set(visibleCharacterNodes.map((c) => c.id)),
     [visibleCharacterNodes]
   );
+
+  // Viewport culling for large character graphs (> 60 visible nodes)
+  const shouldCullGraph = visibleCharacterNodes.length > 60;
+  const visibleWorldRect = useMemo(() => {
+    const safeZoom = Number.isFinite(graphZoom) && graphZoom > 0 ? graphZoom : 1;
+    const buf = 420;
+    return {
+      minX: -graphPan.x / safeZoom - buf,
+      minY: -graphPan.y / safeZoom - buf,
+      maxX: (viewportSize.width - graphPan.x) / safeZoom + buf,
+      maxY: (viewportSize.height - graphPan.y) / safeZoom + buf,
+    };
+  }, [graphPan.x, graphPan.y, graphZoom, viewportSize.height, viewportSize.width]);
+
+  const focusCharId = focus.kind === 'character' ? focus.characterId : null;
+  const culledCharacterNodes = useMemo(() => {
+    if (!shouldCullGraph) return visibleCharacterNodes;
+    return visibleCharacterNodes.filter((ch) => {
+      if (
+        ch.id === selectedCharId ||
+        ch.id === dragNode?.id ||
+        ch.id === connectSourceId ||
+        ch.id === hoverTargetCharId ||
+        ch.id === focusCharId ||
+        (dragFaction && Boolean(dragFaction.origPositions[ch.id]))
+      ) {
+        return true;
+      }
+      const pos = getEffectiveCharPos(ch);
+      const size = getNodeSize(ch.id);
+      return (
+        pos.x + size.width >= visibleWorldRect.minX &&
+        pos.x <= visibleWorldRect.maxX &&
+        pos.y + size.height >= visibleWorldRect.minY &&
+        pos.y <= visibleWorldRect.maxY
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    connectSourceId,
+    dragFaction,
+    dragNode,
+    focusCharId,
+    hoverTargetCharId,
+    nodeSizes,
+    selectedCharId,
+    shouldCullGraph,
+    visibleCharacterNodes,
+    visibleWorldRect,
+  ]);
+
+  const culledCharacterIdsKey = useMemo(
+    () => culledCharacterNodes.map((c) => c.id).join('\0'),
+    [culledCharacterNodes]
+  );
+
+  // Observe only currently mounted character cards, keyed by stable ID signature
+  useEffect(() => {
+    const els = nodeElRefs.current;
+    const updateAll = () => {
+      setNodeSizes((prev) => {
+        let next: Record<string, NodeSize> | null = null;
+        for (const [id, el] of els.entries()) {
+          const w = Math.round(el.offsetWidth);
+          const h = Math.round(el.offsetHeight);
+          if (w <= 0 || h <= 0) continue;
+          const old = prev[id];
+          if (!old || Math.abs(old.width - w) >= 1 || Math.abs(old.height - h) >= 1) {
+            if (!next) next = { ...prev };
+            next[id] = { width: w, height: h };
+          }
+        }
+        return next ?? prev;
+      });
+    };
+
+    updateAll();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateAll);
+    for (const el of els.values()) {
+      ro.observe(el);
+    }
+    return () => ro.disconnect();
+  }, [culledCharacterIdsKey]);
 
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -509,6 +592,11 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     [effectiveFactionRelations]
   );
 
+  const culledCharacterIdSet = useMemo(
+    () => new Set(culledCharacterNodes.map((c) => c.id)),
+    [culledCharacterNodes]
+  );
+
   const renderedEdgesBundle = useMemo(() => {
     const allCharRects = new Map<string, NodeRect>();
     for (const ch of visibleCharacterNodes) {
@@ -522,13 +610,33 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
       });
     }
 
+    const isGraphDragging = Boolean(dragNode || dragFaction);
+    const edgeCandidates = effectiveCharRelations.filter(({ rel }) => {
+      if (!visibleCharacterIdSet.has(rel.sourceId) || !visibleCharacterIdSet.has(rel.targetId)) {
+        return false;
+      }
+      if (!shouldCullGraph) return true;
+      if (
+        selectedRelId === rel.id ||
+        focusVis.highlightedRelIds.has(rel.id) ||
+        culledCharacterIdSet.has(rel.sourceId) ||
+        culledCharacterIdSet.has(rel.targetId)
+      ) {
+        return true;
+      }
+      return false;
+    });
+    const fastMode = isGraphDragging || edgeCandidates.length > 150;
     const placedLabels: NodeRect[] = [];
+    const obsList: Array<{ id: string; rect: NodeRect }> = [];
+    if (!fastMode) {
+      for (const [id, rect] of allCharRects.entries()) {
+        obsList.push({ id, rect });
+      }
+    }
 
-    const charEdges = effectiveCharRelations
+    const charEdges = edgeCandidates
       .map(({ rel, stageCount, changedAtStep }) => {
-        if (!visibleCharacterIdSet.has(rel.sourceId) || !visibleCharacterIdSet.has(rel.targetId)) {
-          return null;
-        }
         const srcRect = allCharRects.get(rel.sourceId);
         const dstRect = allCharRects.get(rel.targetId);
         if (!srcRect || !dstRect) return null;
@@ -538,16 +646,28 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
           pairCount: 1,
           flipSign: false,
         };
-        const obstacles: NodeRect[] = [];
-        for (const [id, rect] of allCharRects.entries()) {
-          if (id !== rel.sourceId && id !== rel.targetId) {
-            obstacles.push(rect);
-          }
-        }
         const badgeText = stageCount > 0 ? ` ⇄${stageCount}` : '';
         const fullLabel = `${rel.label}${badgeText}`;
         const labelWidth = fullLabel ? fullLabel.length * 12 + 24 : 0;
         const labelHeight = 22;
+
+        const obstacles: NodeRect[] = [];
+        if (!fastMode) {
+          const pad = 380 + labelWidth;
+          const minX = Math.min(pts.x1, pts.x2) - pad;
+          const maxX = Math.max(pts.x1, pts.x2) + pad;
+          const minY = Math.min(pts.y1, pts.y2) - pad;
+          const maxY = Math.max(pts.y1, pts.y2) + pad;
+          for (let i = 0; i < obsList.length; i++) {
+            const entry = obsList[i];
+            if (entry.id === rel.sourceId || entry.id === rel.targetId) continue;
+            const r = entry.rect;
+            if (r.x <= maxX && r.x + r.width >= minX && r.y <= maxY && r.y + r.height >= minY) {
+              obstacles.push(r);
+            }
+          }
+        }
+
         const geom = meta.flipSign
           ? computeObstacleAwareEdgeGeometry(pts.x2, pts.y2, pts.x1, pts.y1, obstacles, {
               pairIndex: meta.pairIndex,
@@ -555,6 +675,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               labelWidth,
               labelHeight,
               placedLabels,
+              fastMode,
             })
           : computeObstacleAwareEdgeGeometry(pts.x1, pts.y1, pts.x2, pts.y2, obstacles, {
               pairIndex: meta.pairIndex,
@@ -562,8 +683,9 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               labelWidth,
               labelHeight,
               placedLabels,
+              fastMode,
             });
-        if (labelWidth > 0) {
+        if (!fastMode && labelWidth > 0) {
           placedLabels.push(geom.labelRect);
         }
         return {
@@ -594,21 +716,23 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
               flipSign: false,
             };
             const obstacles: NodeRect[] = [];
-            for (const fc of factionClusters) {
-              if (fc.name !== srcF && fc.name !== dstF) {
-                obstacles.push({
-                  x: fc.x,
-                  y: fc.y,
-                  width: fc.width,
-                  height: fc.height,
-                });
+            if (!isGraphDragging) {
+              for (const fc of factionClusters) {
+                if (fc.name !== srcF && fc.name !== dstF) {
+                  obstacles.push({
+                    x: fc.x,
+                    y: fc.y,
+                    width: fc.width,
+                    height: fc.height,
+                  });
+                }
               }
-            }
-            for (const ch of visibleCharacterNodes) {
-              const f = ch.faction.trim();
-              if (!f) {
-                const r = allCharRects.get(ch.id);
-                if (r) obstacles.push(r);
+              for (const ch of visibleCharacterNodes) {
+                const f = ch.faction.trim();
+                if (!f) {
+                  const r = allCharRects.get(ch.id);
+                  if (r) obstacles.push(r);
+                }
               }
             }
             const badgeText = stageCount > 0 ? ` ⇄${stageCount}` : '';
@@ -623,6 +747,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                   labelWidth,
                   labelHeight,
                   placedLabels,
+                  fastMode: isGraphDragging,
                 })
               : computeObstacleAwareEdgeGeometry(pts.x1, pts.y1, pts.x2, pts.y2, obstacles, {
                   pairIndex: meta.pairIndex,
@@ -630,8 +755,9 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
                   labelWidth,
                   labelHeight,
                   placedLabels,
+                  fastMode: isGraphDragging,
                 });
-            if (labelWidth > 0) {
+            if (!isGraphDragging && labelWidth > 0) {
               placedLabels.push(geom.labelRect);
             }
             return {
@@ -650,6 +776,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     charEdgeParallelIndex,
+    culledCharacterIdSet,
     dragFaction,
     dragNode,
     effectiveCharRelations,
@@ -661,6 +788,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
     nodeSizes,
     selectedFactionRelId,
     selectedRelId,
+    shouldCullGraph,
     showFactions,
     visibleCharacterIdSet,
     visibleCharacterNodes,
@@ -1852,7 +1980,7 @@ export const CharacterGraphCanvas: React.FC<CharacterGraphCanvasProps> = ({
           </svg>
 
           {/* Layer 3: Draggable Character Nodes */}
-          {visibleCharacterNodes.map((ch) => {
+          {culledCharacterNodes.map((ch) => {
             const isSelected = selectedCharId === ch.id;
             const isFocusCenter = focus.kind === 'character' && focus.characterId === ch.id;
             const meta = charMetaById.get(ch.id);

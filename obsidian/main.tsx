@@ -76,6 +76,8 @@ function toSafeVaultPath(raw: string): string {
 class InkBranchView extends ItemView {
   private reactRoot: Root | null = null;
   private mountEl: HTMLDivElement | null = null;
+  private mountTimer: number | null = null;
+  private isClosed = false;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -94,18 +96,38 @@ class InkBranchView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.isClosed = false;
+    if (this.mountTimer !== null) {
+      window.clearTimeout(this.mountTimer);
+      this.mountTimer = null;
+    }
+
     const container = this.contentEl;
     container.empty();
     container.addClass('inkbranch-obsidian-leaf-content');
 
     const mount = container.createDiv({ cls: 'inkbranch-obsidian-root' });
     this.mountEl = mount;
+    mount.createDiv({
+      cls: 'inkbranch-boot-placeholder',
+      text: '正在加载墨枝工作台…',
+    });
 
-    this.reactRoot = createRoot(mount);
-    this.reactRoot.render(React.createElement(App));
+    this.mountTimer = window.setTimeout(() => {
+      this.mountTimer = null;
+      if (this.isClosed || !this.mountEl) return;
+      this.mountEl.empty();
+      this.reactRoot = createRoot(this.mountEl);
+      this.reactRoot.render(React.createElement(App));
+    }, 0);
   }
 
   async onClose(): Promise<void> {
+    this.isClosed = true;
+    if (this.mountTimer !== null) {
+      window.clearTimeout(this.mountTimer);
+      this.mountTimer = null;
+    }
     await flushRegisteredHostHandlers();
     if (this.reactRoot) {
       this.reactRoot.unmount();
@@ -214,6 +236,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
   private readonly vaultEventListeners = new Set<(ev: ManuscriptVaultEvent) => void>();
   private statCacheSaveTimer: number | null = null;
   private statCacheDirty = false;
+  private statCacheHydrated = false;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -277,10 +300,25 @@ export default class InkBranchObsidianPlugin extends Plugin {
     this.recentSelfWrites.clear();
     this.recentSelfRenames.clear();
     this.manuscriptStatCache.clear();
+    this.statCacheHydrated = false;
     this.manuscriptLocks.clear();
     void flushRegisteredHostHandlers().finally(() => {
       clearHostBridges(owner);
     });
+  }
+
+  private ensureManuscriptStatCacheHydrated(): void {
+    if (this.statCacheHydrated) return;
+    this.statCacheHydrated = true;
+    try {
+      const localRaw = this.app.loadLocalStorage(MANUSCRIPT_STAT_CACHE_STORAGE_KEY);
+      if (localRaw !== null && localRaw !== undefined) {
+        const parsed: unknown = typeof localRaw === 'string' ? JSON.parse(localRaw) : localRaw;
+        this.hydrateManuscriptStatCache(parsed);
+      }
+    } catch {
+      // Ignore malformed local cache and rebuild lazily
+    }
   }
 
   private hydrateManuscriptStatCache(raw: unknown): number {
@@ -352,6 +390,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
   }
 
   private setManuscriptStatCache(normPath: string, mtime: number, wordCount: number): void {
+    this.ensureManuscriptStatCacheHydrated();
     const existing = this.manuscriptStatCache.get(normPath);
     const changed =
       !existing || existing.mtime !== mtime || existing.wordCount !== wordCount;
@@ -373,6 +412,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
   }
 
   private deleteManuscriptStatCache(normPath: string): void {
+    this.ensureManuscriptStatCacheHydrated();
     if (this.manuscriptStatCache.delete(normPath)) {
       this.schedulePersistStatCache();
     }
@@ -613,21 +653,13 @@ export default class InkBranchObsidianPlugin extends Plugin {
     };
 
     this.manuscriptStatCache.clear();
-    let hydratedFromLocal = 0;
-    try {
-      const localRaw = this.app.loadLocalStorage(MANUSCRIPT_STAT_CACHE_STORAGE_KEY);
-      if (localRaw !== null && localRaw !== undefined) {
-        const parsed: unknown = typeof localRaw === 'string' ? JSON.parse(localRaw) : localRaw;
-        hydratedFromLocal = this.hydrateManuscriptStatCache(parsed);
-      }
-    } catch {
-      // Ignore malformed local cache and rebuild lazily
-    }
+    this.statCacheHydrated = false;
 
     // 一次性平滑迁移：旧版若把本机 mtime 缓存写在了 data.json 中，迁出到本机 localStorage 并清理 data.json
     const legacyPersisted = raw?.manuscriptStatCache;
     if (legacyPersisted && typeof legacyPersisted === 'object') {
-      if (hydratedFromLocal === 0) {
+      this.ensureManuscriptStatCacheHydrated();
+      if (this.manuscriptStatCache.size === 0) {
         const migrated = this.hydrateManuscriptStatCache(legacyPersisted);
         if (migrated > 0) {
           try {
@@ -999,6 +1031,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
                 await this.ensureVaultFolder(candidate.slice(0, dirIdx));
               }
 
+              this.ensureManuscriptStatCacheHydrated();
               const cachedStat = this.manuscriptStatCache.get(normOld);
               const prevSelfWrite = this.recentSelfWrites.get(normOld);
               this.recordSelfRename(normOld, candidate);
@@ -1052,6 +1085,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
         return { ok: false, conflict: true, error: '目标文件名冲突次数过多' };
       },
       statManuscripts: async (paths: string[]) => {
+        this.ensureManuscriptStatCacheHydrated();
         const out: Record<string, { exists: boolean; mtime: number; wordCount: number }> = {};
         const missByNorm = new Map<
           string,

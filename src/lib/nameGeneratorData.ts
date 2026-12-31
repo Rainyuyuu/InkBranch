@@ -60,6 +60,70 @@ export interface StyledPhraseEntry {
   en?: string;
 }
 
+export interface CuratedCharSlot {
+  genres: ChineseGenreTag[];
+  eras: CharEra[];
+  g: CharGender;
+  moods: CharMood[];
+  chars: ChineseCharEntry[];
+}
+
+export interface NameGeneratorCorpus {
+  SURNAMES: SurnameEntry[];
+  SURNAME_MAP: ReadonlyMap<string, SurnameEntry>;
+  FOLK_SURNAME_SET: ReadonlySet<string>;
+  REPUBLIC_SURNAME_SET: ReadonlySet<string>;
+  MODERN_ELEGANT_SURNAME_SET: ReadonlySet<string>;
+  CHINESE_CHAR_POOL: ChineseCharEntry[];
+  CURATED_CHAR_SLOTS: CuratedCharSlot[];
+  CHAR_PINYIN_MAP: ReadonlyMap<string, string>;
+  WUXIA_COURTESY_NAMES: StyledPhraseEntry[];
+  REPUBLIC_ALIASES: StyledPhraseEntry[];
+  PSEUDO_EAST_CURATED: Array<{ text: string; g: CharGender; mood: CharMood }>;
+  PSEUDO_EAST_PREFIX_M: string[];
+  PSEUDO_EAST_PREFIX_F: string[];
+  PSEUDO_EAST_SUFFIX_M: string[];
+  PSEUDO_EAST_SUFFIX_F: string[];
+  PSEUDO_EAST_SURNAMES: string[];
+  PSEUDO_EAST_ALIASES: string[];
+  WESTERN_SURNAMES: ForeignNameEntry[];
+  WESTERN_GIVEN: ForeignNameEntry[];
+  CTHULHU_SURNAMES: ForeignNameEntry[];
+  CTHULHU_GIVEN: ForeignNameEntry[];
+  CTHULHU_TITLES: StyledPhraseEntry[];
+  JAPANESE_SURNAMES: JapaneseNameEntry[];
+  JAPANESE_GIVEN: JapaneseNameEntry[];
+  MODERN_ELDER_GIVEN_M: string[];
+  MODERN_ELDER_GIVEN_F: string[];
+  WUXIA_CURATED_GIVEN_M: string[];
+  WUXIA_CURATED_GIVEN_F: string[];
+  CYBER_SURNAMES: string[];
+  CYBER_GIVEN_M: string[];
+  CYBER_GIVEN_F: string[];
+  CYBER_MODIFIERS: string[];
+  CYBER_CORES: string[];
+  CYBER_SERIAL_PREFIXES: string[];
+  FOLK_GIVEN_M: string[];
+  FOLK_GIVEN_F: string[];
+  FOLK_NICKNAMES: string[];
+  FOLK_OCCUPATION_PREFIXES: string[];
+  FOLK_EPITHET_SUFFIXES: string[];
+  BLACKLIST_EXACT_PINYIN: ReadonlySet<string>;
+  BLACKLIST_SUBSTRINGS: readonly string[];
+  BLACKLIST_BAD_COMBOS: readonly RegExp[];
+  FAMOUS_FULL_NAME_BLACKLIST: ReadonlySet<string>;
+}
+
+let cachedCorpus: NameGeneratorCorpus | null = null;
+
+export function getNameGeneratorCorpus(): NameGeneratorCorpus {
+  if (!cachedCorpus) {
+    cachedCorpus = buildNameGeneratorCorpus();
+  }
+  return cachedCorpus;
+}
+
+function buildNameGeneratorCorpus(): NameGeneratorCorpus {
 // ============================================================================
 // 1. 中文姓氏库（单姓 tier 0/1/2 + 经典复姓 tier 3）
 // ============================================================================
@@ -627,26 +691,26 @@ function buildSurnames(): SurnameEntry[] {
   return out;
 }
 
-export const SURNAMES: SurnameEntry[] = buildSurnames();
+const SURNAMES: SurnameEntry[] = buildSurnames();
 
-export const SURNAME_MAP: ReadonlyMap<string, SurnameEntry> = new Map(
+const SURNAME_MAP: ReadonlyMap<string, SurnameEntry> = new Map(
   SURNAMES.map((s) => [s.text, s])
 );
 
 // 民俗 / 冷朴乡土常用姓（用于 folk 题材优先加权）
-export const FOLK_SURNAME_SET: ReadonlySet<string> = new Set(
+const FOLK_SURNAME_SET: ReadonlySet<string> = new Set(
   '赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛范彭鲁马苗方任袁柳鲍史唐费廉薛雷贺倪汤滕殷罗毕郝安常于时傅皮齐康伍顾孟平黄穆尹姚邵汪祁毛狄米贝明戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝席季麻强贾路娄江童颜郭梅盛林钟徐邱骆高夏蔡田樊胡凌霍万柯卢莫房单丁宣邓石崔吉龚程邢裴陆荣翁封全仲伊宫宁仇甘祖武符刘景龙叶白怀蒲赖卓屠蒙池乔阴申冉桑桂牛边燕尚温庄柴瞿阎向古易慎耿满寇文冷辛沙关查游'
     .split('')
 );
 
 // 民国大家/文人/商贾常见姓
-export const REPUBLIC_SURNAME_SET: ReadonlySet<string> = new Set(
+const REPUBLIC_SURNAME_SET: ReadonlySet<string> = new Set(
   '顾沈林陆苏周江徐陈张王李傅宋许杜叶程梁何赵郑谢韩唐冯董萧曹袁邓曾彭吕卢蒋蔡丁魏薛阎余潘戴夏汪田任姜范方石姚谭廖邹熊金郝孔白崔康毛邱秦侯邵孟龙万段雷钱汤尹黎易常武乔贺赖文温裴季宁霍齐穆严莫陶柯樊施岳聂柳邢纪盛曲辛倪祁项祝童苗俞席柴简关庄华耿景詹舒管容凌冷卓连柏梅桑池谈迟蓝阮闵颜骆荣翁郁虞章'
     .split('')
 );
 
 // 现代题材 tier 2 雅姓白名单（经典真实百家姓/文学雅姓，杜绝物象生造姓感）
-export const MODERN_ELEGANT_SURNAME_SET: ReadonlySet<string> = new Set(
+const MODERN_ELEGANT_SURNAME_SET: ReadonlySet<string> = new Set(
   '晏岑蔺虞楚燕商荆湛楼檀荀戚闻牧郁应屈阮颜骆荣翁裴季宁霍齐穆严莫陶柯樊施岳聂柳邢纪盛曲辛倪祁项祝童苗俞路席柴费左游简关庄华耿景詹向古涂舒管容凌冷封卓连薄柏梅桂桑池谈迟言时蓝闵安毕卜褚窦房葛谷杭和衡桓惠吉冀焦靳井鞠匡兰朗劳廉练娄鲁栾麦满茅米明牟南欧庞平蒲乔丘全冉饶茹沙尚申慎水松隋索滕佟卫蔚巫伍奚习相幸宣荀鄢晏伊殷印雍尤郁喻元云臧翟战章仲竺诸宗祖鲍班包边卞昌巢储楚慈丛刁端丰符甘戈宫巩贡辜光广国过怀淮环花计家荆靖居康寇'
     .split('')
 );
@@ -1061,25 +1125,17 @@ function buildChineseCharPool(): ChineseCharEntry[] {
   return Array.from(map.values());
 }
 
-export const CHINESE_CHAR_POOL: ChineseCharEntry[] = buildChineseCharPool();
+const CHINESE_CHAR_POOL: ChineseCharEntry[] = buildChineseCharPool();
 
 // 为避免跨题材合并污染年代/性别/气质（如把长辈字或武侠动词混入现代青年），
 // 同步导出按「核心组」隔离的精确槽位列表供引擎按需直取。
-export interface CuratedCharSlot {
-  genres: ChineseGenreTag[];
-  eras: CharEra[];
-  g: CharGender;
-  moods: CharMood[];
-  chars: ChineseCharEntry[];
-}
-
 // 不宜直接入名的消极/病态/亲属/动物/器物/粗粝动词（仅从生成槽位剔除，保留在完整字池中）
 const SLOT_EXCLUDED_CHARS = new Set(
   '恨愁怒哀泣哭悲痛死丧尸鬼魂魄骨骸墓坟冢碑棺腐朽残碎裂破折断溺沉昏哑聋瞎瘸跛秃虫蛇蝎蜈蟾蛛鸦猿蝠犬狼虎豹猪狗猫鼠牛羊鸡鸭鹅卧眠扫拭洗濯漱饮酌斟俯仰挑跳缠结绑缚妄俗鼓闪辨辩著耻痴疾墩叔伯舅爹妈姨嫂婆爷奶愚蠢笨呆傻疯癫烂臭脓疹癣疮癌瘤毒咒煞孽罪刑狱贼盗骗贱穷饿寥茫啃戳挤堵党农工社财裾击筹访勇窗米浪梨湾阁园亭画舞声谷册笔藓廊矗伐蛟蝉锅碗门墙桥港岛街巷冕'
     .split('')
 );
 
-export const CURATED_CHAR_SLOTS: CuratedCharSlot[] = (() => {
+const CURATED_CHAR_SLOTS: CuratedCharSlot[] = (() => {
   const byChar = new Map(CHINESE_CHAR_POOL.map((c) => [c.char, c]));
   const slots: CuratedCharSlot[] = [];
   for (const grp of RAW_CHAR_GROUPS) {
@@ -1113,7 +1169,7 @@ export const CURATED_CHAR_SLOTS: CuratedCharSlot[] = (() => {
 const EXTRA_CHAR_PINYIN_RAW =
   '一:yi1 二:er4 三:san1 四:si4 五:wu3 六:liu4 七:qi1 八:ba1 九:jiu3 十:shi2 大:da4 小:xiao3 老:lao3 子:zi3 女:nv3 男:nan2 人:ren2 天:tian1 地:di4 日:ri4 月:yue4 年:nian2 家:jia1 国:guo2 上:shang4 下:xia4 中:zhong1 内:nei4 外:wai4 前:qian2 后:hou4 左:zuo3 右:you4 东:dong1 西:xi1 南:nan2 北:bei3 生:sheng1 死:si3 走:zou3 来:lai2 去:qu4 出:chu1 入:ru4 看:kan4 听:ting1 说:shuo1 读:du2 写:xie3 森:sen1 鑫:xin1 焱:yan4 垚:yao2 淼:miao3 晶:jing1 磊:lei3 众:zhong4 品:pin3 吕:lv3 昌:chang1 朋:peng2 多:duo1 少:shao3 高:gao1 低:di1 长:chang2 短:duan3 新:xin1 旧:jiu4 好:hao3 坏:huai4 真:zhen1 假:jia3 虚:xu1 实:shi2 明:ming2 暗:an4 强:qiang2 弱:ruo4 善:shan4 恶:e4 丑:chou3 胖:pang4 瘦:shou4 病:bing4 痛:tong4 苦:ku3 乐:le4 疼:teng2 肚:du4 胃:wei4 肠:chang2 屎:shi3 尿:niao4 屁:pi4 操:cao1 傻:sha3 逼:bi1 瓜:gua1 狗:gou3 猪:zhu1 鸡:ji1 鸭:ya1 鹅:e2 龟:gui1 鳖:bie1 蛋:dan4 滚:gun3 垃:la1 圾:ji1 痿:wei3 阳:yang2 魏:wei4 范:fan4 进:jin4 塔:ta3 兔:tu4 侯:hou2 猴:hou2 钱:qian2 超:chao1 必:bi4 亡:wang2 王:wang2 霸:ba4 混:hun2 牛:niu2 吴:wu2 李:li3 游:you2 添:tian1 克:ke4 刑:xing2 星:xing1 幸:xing4 邢:xing2';
 
-export const CHAR_PINYIN_MAP: ReadonlyMap<string, string> = (() => {
+const CHAR_PINYIN_MAP: ReadonlyMap<string, string> = (() => {
   const m = new Map<string, string>();
   for (const s of SURNAMES) {
     if (s.text.length === 1 && !m.has(s.text)) {
@@ -1134,7 +1190,7 @@ export const CHAR_PINYIN_MAP: ReadonlyMap<string, string> = (() => {
 // 3. 古风 字 / 号 / 道号 双字词根池（130+）
 // ============================================================================
 
-export const WUXIA_COURTESY_NAMES: StyledPhraseEntry[] = [
+const WUXIA_COURTESY_NAMES: StyledPhraseEntry[] = [
   // everyday
   { text: '青崖', mood: 'everyday' }, { text: '云帆', mood: 'everyday' }, { text: '松泉', mood: 'everyday' },
   { text: '折枝', mood: 'everyday' }, { text: '长风', mood: 'everyday' }, { text: '渡江', mood: 'everyday' },
@@ -1189,7 +1245,7 @@ export const WUXIA_COURTESY_NAMES: StyledPhraseEntry[] = [
   { text: '暗潮', mood: 'eerie' }, { text: '灰烬', mood: 'eerie' }, { text: '枯井', mood: 'eerie' },
 ];
 
-export const REPUBLIC_ALIASES: StyledPhraseEntry[] = [
+const REPUBLIC_ALIASES: StyledPhraseEntry[] = [
   { text: '鹤鸣', mood: 'scholar' }, { text: '敬之', mood: 'scholar' }, { text: '怀素', mood: 'scholar' },
   { text: '秋水', mood: 'aloof' }, { text: '白露', mood: 'aloof' }, { text: '铁砚', mood: 'sharp' },
   { text: '西窗', mood: 'everyday' }, { text: '云亭', mood: 'everyday' }, { text: '仲文', mood: 'scholar' },
@@ -1223,7 +1279,7 @@ export const REPUBLIC_ALIASES: StyledPhraseEntry[] = [
 // 4. 架空 / 轻异域 · 伪中式（pseudo_east）
 // ============================================================================
 
-export const PSEUDO_EAST_CURATED: Array<{ text: string; g: CharGender; mood: CharMood }> = [
+const PSEUDO_EAST_CURATED: Array<{ text: string; g: CharGender; mood: CharMood }> = [
   { text: '洛伊', g: 'n', mood: 'everyday' }, { text: '柯林', g: 'm', mood: 'everyday' },
   { text: '维安', g: 'n', mood: 'everyday' }, { text: '米洛', g: 'm', mood: 'everyday' },
   { text: '苏莱', g: 'f', mood: 'aloof' }, { text: '兰斯', g: 'm', mood: 'sharp' },
@@ -1279,12 +1335,12 @@ export const PSEUDO_EAST_CURATED: Array<{ text: string; g: CharGender; mood: Cha
   { text: '芙蕾', g: 'f', mood: 'everyday' }, { text: '提奥', g: 'm', mood: 'everyday' },
 ];
 
-export const PSEUDO_EAST_PREFIX_M = '洛 柯 维 米 兰 诺 安 夏 莱 塞 迦 弥 伊 卡 斐 索 赫 托 尼 利 亚 艾 闻 知 晏 陆 景 澄 溯 栖 临 照'.split(' ');
-export const PSEUDO_EAST_PREFIX_F = '伊 苏 希 诺 弥 夏 艾 瑟 莱 维 芙 米 露 莎 黛 汀 汐 霁 澄 栖 知 闻 折 疏 微 霜 霏 初'.split(' ');
-export const PSEUDO_EAST_SUFFIX_M = '伊 林 安 洛 斯 澜 格 尔 恩 泽 克 修 汀 川 渡 泊 野 秋 澄 帆 塔 潮 渊 昼 叙 衡 铭 铎 朔 岚 鸣'.split(' ');
-export const PSEUDO_EAST_SUFFIX_F = '宁 莱 希 微 澄 琳 拉 音 露 莉 薇 娜 汐 岚 兰 霜 霏 羽 谣 歌 夏 夜 暮 灯 月 漪 影 辞 汀 屿'.split(' ');
-export const PSEUDO_EAST_SURNAMES = '洛 柯 维 苏 兰 伊 诺 安 希 夏 莱 塞 迦 弥 陆 景 晏 闻 知 澄 霜 栖 汀 汐 霁 斐 索 赫 苍 素 绯 灰'.split(' ');
-export const PSEUDO_EAST_ALIASES = [
+const PSEUDO_EAST_PREFIX_M = '洛 柯 维 米 兰 诺 安 夏 莱 塞 迦 弥 伊 卡 斐 索 赫 托 尼 利 亚 艾 闻 知 晏 陆 景 澄 溯 栖 临 照'.split(' ');
+const PSEUDO_EAST_PREFIX_F = '伊 苏 希 诺 弥 夏 艾 瑟 莱 维 芙 米 露 莎 黛 汀 汐 霁 澄 栖 知 闻 折 疏 微 霜 霏 初'.split(' ');
+const PSEUDO_EAST_SUFFIX_M = '伊 林 安 洛 斯 澜 格 尔 恩 泽 克 修 汀 川 渡 泊 野 秋 澄 帆 塔 潮 渊 昼 叙 衡 铭 铎 朔 岚 鸣'.split(' ');
+const PSEUDO_EAST_SUFFIX_F = '宁 莱 希 微 澄 琳 拉 音 露 莉 薇 娜 汐 岚 兰 霜 霏 羽 谣 歌 夏 夜 暮 灯 月 漪 影 辞 汀 屿'.split(' ');
+const PSEUDO_EAST_SURNAMES = '洛 柯 维 苏 兰 伊 诺 安 希 夏 莱 塞 迦 弥 陆 景 晏 闻 知 澄 霜 栖 汀 汐 霁 斐 索 赫 苍 素 绯 灰'.split(' ');
+const PSEUDO_EAST_ALIASES = [
   '苍狼', '白隼', '灰鸦', '夜鸮', '潮汐守望', '折霜人', '孤灯客', '渡舟者', '无名氏', '长昼行者',
   '暮钟', '寒铁', '银羽', '锈剑', '断弓', '拾光', '听潮', '逐风', '守塔人', '问星者',
   '碎镜', '残卷', '青釉', '绯印', '白契', '黑羽', '雾航', '霜蹄', '沉沙', '远钟',
@@ -1467,8 +1523,8 @@ function parseForeignList(raw: string[], withGender: boolean): ForeignNameEntry[
   return out;
 }
 
-export const WESTERN_SURNAMES: ForeignNameEntry[] = parseForeignList(WESTERN_SURNAMES_RAW, false);
-export const WESTERN_GIVEN: ForeignNameEntry[] = parseForeignList(WESTERN_GIVEN_RAW, true);
+const WESTERN_SURNAMES: ForeignNameEntry[] = parseForeignList(WESTERN_SURNAMES_RAW, false);
+const WESTERN_GIVEN: ForeignNameEntry[] = parseForeignList(WESTERN_GIVEN_RAW, true);
 
 // ============================================================================
 // 6. 克苏鲁 / 维多利亚诡秘（1880-1930 英美老派调查员/学者/贵族）
@@ -1601,10 +1657,10 @@ const CTHULHU_GIVEN_RAW = [
   'Timothy|蒂莫西|m|0', 'Vincent|文森特|m|0', 'Wesley|韦斯利|m|1', 'Edgar|埃德加|m|0',
 ];
 
-export const CTHULHU_SURNAMES: ForeignNameEntry[] = parseForeignList(CTHULHU_SURNAMES_RAW, false);
-export const CTHULHU_GIVEN: ForeignNameEntry[] = parseForeignList(CTHULHU_GIVEN_RAW, true);
+const CTHULHU_SURNAMES: ForeignNameEntry[] = parseForeignList(CTHULHU_SURNAMES_RAW, false);
+const CTHULHU_GIVEN: ForeignNameEntry[] = parseForeignList(CTHULHU_GIVEN_RAW, true);
 
-export const CTHULHU_TITLES: StyledPhraseEntry[] = [
+const CTHULHU_TITLES: StyledPhraseEntry[] = [
   { text: '旧书商', mood: 'scholar', en: 'The Antiquarian' },
   { text: '密大讲师', mood: 'scholar', en: 'Miskatonic Fellow' },
   { text: '守钟人', mood: 'eerie', en: 'The Bellkeeper' },
@@ -1849,8 +1905,8 @@ function parseJapaneseList(raw: string[], withGender: boolean): JapaneseNameEntr
   return out;
 }
 
-export const JAPANESE_SURNAMES: JapaneseNameEntry[] = parseJapaneseList(JAPANESE_SURNAMES_RAW, false);
-export const JAPANESE_GIVEN: JapaneseNameEntry[] = parseJapaneseList(JAPANESE_GIVEN_RAW, true);
+const JAPANESE_SURNAMES: JapaneseNameEntry[] = parseJapaneseList(JAPANESE_SURNAMES_RAW, false);
+const JAPANESE_GIVEN: JapaneseNameEntry[] = parseJapaneseList(JAPANESE_GIVEN_RAW, true);
 
 // 补充真实日式名，确保 JAPANESE_GIVEN 稳定 > 270
 const EXTRA_JP_GIVEN_RAW = [
@@ -1888,8 +1944,10 @@ const EXTRA_JP_GIVEN_RAW = [
   '光一|Koichi|m|0', '昭宏|Akihiro|m|1', '雅彦|Masahiko|m|1', '典弘|Norihiro|m|1', '恒一|Koichi|m|1',
   '敬太|Keita|m|0', '栄治|Eiji|m|1', '慎吾|Shingo|m|1', '泰三|Taizo|m|2', '源三|Genzo|m|2',
 ];
+const seenJpGiven = new Set(JAPANESE_GIVEN.map((g) => g.zh));
 for (const entry of parseJapaneseList(EXTRA_JP_GIVEN_RAW, true)) {
-  if (!JAPANESE_GIVEN.some((g) => g.zh === entry.zh)) {
+  if (!seenJpGiven.has(entry.zh)) {
+    seenJpGiven.add(entry.zh);
     JAPANESE_GIVEN.push(entry);
   }
 }
@@ -1898,56 +1956,56 @@ for (const entry of parseJapaneseList(EXTRA_JP_GIVEN_RAW, true)) {
 // 8. 赛博 / 科幻 / 末世废土（冷硬短名 + 修饰×核心 代号矩阵）
 // ============================================================================
 
-export const MODERN_ELDER_GIVEN_M = [
+const MODERN_ELDER_GIVEN_M = [
   '建国', '德华', '志强', '文斌', '国强', '永康', '明辉', '顺成', '安邦', '世昌',
   '建军', '卫东', '国华', '家明', '和平', '安康', '振华', '永强', '长顺', '福生',
   '有为', '庆丰', '德昌', '荣华', '忠良', '仁义', '志明', '国栋', '文涛', '明德',
   '永生', '建华', '广田', '承业', '绍华', '守诚', '清河', '正阳', '景春', '仲平',
 ];
 
-export const MODERN_ELDER_GIVEN_F = [
+const MODERN_ELDER_GIVEN_F = [
   '桂兰', '秀英', '玉梅', '淑芬', '春华', '秋香', '美华', '丽娟', '秀珍', '玉琴',
   '桂芳', '翠莲', '凤英', '红梅', '桂枝', '丽华', '海燕', '淑贞', '秀兰', '玉珍',
   '芳华', '彩云', '敏华', '慧珍', '雅琴', '静娴', '素华', '春梅', '秋芳', '冬梅',
   '翠华', '桂英', '玉华', '淑华', '丽萍', '晓梅', '美珍', '金兰', '瑞芬', '文英',
 ];
 
-export const WUXIA_CURATED_GIVEN_M = [
+const WUXIA_CURATED_GIVEN_M = [
   '怀瑾', '明远', '清越', '长宁', '景行', '望舒', '含章', '嘉禾', '青岚', '折桂',
   '照雪', '知微', '听澜', '松风', '晏清', '舒卷', '停云', '归舟', '疏朗', '玄度',
   '伯言', '景初', '长风', '清晏', '修远', '承泽', '湛明', '朗月', '崇礼', '致远',
   '守谦', '谨言', '明诚', '怀远', '逸群', '鸿远', '书恒', '青崖', '云帆', '鹤归',
 ];
 
-export const WUXIA_CURATED_GIVEN_F = [
+const WUXIA_CURATED_GIVEN_F = [
   '知微', '照雪', '清越', '长宁', '青岚', '折桂', '望舒', '含章', '嘉禾', '疏影',
   '听雪', '栖迟', '采薇', '芷兰', '蘅芜', '婉清', '令仪', '昭华', '素心', '凝霜',
   '琼华', '瑾瑜', '霏微', '漪澜', '佩兰', '明镜', '扶光', '栖桐', '晚晴', '语溪',
   '初霁', '静姝', '兰芝', '茗烟', '芸香', '绛雪', '清歌', '轻云', '枕霜', '知秋',
 ];
 
-export const CYBER_SURNAMES = [
+const CYBER_SURNAMES = [
   '陆', '沈', '林', '周', '陈', '顾', '江', '谢', '柯', '宋', '许', '唐', '韩', '叶', '程', '魏',
   '苏', '丁', '任', '卢', '钟', '姜', '崔', '谭', '范', '石', '金', '方', '邹', '白', '孟', '秦',
   '侯', '尹', '薛', '段', '雷', '严', '莫', '孔', '韦', '贺', '陶', '冷', '封', '卓', '温', '裴',
   '季', '霍', '齐', '穆', '聂', '邢', '辛', '倪', '祁', '左', '关', '凌', '谈', '迟', '蓝', '闵',
 ];
 
-export const CYBER_GIVEN_M = [
+const CYBER_GIVEN_M = [
   '野', '沉', '锐', '锋', '断', '渡', '朔', '凛', '澈', '铁', '灰', '锈', '寂', '冷', '孤', '玄',
   '钧', '铎', '铭', '钢', '刃', '弦', '弓', '矢', '岚', '潮', '渊', '泽', '零', '九', '七', '三',
   '北', '西', '东', '南', '衡', '枢', '锚', '轨', '锁', '链', '桩', '塔', '核', '波', '频', '码',
   '噪', '影', '痕', '迹', '残', '烬', '燃', '炽', '蚀', '裂', '碎', '折', '截', '斩', '默', '停',
 ];
 
-export const CYBER_GIVEN_F = [
+const CYBER_GIVEN_F = [
   '霓', '汐', '零', '微', '霜', '雾', '影', '夜', '灯', '弦', '铃', '音', '频', '码', '蓝', '绯',
   '银', '灰', '白', '素', '冷', '清', '静', '澄', '离', '浅', '初', '末', '尘', '砂', '星', '月',
   '昼', '宵', '暮', '晓', '澜', '漪', '霏', '露', '雪', '冰', '棱', '镜', '晶', '璃', '琥', '珀',
   '羽', '翼', '翎', '雀', '鸦', '蝶', '蝉', '萤', '锚', '钥', '锁', '印', '契', '诺', '忆', '眠',
 ];
 
-export const CYBER_MODIFIERS = [
+const CYBER_MODIFIERS = [
   '灰', '铁', '白', '黑', '赤', '银', '锈', '断', '折', '碎', '零', '冷', '暗', '盲', '哑', '独',
   '孤', '残', '旧', '废', '空', '静', '死', '沉', '夜', '霜', '雾', '雨', '霓', '电', '磁', '波',
   '频', '噪', '帧', '核', '钢', '铜', '铅', '锡', '汞', '碳', '硅', '钛', '铬', '钴', '氮', '氩',
@@ -1956,7 +2014,7 @@ export const CYBER_MODIFIERS = [
   '废铁', '焦痕', '锈斑', '碎镜', '低轨', '高压', '残波', '失焦', '脱轨', '潜航',
 ];
 
-export const CYBER_CORES = [
+const CYBER_CORES = [
   '鸦', '雀', '鹰', '隼', '鸮', '狐', '狼', '豹', '蛇', '蝎', '蜂', '蚁', '蛾', '蝶', '鲸', '鲨',
   '犬', '猫', '兔', '鹿', '猿', '鼠', '虫', '鱼', '翼', '羽', '爪', '齿', '瞳', '核', '芯', '线',
   '锚', '锁', '钥', '门', '窗', '塔', '桩', '桥', '轨', '轮', '钟', '铃', '灯', '镜', '针', '钉',
@@ -1965,13 +2023,13 @@ export const CYBER_CORES = [
   '信使', '扳手', '猎手', '拾荒', '清道', '夜哨', '守门', '摆渡', '折翼', '断弦', '铁骨', '灰烬',
 ];
 
-export const CYBER_SERIAL_PREFIXES = 'K V X Z N R M S T C D G H J L P Q A B E'.split(' ');
+const CYBER_SERIAL_PREFIXES = 'K V X Z N R M S T C D G H J L P Q A B E'.split(' ');
 
 // ============================================================================
 // 9. 民俗 / 江湖外号 / 志怪（folk）
 // ============================================================================
 
-export const FOLK_GIVEN_M = [
+const FOLK_GIVEN_M = [
   '老栓', '大柱', '铁生', '二狗', '三儿', '四喜', '五福', '六顺', '七郎', '八斤', '九斤', '石头',
   '栓子', '柱子', '墩子', '铁蛋', '木头', '虎子', '顺子', '满仓', '长生', '福生', '禄生', '寿生',
   '根生', '水生', '土生', '金生', '火生', '来福', '旺财', '有才', '守信', '守义', '仁义', '忠厚',
@@ -1979,14 +2037,14 @@ export const FOLK_GIVEN_M = [
   '栓柱', '大壮', '二牛', '三虎', '四海', '五岳', '六合', '七星', '八方', '九泉', '十里', '百川',
 ];
 
-export const FOLK_GIVEN_F = [
+const FOLK_GIVEN_F = [
   '桂花', '翠花', '莲花', '菊花', '兰花', '梅花', '荷花', '桃花', '杏花', '梨花', '枣花', '麦穗',
   '谷雨', '秋实', '春桃', '夏荷', '秋菊', '冬梅', '秀兰', '秀英', '秀芬', '秀珍', '桂芝', '桂芬',
   '翠兰', '翠莲', '翠萍', '玉兰', '玉珍', '玉凤', '玉梅', '银杏', '金凤', '彩霞', '红霞', '云霞',
   '满枝', '春枝', '杏枝', '梅枝', '细妹', '满妹', '幺妹', '招娣', '来娣', '盼弟', '念儿', '喜儿',
 ];
 
-export const FOLK_NICKNAMES = [
+const FOLK_NICKNAMES = [
   '老栓', '七爷', '白面', '三姑', '无常', '鬼见愁', '笑面虎', '青衣鬼', '铁算盘', '冷面阎王',
   '阴山客', '守村人', '赶尸匠', '扎纸匠', '抬棺人', '捞尸人', '打更人', '摸金校尉', '算命瞎子',
   '赤脚大仙', '独眼龙', '疤面', '缺指', '瘸腿', '哑巴', '驼背', '麻子', '秃鹰', '老烟枪',
@@ -1997,14 +2055,14 @@ export const FOLK_NICKNAMES = [
   '老窑工', '老船夫', '老渡工', '老猎户', '老药农', '老更夫', '老掌柜', '老账房', '老仵作', '老道士',
 ];
 
-export const FOLK_OCCUPATION_PREFIXES = [
+const FOLK_OCCUPATION_PREFIXES = [
   '纸扎', '断指', '打更', '捞尸', '抬棺', '算卦', '摸骨', '剃头', '补锅', '钉鞋', '卖炭', '摇船',
   '摆渡', '打铁', '酿酒', '杀猪', '贩茶', '唱戏', '吹笙', '敲锣', '写碑', '刻章', '绣花', '染布',
   '看井', '守坟', '点灯', '熬药', '捉鬼', '画符', '阴山', '鬼市', '黑店', '破庙', '独眼', '白发',
   '哑巴', '瘸腿', '笑面', '冷面', '铁面', '红衣', '青衣', '黑袍', '灰衫', '蓑衣', '斗笠', '草鞋',
 ];
 
-export const FOLK_EPITHET_SUFFIXES = [
+const FOLK_EPITHET_SUFFIXES = [
   '客', '爷', '叔', '伯', '婆', '姑', '娘', '仙', '翁', '郎', '鬼', '匠', '手', '眼', '嘴', '刀',
   '鞭', '灯', '钟', '鼓', '伞', '船', '鸦', '狐', '蛇', '虎', '狼', '鹰', '龟', '鼠',
 ];
@@ -2013,7 +2071,7 @@ export const FOLK_EPITHET_SUFFIXES = [
 // 10. 不雅 / 尴尬谐音黑名单
 // ============================================================================
 
-export const BLACKLIST_EXACT_PINYIN: ReadonlySet<string> = new Set([
+const BLACKLIST_EXACT_PINYIN: ReadonlySet<string> = new Set([
   'shizhenxiang', 'duziteng', 'fanjin', 'yangwei', 'baita', 'baitu', 'wangba', 'hundan',
   'shabi', 'shagua', 'goushi', 'laji', 'niubi', 'siren', 'siqian', 'siwang', 'bichao',
   'shihou', 'shitou', 'shiyou', 'shitian', 'wuli', 'kexing', 'caonima', 'gouniangyang',
@@ -2027,7 +2085,7 @@ export const BLACKLIST_EXACT_PINYIN: ReadonlySet<string> = new Set([
   'yisi', 'wusi', 'ershi', 'shiba', 'sijiao', 'duanming', 'duanzi', 'yaoguai',
 ]);
 
-export const BLACKLIST_SUBSTRINGS: readonly string[] = [
+const BLACKLIST_SUBSTRINGS: readonly string[] = [
   'shizhenxiang', 'duziteng', 'duzi', 'yangwei', 'baita', 'fanjin', 'siwang', 'shabi',
   'shagua', 'goushi', 'shihou', 'shitou', 'siren', 'siqian', 'bichao', 'laji', 'baitu',
   'wangba', 'hundan', 'niubi', 'shiyou', 'shitian', 'kexing', 'caonima', 'caodan',
@@ -2038,7 +2096,7 @@ export const BLACKLIST_SUBSTRINGS: readonly string[] = [
 ];
 
 // 严格单字拼音黑名单（避免与某些姓组合极易出戏）
-export const BLACKLIST_BAD_COMBOS: readonly RegExp[] = [
+const BLACKLIST_BAD_COMBOS: readonly RegExp[] = [
   /^shi(zhen|xiang|tiao|guan|gou|zhu|hou|tou|you|tian|dan|nang|keng|pen|ba|cao)/,
   /^du(zi|pi|teng|liu)/,
   /^cao[a-z]+/,
@@ -2061,7 +2119,7 @@ export const BLACKLIST_BAD_COMBOS: readonly RegExp[] = [
 ];
 
 // 历史名人、经典演义与当代公众熟知全名避雷表（防止出戏撞名）
-export const FAMOUS_FULL_NAME_BLACKLIST: ReadonlySet<string> = new Set([
+const FAMOUS_FULL_NAME_BLACKLIST: ReadonlySet<string> = new Set([
   // 帝王将相与历史名臣
   '刘邦', '项羽', '嬴政', '秦始皇', '刘彻', '李世民', '武则天', '赵匡胤', '朱元璋', '朱棣',
   '康熙', '乾隆', '雍正', '曹操', '刘备', '孙权', '关羽', '张飞', '赵云', '马超',
@@ -2098,3 +2156,51 @@ export const FAMOUS_FULL_NAME_BLACKLIST: ReadonlySet<string> = new Set([
   '任正非', '刘强东', '董明珠', '姚明', '刘翔', '李娜', '孙杨', '林丹', '莫言', '余华',
   '刘慈欣', '王小波', '白岩松', '董卿', '何炅', '谢娜', '汪涵', '撒贝宁',
 ]);
+
+
+  return {
+    SURNAMES,
+    SURNAME_MAP,
+    FOLK_SURNAME_SET,
+    REPUBLIC_SURNAME_SET,
+    MODERN_ELEGANT_SURNAME_SET,
+    CHINESE_CHAR_POOL,
+    CURATED_CHAR_SLOTS,
+    CHAR_PINYIN_MAP,
+    WUXIA_COURTESY_NAMES,
+    REPUBLIC_ALIASES,
+    PSEUDO_EAST_CURATED,
+    PSEUDO_EAST_PREFIX_M,
+    PSEUDO_EAST_PREFIX_F,
+    PSEUDO_EAST_SUFFIX_M,
+    PSEUDO_EAST_SUFFIX_F,
+    PSEUDO_EAST_SURNAMES,
+    PSEUDO_EAST_ALIASES,
+    WESTERN_SURNAMES,
+    WESTERN_GIVEN,
+    CTHULHU_SURNAMES,
+    CTHULHU_GIVEN,
+    CTHULHU_TITLES,
+    JAPANESE_SURNAMES,
+    JAPANESE_GIVEN,
+    MODERN_ELDER_GIVEN_M,
+    MODERN_ELDER_GIVEN_F,
+    WUXIA_CURATED_GIVEN_M,
+    WUXIA_CURATED_GIVEN_F,
+    CYBER_SURNAMES,
+    CYBER_GIVEN_M,
+    CYBER_GIVEN_F,
+    CYBER_MODIFIERS,
+    CYBER_CORES,
+    CYBER_SERIAL_PREFIXES,
+    FOLK_GIVEN_M,
+    FOLK_GIVEN_F,
+    FOLK_NICKNAMES,
+    FOLK_OCCUPATION_PREFIXES,
+    FOLK_EPITHET_SUFFIXES,
+    BLACKLIST_EXACT_PINYIN,
+    BLACKLIST_SUBSTRINGS,
+    BLACKLIST_BAD_COMBOS,
+    FAMOUS_FULL_NAME_BLACKLIST,
+  };
+}

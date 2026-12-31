@@ -268,3 +268,52 @@ test('auto-layout uses generous spacing constants for clean edges and labels', (
   assert.equal(pos.get('p2')!.x - (pos.get('p1')!.x + CARD_W), 192);
   assert.equal(pos.get('p3')!.y - (pos.get('p1')!.y + CARD_LAYOUT_H), 96);
 });
+
+test('computeRoutedEdges spatial index detours accurately with 200+ distractor cards', () => {
+  const col1 = makeRect('c1', 90, 96, 184);
+  const col2Blocker = makeRect('c2', 90 + LAYOUT_COL_STEP_X, 96, 184);
+  const col3 = makeRect('c3', 90 + LAYOUT_COL_STEP_X * 2, 96, 184);
+  const distractors: CardRect[] = [];
+  for (let i = 0; i < 240; i += 1) {
+    distractors.push(makeRect(`d-${i}`, 2000 + (i % 16) * 340, 2000 + Math.floor(i / 16) * 260, 184));
+  }
+  const all = [col1, col2Blocker, col3, ...distractors];
+  const rectMap = new Map(all.map((c) => [c.id, c]));
+  const edges = [makeEdge('e-cross', 'c1', 'c3', '跨列避障连线')];
+
+  const t0 = performance.now();
+  const routed = computeRoutedEdges(edges, rectMap, all);
+  const elapsed = performance.now() - t0;
+
+  assert.equal(routed.length, 1);
+  assert.equal(routed[0].bezier.detoured, true, 'Must still detour around blocker with spatial grid');
+  assert.ok(routed[0].labelBox, 'Label box must be computed');
+  assert.ok(elapsed < 100, `Spatial-indexed routing should be fast, took ${elapsed.toFixed(1)}ms`);
+
+  // Verify label does not overlap blocker or endpoints
+  const lb = routed[0].labelBox!;
+  for (const c of [col1, col2Blocker, col3]) {
+    assert.equal(rectOverlapArea(lb.x, lb.y, lb.width, lb.height, c.x, c.y, c.width, c.height), 0);
+  }
+});
+
+test('computeRoutedEdges fastMode preserves reciprocal separation and produces valid labels', () => {
+  const cardA = makeRect('a', 90, 120, 184);
+  const cardB = makeRect('b', 90 + LAYOUT_COL_STEP_X, 120, 184);
+  const rectMap = new Map<string, CardRect>([
+    [cardA.id, cardA],
+    [cardB.id, cardB],
+  ]);
+  const edges = [
+    makeEdge('e-ab', 'a', 'b', '正向'),
+    makeEdge('e-ba', 'b', 'a', '反向'),
+  ];
+
+  const routed = computeRoutedEdges(edges, rectMap, [cardA, cardB], { fastMode: true });
+  assert.equal(routed.length, 2);
+  const ab = routed.find((r) => r.edge.id === 'e-ab')!;
+  const ba = routed.find((r) => r.edge.id === 'e-ba')!;
+  assert.notEqual(ab.bezier.pathD, ba.bezier.pathD, 'fastMode must still separate reciprocal edges');
+  assert.equal(ab.bezier.detoured, false, 'fastMode skips obstacle detouring');
+  assert.ok(ab.labelBox && ba.labelBox, 'fastMode must still emit midpoint labels');
+});

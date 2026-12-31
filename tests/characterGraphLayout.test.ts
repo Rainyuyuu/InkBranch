@@ -371,3 +371,38 @@ test('5 single-member factions auto-layout avoids box overlap and keeps all rout
     placedLabels.push(geom.labelRect);
   }
 });
+
+test('computeObstacleAwareEdgeGeometry detours accurately with 150+ distractor obstacles', () => {
+  const blocker: NodeRect = { x: 260, y: 80, width: CHAR_NODE_W, height: CHAR_NODE_H };
+  const distractors: NodeRect[] = [];
+  for (let i = 0; i < 160; i++) {
+    distractors.push({
+      x: 2000 + (i % 16) * 260,
+      y: 2000 + Math.floor(i / 16) * 180,
+      width: CHAR_NODE_W,
+      height: CHAR_NODE_H,
+    });
+  }
+  const obstacles = [blocker, ...distractors];
+  const geom = computeObstacleAwareEdgeGeometry(100, 120, 620, 120, obstacles, {
+    labelWidth: 72,
+    labelHeight: 22,
+  });
+  assert.equal(geom.avoidedObstacle, true, 'Must still detour around blocker with envelope pre-filtering');
+  assert.equal(rectsOverlap(geom.labelRect, blocker, 2), false, 'Label must not overlap blocker');
+});
+
+test('computeObstacleAwareEdgeGeometry fastMode emits base curve and midpoint label', () => {
+  const blocker: NodeRect = { x: 260, y: 80, width: CHAR_NODE_W, height: CHAR_NODE_H };
+  const geom = computeObstacleAwareEdgeGeometry(100, 120, 500, 120, [blocker], {
+    pairIndex: 0,
+    pairCount: 1,
+    labelWidth: 64,
+    labelHeight: 22,
+    fastMode: true,
+  });
+  assert.equal(geom.avoidedObstacle, false);
+  assert.equal(geom.pathD, 'M 100 120 L 500 120');
+  assert.equal(geom.labelX, 300);
+  assert.equal(geom.labelY, 120);
+});

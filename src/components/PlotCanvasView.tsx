@@ -849,8 +849,8 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
     void dragRenderKey;
     if (visibleEdges.length === 0 || levelCards.length === 0) return [];
     const rectMap = new Map<string, CardRect>();
-    const allObstacles: CardRect[] = [];
-    for (const card of levelCards) {
+    const visibleObstacles: CardRect[] = [];
+    for (const card of visibleCards) {
       const pos = interaction.getEffectiveCardPos(card);
       const rect: CardRect = {
         id: card.id,
@@ -860,14 +860,47 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
         height: cardHeightMap[card.id] ?? CARD_LAYOUT_H,
       };
       rectMap.set(card.id, rect);
-      allObstacles.push(rect);
+      visibleObstacles.push(rect);
     }
-    return computeRoutedEdges(visibleEdges, rectMap, allObstacles);
+    for (const edge of visibleEdges) {
+      if (!rectMap.has(edge.sourceId)) {
+        const src = cardMap.get(edge.sourceId);
+        if (src) {
+          const pos = interaction.getEffectiveCardPos(src);
+          rectMap.set(src.id, {
+            id: src.id,
+            x: pos.x,
+            y: pos.y,
+            width: CARD_W,
+            height: cardHeightMap[src.id] ?? CARD_LAYOUT_H,
+          });
+        }
+      }
+      if (!rectMap.has(edge.targetId)) {
+        const dst = cardMap.get(edge.targetId);
+        if (dst) {
+          const pos = interaction.getEffectiveCardPos(dst);
+          rectMap.set(dst.id, {
+            id: dst.id,
+            x: pos.x,
+            y: pos.y,
+            width: CARD_W,
+            height: cardHeightMap[dst.id] ?? CARD_LAYOUT_H,
+          });
+        }
+      }
+    }
+    const fastRouteMode = Boolean(dragRenderKey) || visibleEdges.length > 250;
+    return computeRoutedEdges(visibleEdges, rectMap, visibleObstacles, {
+      fastMode: fastRouteMode,
+    });
   }, [
     cardHeightMap,
+    cardMap,
     dragRenderKey,
     interaction.getEffectiveCardPos,
-    levelCards,
+    levelCards.length,
+    visibleCards,
     visibleEdges,
   ]);
 

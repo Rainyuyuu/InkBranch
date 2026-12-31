@@ -67,6 +67,76 @@ export interface CubicBezierPoints {
   p3: Point2D;
 }
 
+export interface BoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Lightweight uniform-grid spatial index for fast AABB queries on cards and labels.
+ */
+export class RectSpatialIndex<T extends BoundingBox> {
+  private readonly cellSize: number;
+  private readonly cells = new Map<string, T[]>();
+  private readonly stamps = new Map<T, number>();
+  private queryStamp = 0;
+
+  constructor(cellSize = 360) {
+    this.cellSize = Math.max(64, cellSize);
+  }
+
+  insert(item: T): void {
+    const minCx = Math.floor(item.x / this.cellSize);
+    const maxCx = Math.floor((item.x + item.width) / this.cellSize);
+    const minCy = Math.floor(item.y / this.cellSize);
+    const maxCy = Math.floor((item.y + item.height) / this.cellSize);
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const key = `${cx},${cy}`;
+        let bucket = this.cells.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.cells.set(key, bucket);
+        }
+        bucket.push(item);
+      }
+    }
+  }
+
+  query(minX: number, minY: number, maxX: number, maxY: number, out: T[] = []): T[] {
+    out.length = 0;
+    const minCx = Math.floor(minX / this.cellSize);
+    const maxCx = Math.floor(maxX / this.cellSize);
+    const minCy = Math.floor(minY / this.cellSize);
+    const maxCy = Math.floor(maxY / this.cellSize);
+    this.queryStamp += 1;
+    const stamp = this.queryStamp;
+
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = this.cells.get(`${cx},${cy}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const item = bucket[i];
+          if (this.stamps.get(item) === stamp) continue;
+          this.stamps.set(item, stamp);
+          if (
+            item.x <= maxX &&
+            item.x + item.width >= minX &&
+            item.y <= maxY &&
+            item.y + item.height >= minY
+          ) {
+            out.push(item);
+          }
+        }
+      }
+    }
+    return out;
+  }
+}
+
 export interface SmartBezierOptions {
   srcWidth?: number;
   srcHeight?: number;
@@ -78,6 +148,8 @@ export interface SmartBezierOptions {
   /** Canonical unit normal vector for reciprocal edge separation */
   normalVector?: Point2D;
   obstacles?: readonly CardRect[];
+  obstacleIndex?: RectSpatialIndex<CardRect>;
+  fastMode?: boolean;
   sourceId?: string;
   targetId?: string;
   forcedSides?: { srcSide: PortSide; tgtSide: PortSide };
@@ -330,9 +402,31 @@ function findBlockingObstacles(
   pad: number
 ): CardRect[] {
   if (obstacles.length === 0) return [];
-  const pts = sampleCubicBezier(bezier, 28, 0.04, 0.96);
+  const minBx = Math.min(bezier.p0.x, bezier.p1.x, bezier.p2.x, bezier.p3.x) - pad;
+  const maxBx = Math.max(bezier.p0.x, bezier.p1.x, bezier.p2.x, bezier.p3.x) + pad;
+  const minBy = Math.min(bezier.p0.y, bezier.p1.y, bezier.p2.y, bezier.p3.y) - pad;
+  const maxBy = Math.max(bezier.p0.y, bezier.p1.y, bezier.p2.y, bezier.p3.y) + pad;
+
+  const candidates: CardRect[] = [];
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const obs = obstacles[i];
+    if (
+      obs.x <= maxBx &&
+      obs.x + obs.width >= minBx &&
+      obs.y <= maxBy &&
+      obs.y + obs.height >= minBy
+    ) {
+      candidates.push(obs);
+    }
+  }
+  if (candidates.length === 0) return [];
+
+  const span = Math.hypot(bezier.p3.x - bezier.p0.x, bezier.p3.y - bezier.p0.y);
+  const segs = Math.min(24, Math.max(10, Math.ceil(span / 45)));
+  const pts = sampleCubicBezier(bezier, segs, 0.04, 0.96);
   const hits: CardRect[] = [];
-  for (const obs of obstacles) {
+  for (let o = 0; o < candidates.length; o += 1) {
+    const obs = candidates[o];
     for (let i = 0; i < pts.length - 1; i += 1) {
       if (segmentIntersectsRect(pts[i], pts[i + 1], obs, pad)) {
         hits.push(obs);
@@ -423,107 +517,130 @@ export function computeSmartBezier(
   let bezier: CubicBezierPoints = { p0, p1, p2, p3 };
   let detoured = false;
 
-  // Obstacle avoidance against third-party cards
-  const relevantObstacles = (options.obstacles ?? []).filter(
-    (o) => o.id !== options.sourceId && o.id !== options.targetId
-  );
+  if (!options.fastMode && (options.obstacleIndex || (options.obstacles && options.obstacles.length > 0))) {
+    // Query only obstacles inside the expanded corridor bounding box around the edge
+    const corridorPad = 320;
+    const cMinX = Math.min(p0.x, p1.x, p2.x, p3.x) - corridorPad;
+    const cMaxX = Math.max(p0.x, p1.x, p2.x, p3.x) + corridorPad;
+    const cMinY = Math.min(p0.y, p1.y, p2.y, p3.y) - corridorPad;
+    const cMaxY = Math.max(p0.y, p1.y, p2.y, p3.y) + corridorPad;
 
-  if (relevantObstacles.length > 0) {
-    const initialHits = findBlockingObstacles(bezier, relevantObstacles, 6);
-    if (initialHits.length > 0) {
-      let blockMinX = Infinity;
-      let blockMinY = Infinity;
-      let blockMaxX = -Infinity;
-      let blockMaxY = -Infinity;
-      for (const obs of initialHits) {
-        if (obs.x < blockMinX) blockMinX = obs.x;
-        if (obs.y < blockMinY) blockMinY = obs.y;
-        if (obs.x + obs.width > blockMaxX) blockMaxX = obs.x + obs.width;
-        if (obs.y + obs.height > blockMaxY) blockMaxY = obs.y + obs.height;
+    const rawObstacles = options.obstacleIndex
+      ? options.obstacleIndex.query(cMinX, cMinY, cMaxX, cMaxY)
+      : (options.obstacles ?? []);
+
+    const relevantObstacles: CardRect[] = [];
+    for (let i = 0; i < rawObstacles.length; i += 1) {
+      const o = rawObstacles[i];
+      if (o.id === options.sourceId || o.id === options.targetId) continue;
+      if (
+        !options.obstacleIndex &&
+        (o.x > cMaxX || o.x + o.width < cMinX || o.y > cMaxY || o.y + o.height < cMinY)
+      ) {
+        continue;
       }
+      relevantObstacles.push(o);
+    }
 
-      const clearances = [EDGE_OBSTACLE_CLEARANCE, 48, 68, 96, 136];
-      const baseStrictHits = findBlockingObstacles(bezier, relevantObstacles, 0).length;
-      let bestCandidate: CubicBezierPoints | null = null;
-      let bestScore = Infinity;
+    if (relevantObstacles.length > 0) {
+      const initialHits = findBlockingObstacles(bezier, relevantObstacles, 6);
+      if (initialHits.length > 0) {
+        let blockMinX = Infinity;
+        let blockMinY = Infinity;
+        let blockMaxX = -Infinity;
+        let blockMaxY = -Infinity;
+        for (const obs of initialHits) {
+          if (obs.x < blockMinX) blockMinX = obs.x;
+          if (obs.y < blockMinY) blockMinY = obs.y;
+          if (obs.x + obs.width > blockMaxX) blockMaxX = obs.x + obs.width;
+          if (obs.y + obs.height > blockMaxY) blockMaxY = obs.y + obs.height;
+        }
 
-      if (isHorizontal) {
-        const spanX = Math.abs(p3.x - p0.x);
-        const dirX = p3.x >= p0.x ? 1 : -1;
-        const pullX = Math.min(Math.max(40, spanX * 0.16), 110);
-        const avgEndY = (p0.y + p3.y) / 2;
+        const clearances = [EDGE_OBSTACLE_CLEARANCE, 48, 68, 96, 136];
+        const baseStrictHits = findBlockingObstacles(bezier, relevantObstacles, 0).length;
+        let bestCandidate: CubicBezierPoints | null = null;
+        let bestScore = Infinity;
 
-        for (const sideDir of [-1, 1] as const) {
-          for (const clearance of clearances) {
-            const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
-            const totalClearance = clearance + extraBidir;
-            const apexY =
-              sideDir < 0 ? blockMinY - totalClearance : blockMaxY + totalClearance;
-            const cy = (apexY - 0.34 * avgEndY) / 0.66;
-            const cand: CubicBezierPoints = {
-              p0,
-              p1: { x: p0.x + dirX * pullX, y: cy },
-              p2: { x: p3.x - dirX * pullX, y: cy },
-              p3,
-            };
-            const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
-            const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
-            const bidirMismatchPenalty =
-              bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
-            const score =
-              strictHits * 100000 +
-              safeHits * 10000 +
-              clearance * 2 +
-              Math.abs(apexY - avgEndY) * 0.4 +
-              bidirMismatchPenalty;
-            if (score < bestScore) {
-              bestScore = score;
-              bestCandidate = cand;
+        if (isHorizontal) {
+          const spanX = Math.abs(p3.x - p0.x);
+          const dirX = p3.x >= p0.x ? 1 : -1;
+          const pullX = Math.min(Math.max(40, spanX * 0.16), 110);
+          const avgEndY = (p0.y + p3.y) / 2;
+
+          for (const sideDir of [-1, 1] as const) {
+            for (const clearance of clearances) {
+              const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
+              const totalClearance = clearance + extraBidir;
+              const apexY =
+                sideDir < 0 ? blockMinY - totalClearance : blockMaxY + totalClearance;
+              const cy = (apexY - 0.34 * avgEndY) / 0.66;
+              const cand: CubicBezierPoints = {
+                p0,
+                p1: { x: p0.x + dirX * pullX, y: cy },
+                p2: { x: p3.x - dirX * pullX, y: cy },
+                p3,
+              };
+              const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
+              const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
+              const bidirMismatchPenalty =
+                bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
+              const score =
+                strictHits * 100000 +
+                safeHits * 10000 +
+                clearance * 2 +
+                Math.abs(apexY - avgEndY) * 0.4 +
+                bidirMismatchPenalty;
+              if (score < bestScore) {
+                bestScore = score;
+                bestCandidate = cand;
+              }
+              if (strictHits === 0 && safeHits === 0) break;
+            }
+          }
+        } else {
+          const spanY = Math.abs(p3.y - p0.y);
+          const dirY = p3.y >= p0.y ? 1 : -1;
+          const pullY = Math.min(Math.max(40, spanY * 0.16), 110);
+          const avgEndX = (p0.x + p3.x) / 2;
+
+          for (const sideDir of [-1, 1] as const) {
+            for (const clearance of clearances) {
+              const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
+              const totalClearance = clearance + extraBidir;
+              const apexX =
+                sideDir < 0 ? blockMinX - totalClearance : blockMaxX + totalClearance;
+              const cx = (apexX - 0.34 * avgEndX) / 0.66;
+              const cand: CubicBezierPoints = {
+                p0,
+                p1: { x: cx, y: p0.y + dirY * pullY },
+                p2: { x: cx, y: p3.y - dirY * pullY },
+                p3,
+              };
+              const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
+              const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
+              const bidirMismatchPenalty =
+                bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
+              const score =
+                strictHits * 100000 +
+                safeHits * 10000 +
+                clearance * 2 +
+                Math.abs(apexX - avgEndX) * 0.4 +
+                bidirMismatchPenalty;
+              if (score < bestScore) {
+                bestScore = score;
+                bestCandidate = cand;
+              }
+              if (strictHits === 0 && safeHits === 0) break;
             }
           }
         }
-      } else {
-        const spanY = Math.abs(p3.y - p0.y);
-        const dirY = p3.y >= p0.y ? 1 : -1;
-        const pullY = Math.min(Math.max(40, spanY * 0.16), 110);
-        const avgEndX = (p0.x + p3.x) / 2;
 
-        for (const sideDir of [-1, 1] as const) {
-          for (const clearance of clearances) {
-            const extraBidir = bidirOffset !== 0 ? Math.abs(bidirOffset) * 0.35 : 0;
-            const totalClearance = clearance + extraBidir;
-            const apexX =
-              sideDir < 0 ? blockMinX - totalClearance : blockMaxX + totalClearance;
-            const cx = (apexX - 0.34 * avgEndX) / 0.66;
-            const cand: CubicBezierPoints = {
-              p0,
-              p1: { x: cx, y: p0.y + dirY * pullY },
-              p2: { x: cx, y: p3.y - dirY * pullY },
-              p3,
-            };
-            const strictHits = findBlockingObstacles(cand, relevantObstacles, 0).length;
-            const safeHits = findBlockingObstacles(cand, relevantObstacles, 20).length;
-            const bidirMismatchPenalty =
-              bidirOffset !== 0 && Math.sign(bidirOffset) !== sideDir ? 35 : 0;
-            const score =
-              strictHits * 100000 +
-              safeHits * 10000 +
-              clearance * 2 +
-              Math.abs(apexX - avgEndX) * 0.4 +
-              bidirMismatchPenalty;
-            if (score < bestScore) {
-              bestScore = score;
-              bestCandidate = cand;
-            }
+        if (bestCandidate) {
+          const candStrictHits = findBlockingObstacles(bestCandidate, relevantObstacles, 0).length;
+          if (candStrictHits < baseStrictHits || candStrictHits === 0) {
+            bezier = bestCandidate;
+            detoured = true;
           }
-        }
-      }
-
-      if (bestCandidate) {
-        const candStrictHits = findBlockingObstacles(bestCandidate, relevantObstacles, 0).length;
-        if (candStrictHits < baseStrictHits || candStrictHits === 0) {
-          bezier = bestCandidate;
-          detoured = true;
         }
       }
     }
@@ -592,7 +709,11 @@ function placeEdgeLabel(
   bezier: CubicBezierPoints,
   label: string,
   allCards: readonly CardRect[],
-  placedLabels: readonly LabelBox[]
+  placedLabels: readonly LabelBox[],
+  cardIndex?: RectSpatialIndex<CardRect>,
+  labelIndex?: RectSpatialIndex<LabelBox>,
+  cardScratch: CardRect[] = [],
+  labelScratch: LabelBox[] = []
 ): LabelBox | null {
   const width = estimateEdgeLabelWidth(label);
   if (width <= 0) return null;
@@ -617,7 +738,18 @@ function placeEdgeLabel(
       let penalty = Math.abs(t - 0.5) * 48 + Math.abs(normalOff) * 1.6;
 
       // Penalize overlapping cards (strict + 10px safety margin)
-      for (const card of allCards) {
+      const nearbyCards = cardIndex
+        ? cardIndex.query(
+            x - EDGE_LABEL_CARD_MARGIN,
+            y - EDGE_LABEL_CARD_MARGIN,
+            x + width + EDGE_LABEL_CARD_MARGIN,
+            y + height + EDGE_LABEL_CARD_MARGIN,
+            cardScratch
+          )
+        : allCards;
+
+      for (let i = 0; i < nearbyCards.length; i += 1) {
+        const card = nearbyCards[i];
         const strictArea = computeRectOverlapArea(
           x,
           y,
@@ -647,7 +779,18 @@ function placeEdgeLabel(
       }
 
       // Penalize overlapping previously placed labels (with peer spacing margin)
-      for (const prev of placedLabels) {
+      const nearbyLabels = labelIndex
+        ? labelIndex.query(
+            x - EDGE_LABEL_PEER_MARGIN,
+            y - EDGE_LABEL_PEER_MARGIN,
+            x + width + EDGE_LABEL_PEER_MARGIN,
+            y + height + EDGE_LABEL_PEER_MARGIN,
+            labelScratch
+          )
+        : placedLabels;
+
+      for (let i = 0; i < nearbyLabels.length; i += 1) {
+        const prev = nearbyLabels[i];
         const peerArea = computeRectOverlapArea(
           x,
           y,
@@ -685,19 +828,37 @@ interface PortAttachment {
   bidirOffset: number;
 }
 
+export interface ComputeRoutedEdgesOptions {
+  /** Skip expensive obstacle detour & label collision sweeping (e.g. while dragging cards) */
+  fastMode?: boolean;
+}
+
 /**
  * Coordinates routing for a full set of canvas edges:
  * - Reciprocal / parallel edge separation
  * - Multi-edge port fan-out & fan-in spreading within the middle 55% of each card edge
- * - Intermediate card obstacle avoidance
- * - Collision-avoiding label placement against all cards and peer labels
+ * - Intermediate card obstacle avoidance (spatial-grid accelerated)
+ * - Collision-avoiding label placement against nearby cards and peer labels
  */
 export function computeRoutedEdges(
   edges: readonly PlotEdge[],
   cardRects: ReadonlyMap<string, CardRect>,
-  allObstacles?: readonly CardRect[]
+  allObstacles?: readonly CardRect[],
+  options?: ComputeRoutedEdgesOptions
 ): RoutedEdgeLayout[] {
-  const obstacles = allObstacles ?? Array.from(cardRects.values());
+  const fastMode = Boolean(options?.fastMode);
+  const obstacles = fastMode ? [] : (allObstacles ?? Array.from(cardRects.values()));
+
+  // Build spatial indices once when running full obstacle-aware routing
+  let cardIndex: RectSpatialIndex<CardRect> | undefined;
+  let labelIndex: RectSpatialIndex<LabelBox> | undefined;
+  if (!fastMode && obstacles.length > 0) {
+    cardIndex = new RectSpatialIndex<CardRect>(360);
+    for (let i = 0; i < obstacles.length; i += 1) {
+      cardIndex.insert(obstacles[i]);
+    }
+    labelIndex = new RectSpatialIndex<LabelBox>(240);
+  }
 
   // 1. Detect reciprocal (A->B & B->A) and parallel edges
   const pairGroups = new Map<string, PlotEdge[]>();
@@ -817,6 +978,8 @@ export function computeRoutedEdges(
   // 4. Compute smart Bezier & obstacle-aware label box for every edge
   const results: RoutedEdgeLayout[] = [];
   const placedLabels: LabelBox[] = [];
+  const cardScratch: CardRect[] = [];
+  const labelScratch: LabelBox[] = [];
 
   for (const edge of edges) {
     const src = cardRects.get(edge.sourceId);
@@ -836,19 +999,46 @@ export function computeRoutedEdges(
         tgtSideOffset: portOffsets.get(`${edge.id}:tgt`) ?? 0,
         bidirectionalOffset: bidirOffsetMap.get(edge.id) ?? 0,
         normalVector: bidirNormalMap.get(edge.id),
-        obstacles,
+        obstacleIndex: cardIndex,
+        fastMode,
         sourceId: edge.sourceId,
         targetId: edge.targetId,
         forcedSides: sides,
       }
     );
 
-    const labelBox = edge.label.trim()
-      ? placeEdgeLabel(bezier.bezier, edge.label, obstacles, placedLabels)
-      : null;
+    let labelBox: LabelBox | null = null;
+    if (edge.label.trim()) {
+      if (fastMode) {
+        const width = estimateEdgeLabelWidth(edge.label);
+        if (width > 0) {
+          const height = EDGE_LABEL_HEIGHT;
+          labelBox = {
+            x: bezier.midX - width / 2,
+            y: bezier.midY - height / 2,
+            cx: bezier.midX,
+            cy: bezier.midY,
+            width,
+            height,
+          };
+        }
+      } else {
+        labelBox = placeEdgeLabel(
+          bezier.bezier,
+          edge.label,
+          obstacles,
+          placedLabels,
+          cardIndex,
+          labelIndex,
+          cardScratch,
+          labelScratch
+        );
+      }
+    }
 
-    if (labelBox) {
+    if (labelBox && !fastMode) {
       placedLabels.push(labelBox);
+      labelIndex?.insert(labelBox);
     }
 
     results.push({ edge, bezier, labelBox });

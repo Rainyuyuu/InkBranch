@@ -14,7 +14,9 @@ import {
   type NameGenreId,
   type NameGeneratorOptions,
 } from '../src/lib/nameGenerator';
-import {
+import { getNameGeneratorCorpus } from '../src/lib/nameGeneratorData';
+
+const {
   BLACKLIST_EXACT_PINYIN,
   BLACKLIST_SUBSTRINGS,
   CHINESE_CHAR_POOL,
@@ -27,7 +29,7 @@ import {
   SURNAMES,
   WESTERN_GIVEN,
   WESTERN_SURNAMES,
-} from '../src/lib/nameGeneratorData';
+} = getNameGeneratorCorpus();
 
 function baseOptions(overrides: Partial<NameGeneratorOptions> = {}): NameGeneratorOptions {
   return {

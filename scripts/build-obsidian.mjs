@@ -1,4 +1,4 @@
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -300,7 +300,11 @@ async function run() {
   }
   const rawCss = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
   const scopedCss = scopeCssForObsidian(rawCss);
-  fs.writeFileSync(path.join(OUT_DIR, 'styles.css'), scopedCss, 'utf8');
+  const { code: minifiedCss } = await transform(scopedCss, {
+    loader: 'css',
+    minify: true,
+  });
+  fs.writeFileSync(path.join(OUT_DIR, 'styles.css'), minifiedCss, 'utf8');
 
   // 3. 复制根目录 manifest.json（Obsidian 官方社区插件商店要求位于仓库根目录）
   const rootManifestPath = path.join(ROOT, 'manifest.json');

@@ -2,49 +2,7 @@ import type { Character } from '../types/novel';
 import { splitFrontmatter } from './frontmatter';
 import { makeId } from './id';
 import {
-  BLACKLIST_BAD_COMBOS,
-  BLACKLIST_EXACT_PINYIN,
-  BLACKLIST_SUBSTRINGS,
-  CHAR_PINYIN_MAP,
-  CHINESE_CHAR_POOL,
-  CURATED_CHAR_SLOTS,
-  FAMOUS_FULL_NAME_BLACKLIST,
-  CTHULHU_GIVEN,
-  CTHULHU_SURNAMES,
-  CTHULHU_TITLES,
-  CYBER_CORES,
-  CYBER_GIVEN_F,
-  CYBER_GIVEN_M,
-  CYBER_MODIFIERS,
-  CYBER_SERIAL_PREFIXES,
-  CYBER_SURNAMES,
-  FOLK_EPITHET_SUFFIXES,
-  FOLK_GIVEN_F,
-  FOLK_GIVEN_M,
-  FOLK_NICKNAMES,
-  FOLK_OCCUPATION_PREFIXES,
-  FOLK_SURNAME_SET,
-  JAPANESE_GIVEN,
-  JAPANESE_SURNAMES,
-  MODERN_ELDER_GIVEN_F,
-  MODERN_ELDER_GIVEN_M,
-  MODERN_ELEGANT_SURNAME_SET,
-  PSEUDO_EAST_ALIASES,
-  PSEUDO_EAST_CURATED,
-  PSEUDO_EAST_PREFIX_F,
-  PSEUDO_EAST_PREFIX_M,
-  PSEUDO_EAST_SUFFIX_F,
-  PSEUDO_EAST_SUFFIX_M,
-  PSEUDO_EAST_SURNAMES,
-  REPUBLIC_ALIASES,
-  REPUBLIC_SURNAME_SET,
-  SURNAME_MAP,
-  SURNAMES,
-  WESTERN_GIVEN,
-  WESTERN_SURNAMES,
-  WUXIA_COURTESY_NAMES,
-  WUXIA_CURATED_GIVEN_F,
-  WUXIA_CURATED_GIVEN_M,
+  getNameGeneratorCorpus,
   type CharEra,
   type CharGender,
   type CharMood,
@@ -52,6 +10,7 @@ import {
   type ChineseGenreTag,
   type ForeignNameEntry,
   type JapaneseNameEntry,
+  type NameGeneratorCorpus,
   type StyledPhraseEntry,
   type SurnameEntry,
 } from './nameGeneratorData';
@@ -271,20 +230,60 @@ const POOL_KEY_PREFIX = 'inkbranch:namegen:pool:';
 
 const VALID_GENRE_IDS = new Set<NameGenreId>(NAME_GENRES.map((g) => g.id));
 const CHINESE_BASE_GENRES = new Set<NameGenreId>(['modern', 'wuxia', 'republic', 'folk']);
-const JAPANESE_SURNAME_LIST = [...JAPANESE_SURNAMES].sort((a, b) => b.zh.length - a.zh.length);
-const COMPOUND_SURNAME_LIST = SURNAMES.filter((s) => s.compound).sort(
-  (a, b) => b.text.length - a.text.length
-);
+interface NameGenRuntime extends NameGeneratorCorpus {
+  JAPANESE_SURNAME_LIST: JapaneseNameEntry[];
+  COMPOUND_SURNAME_LIST: SurnameEntry[];
+  GENRE_CORE_CHARS_CACHE: Map<ChineseGenreTag, ChineseCharEntry[]>;
+  GENRE_CHARS_CACHE: Map<ChineseGenreTag, ChineseCharEntry[]>;
+  ELEGANT_COMPOUND_SURNAMES: Set<string>;
+  DISCOURAGED_GIVEN_CHARS: Set<string>;
+  CHAR_ENTRY_MAP: Map<string, ChineseCharEntry>;
+  GENRE_EXCLUDED_GIVEN_CHARS: Partial<Record<ChineseGenreTag, ReadonlySet<string>>>;
+}
 
-// 预构建按题材筛选的核心汉字缓存（手工精选字池优先，杜绝字典扩展字污染手感）
-const GENRE_CORE_CHARS_CACHE = new Map<ChineseGenreTag, ChineseCharEntry[]>();
-const ELEGANT_COMPOUND_SURNAMES = new Set([
-  '欧阳', '上官', '司马', '司徒', '司空', '诸葛', '慕容', '皇甫', '令狐', '南宫',
-  '东方', '西门', '独孤', '宇文', '长孙', '公孙', '百里', '轩辕', '闻人', '赫连',
-  '澹台', '宗政', '濮阳', '淳于', '申屠', '夏侯', '尉迟', '钟离', '鲜于', '端木',
-  '拓跋', '乐正', '纳兰', '贺兰', '完颜', '呼延', '微生', '左丘', '北堂', '南荣',
-  '仲孙', '季孙', '太史', '东门', '南门', '梁丘', '谷梁', '闾丘', '哥舒', '即墨',
-]);
+let cachedRuntime: NameGenRuntime | null = null;
+
+function getNameGenRuntime(): NameGenRuntime {
+  if (cachedRuntime) return cachedRuntime;
+  const corpus = getNameGeneratorCorpus();
+  const JAPANESE_SURNAME_LIST = [...corpus.JAPANESE_SURNAMES].sort((a, b) => b.zh.length - a.zh.length);
+  const COMPOUND_SURNAME_LIST = corpus.SURNAMES.filter((s) => s.compound).sort(
+    (a, b) => b.text.length - a.text.length
+  );
+  const GENRE_CORE_CHARS_CACHE = new Map<ChineseGenreTag, ChineseCharEntry[]>();
+  const GENRE_CHARS_CACHE = new Map<ChineseGenreTag, ChineseCharEntry[]>();
+  const ELEGANT_COMPOUND_SURNAMES = new Set([
+    '欧阳', '上官', '司马', '司徒', '司空', '诸葛', '慕容', '皇甫', '令狐', '南宫',
+    '东方', '西门', '独孤', '宇文', '长孙', '公孙', '百里', '轩辕', '闻人', '赫连',
+    '澹台', '宗政', '濮阳', '淳于', '申屠', '夏侯', '尉迟', '钟离', '鲜于', '端木',
+    '拓跋', '乐正', '纳兰', '贺兰', '完颜', '呼延', '微生', '左丘', '北堂', '南荣',
+    '仲孙', '季孙', '太史', '东门', '南门', '梁丘', '谷梁', '闾丘', '哥舒', '即墨',
+  ]);
+  const DISCOURAGED_GIVEN_CHARS = new Set(
+    '张王李赵刘陈杨黄周吴徐孙马朱胡郭何林高罗郑梁谢宋唐许韩邓冯曹彭曾肖田董袁潘于蒋蔡余杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆范汪廖石金韦贾夏付方邹熊白孟秦邱侯江尹薛闫段雷龙黎史陶贺毛郝顾龚邵万钱严赖武戴莫孔向常煮碗汤盆锅勺筷酱醋酸辣咸甜婆婶爹爷娘哥弟姐妹姐闽赣鄂豫滇黔陇陕兖粤浙皖苏沪汴邺镐郢邯郸淄潍澧鄱邕岷沱涪崂亢氐兑巽艮坎午寅巳酉亥戌庚癸壬丙乙丁甲院店铺坊场厂馆哭泣'
+      .split('')
+  );
+  const CHAR_ENTRY_MAP = new Map<string, ChineseCharEntry>(
+    corpus.CHINESE_CHAR_POOL.map((c) => [c.char, c])
+  );
+  const GENRE_EXCLUDED_GIVEN_CHARS: Partial<Record<ChineseGenreTag, ReadonlySet<string>>> = {
+    wuxia: new Set('娜妮莉莎萍红强勇军蔻笔册廊藓矗伐蛟蝉'.split('')),
+    republic: new Set('蔻蕾娜妮莎藓廊矗伐'.split('')),
+    folk: new Set('藓廊冕矗伐娜妮莉莎蔻'.split('')),
+  };
+  cachedRuntime = {
+    ...corpus,
+    JAPANESE_SURNAME_LIST,
+    COMPOUND_SURNAME_LIST,
+    GENRE_CORE_CHARS_CACHE,
+    GENRE_CHARS_CACHE,
+    ELEGANT_COMPOUND_SURNAMES,
+    DISCOURAGED_GIVEN_CHARS,
+    CHAR_ENTRY_MAP,
+    GENRE_EXCLUDED_GIVEN_CHARS,
+  };
+  return cachedRuntime;
+}
 
 // 按精确槽位（题材 + 年代 + 性别 + 气质）收集零污染的手工精选汉字池
 function getCuratedCharsForSelection(
@@ -300,13 +299,13 @@ function getCuratedCharsForSelection(
     for (const c of list) {
       if (seen.has(c.char)) continue;
       if (surnameText.includes(c.char)) continue;
-      if (DISCOURAGED_GIVEN_CHARS.has(c.char)) continue;
+      if (getNameGenRuntime().DISCOURAGED_GIVEN_CHARS.has(c.char)) continue;
       seen.add(c.char);
       out.push(c);
     }
   };
 
-  for (const slot of CURATED_CHAR_SLOTS) {
+  for (const slot of getNameGenRuntime().CURATED_CHAR_SLOTS) {
     if (!slot.genres.includes(tag)) continue;
     if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era as CharEra)) continue;
     if (tag === 'wuxia' && mood !== 'any' && !slot.moods.includes(mood as CharMood)) continue;
@@ -316,7 +315,7 @@ function getCuratedCharsForSelection(
   if (out.length >= 16) return out;
 
   // 放宽 mood 限制
-  for (const slot of CURATED_CHAR_SLOTS) {
+  for (const slot of getNameGenRuntime().CURATED_CHAR_SLOTS) {
     if (!slot.genres.includes(tag)) continue;
     if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era as CharEra)) continue;
     if (!genderMatches(slot.g, gender)) continue;
@@ -327,20 +326,15 @@ function getCuratedCharsForSelection(
   return getCharsForGenre(tag, true).filter((c) => !surnameText.includes(c.char));
 }
 
-const GENRE_CHARS_CACHE = new Map<ChineseGenreTag, ChineseCharEntry[]>();
-const DISCOURAGED_GIVEN_CHARS = new Set(
-  '张王李赵刘陈杨黄周吴徐孙马朱胡郭何林高罗郑梁谢宋唐许韩邓冯曹彭曾肖田董袁潘于蒋蔡余杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆范汪廖石金韦贾夏付方邹熊白孟秦邱侯江尹薛闫段雷龙黎史陶贺毛郝顾龚邵万钱严赖武戴莫孔向常煮碗汤盆锅勺筷酱醋酸辣咸甜婆婶爹爷娘哥弟姐妹姐闽赣鄂豫滇黔陇陕兖粤浙皖苏沪汴邺镐郢邯郸淄潍澧鄱邕岷沱涪崂亢氐兑巽艮坎午寅巳酉亥戌庚癸壬丙乙丁甲院店铺坊场厂馆哭泣'
-    .split('')
-);
 
 function getCharsForGenre(tag: ChineseGenreTag, coreOnly: boolean): ChineseCharEntry[] {
-  const cache = coreOnly ? GENRE_CORE_CHARS_CACHE : GENRE_CHARS_CACHE;
+  const cache = coreOnly ? getNameGenRuntime().GENRE_CORE_CHARS_CACHE : getNameGenRuntime().GENRE_CHARS_CACHE;
   let list = cache.get(tag);
   if (!list) {
-    list = CHINESE_CHAR_POOL.filter((c) => {
+    list = getNameGenRuntime().CHINESE_CHAR_POOL.filter((c) => {
       if (!c.genres.includes(tag)) return false;
       if (coreOnly && !c.core) return false;
-      if (DISCOURAGED_GIVEN_CHARS.has(c.char)) return false;
+      if (getNameGenRuntime().DISCOURAGED_GIVEN_CHARS.has(c.char)) return false;
       return true;
     });
     cache.set(tag, list);
@@ -348,9 +342,6 @@ function getCharsForGenre(tag: ChineseGenreTag, coreOnly: boolean): ChineseCharE
   return list;
 }
 
-const CHAR_ENTRY_MAP = new Map<string, ChineseCharEntry>(
-  CHINESE_CHAR_POOL.map((c) => [c.char, c])
-);
 
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0.5;
@@ -378,9 +369,9 @@ function extractTone(py: string): 1 | 2 | 3 | 4 {
 }
 
 function getCharPinyinWithTone(char: string): string {
-  const entry = CHAR_ENTRY_MAP.get(char);
+  const entry = getNameGenRuntime().CHAR_ENTRY_MAP.get(char);
   if (entry) return entry.py;
-  const fromMap = CHAR_PINYIN_MAP.get(char);
+  const fromMap = getNameGenRuntime().CHAR_PINYIN_MAP.get(char);
   if (fromMap) return fromMap;
   return '';
 }
@@ -395,7 +386,7 @@ function getNamePinyinTokens(name: string): string[] | null {
   // 优先匹配复姓读音
   if (clean.length >= 2) {
     const firstTwo = clean.slice(0, 2);
-    const compound = SURNAME_MAP.get(firstTwo);
+    const compound = getNameGenRuntime().SURNAME_MAP.get(firstTwo);
     if (compound && compound.compound) {
       tokens.push(...compound.pinyin);
       idx = 2;
@@ -403,7 +394,7 @@ function getNamePinyinTokens(name: string): string[] | null {
   }
   // 否则匹配单姓专用读音
   if (idx === 0) {
-    const s = SURNAME_MAP.get(clean[0]);
+    const s = getNameGenRuntime().SURNAME_MAP.get(clean[0]);
     if (s) {
       tokens.push(...s.pinyin);
       idx = 1;
@@ -420,23 +411,18 @@ function getNamePinyinTokens(name: string): string[] | null {
 export function isFamousFullName(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;
-  return FAMOUS_FULL_NAME_BLACKLIST.has(trimmed);
+  return getNameGenRuntime().FAMOUS_FULL_NAME_BLACKLIST.has(trimmed);
 }
 
-const GENRE_EXCLUDED_GIVEN_CHARS: Partial<Record<ChineseGenreTag, ReadonlySet<string>>> = {
-  wuxia: new Set('娜妮莉莎萍红强勇军蔻笔册廊藓矗伐蛟蝉'.split('')),
-  republic: new Set('蔻蕾娜妮莎藓廊矗伐'.split('')),
-  folk: new Set('藓廊冕矗伐娜妮莉莎蔻'.split('')),
-};
 
 function isBlacklistedPinyin(tokens: string[]): boolean {
   if (tokens.length === 0) return false;
   const plains = tokens.map(stripTone);
   const joined = plains.join('');
-  if (BLACKLIST_EXACT_PINYIN.has(joined)) return true;
+  if (getNameGenRuntime().BLACKLIST_EXACT_PINYIN.has(joined)) return true;
 
   // 对给定名部分（姓之后）与全名同时检查常见尴尬双音节子串
-  for (const sub of BLACKLIST_SUBSTRINGS) {
+  for (const sub of getNameGenRuntime().BLACKLIST_SUBSTRINGS) {
     if (sub.length <= 2) {
       if (joined === sub) return true;
       continue;
@@ -444,7 +430,7 @@ function isBlacklistedPinyin(tokens: string[]): boolean {
     if (joined.includes(sub)) return true;
   }
 
-  for (const re of BLACKLIST_BAD_COMBOS) {
+  for (const re of getNameGenRuntime().BLACKLIST_BAD_COMBOS) {
     if (re.test(joined)) return true;
   }
 
@@ -472,7 +458,7 @@ function scoreChineseProsody(
   let aiCount = 0;
   let trendyCount = 0;
   for (const ch of givenChars) {
-    const meta = CHAR_ENTRY_MAP.get(ch);
+    const meta = getNameGenRuntime().CHAR_ENTRY_MAP.get(ch);
     if (!meta) continue;
     if (meta.aiCliche) aiCount += 1;
     if (meta.layer === 'trendy') trendyCount += 1;
@@ -771,7 +757,7 @@ function pickChineseSurname(
 ): SurnameEntry {
   const trimmed = fixedSurname.trim();
   if (trimmed) {
-    const known = SURNAME_MAP.get(trimmed);
+    const known = getNameGenRuntime().SURNAME_MAP.get(trimmed);
     if (known) return known;
     const pyTokens = Array.from(trimmed).map((ch) => getCharPinyinWithTone(ch) || 'yi1');
     return {
@@ -788,14 +774,14 @@ function pickChineseSurname(
     (genre === 'wuxia' || genre === 'republic' || genre === 'modern' || genre === 'folk');
 
   const pool = compoundOnly
-    ? COMPOUND_SURNAME_LIST
+    ? getNameGenRuntime().COMPOUND_SURNAME_LIST
     : genre === 'modern'
-      ? SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && MODERN_ELEGANT_SURNAME_SET.has(s.text)) || (s.compound && obs >= 0.6))
+      ? getNameGenRuntime().SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && getNameGenRuntime().MODERN_ELEGANT_SURNAME_SET.has(s.text)) || (s.compound && obs >= 0.6))
       : genre === 'folk'
-        ? SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && MODERN_ELEGANT_SURNAME_SET.has(s.text)))
+        ? getNameGenRuntime().SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && getNameGenRuntime().MODERN_ELEGANT_SURNAME_SET.has(s.text)))
         : obs <= 0.6
-          ? SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && MODERN_ELEGANT_SURNAME_SET.has(s.text)) || (s.compound && obs >= 0.35))
-          : SURNAMES;
+          ? getNameGenRuntime().SURNAMES.filter((s) => s.tier <= 1 || (s.tier === 2 && getNameGenRuntime().MODERN_ELEGANT_SURNAME_SET.has(s.text)) || (s.compound && obs >= 0.35))
+          : getNameGenRuntime().SURNAMES;
 
   const tierProbs = surnameTierProbability(genre, obs, compoundOnly);
   const poolTierCounts: Record<0 | 1 | 2 | 3, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
@@ -804,16 +790,16 @@ function pickChineseSurname(
   const weights = pool.map((s) => {
     const denom = Math.max(1, poolTierCounts[s.tier]);
     let w = tierProbs[s.tier] / denom;
-    if (s.compound && ELEGANT_COMPOUND_SURNAMES.has(s.text)) {
+    if (s.compound && getNameGenRuntime().ELEGANT_COMPOUND_SURNAMES.has(s.text)) {
       w *= 4.5;
     } else if (s.compound && obs < 0.85) {
       w *= 0.22;
     }
-    if (genre === 'folk' && FOLK_SURNAME_SET.has(s.text)) {
+    if (genre === 'folk' && getNameGenRuntime().FOLK_SURNAME_SET.has(s.text)) {
       w *= 3.0;
     }
     if (genre === 'republic') {
-      if (REPUBLIC_SURNAME_SET.has(s.text)) w *= 3.8;
+      if (getNameGenRuntime().REPUBLIC_SURNAME_SET.has(s.text)) w *= 3.8;
       else if (s.tier === 2) w *= 0.3;
     }
     if (existing.usedSurnames.has(s.text)) w *= 0.25;
@@ -834,6 +820,7 @@ function pickAliasForMood(pool: StyledPhraseEntry[], mood: NameMood): string {
 }
 
 function generateCyberCallsign(): string {
+  const { CYBER_MODIFIERS, CYBER_CORES, CYBER_SERIAL_PREFIXES } = getNameGenRuntime();
   const mode = Math.random();
   if (mode < 0.72) {
     return `${randomPick(CYBER_MODIFIERS)}${randomPick(CYBER_CORES)}`;
@@ -847,6 +834,7 @@ function generateCyberCallsign(): string {
 }
 
 function generateFolkNickname(surnameText: string): string {
+  const { FOLK_NICKNAMES, FOLK_OCCUPATION_PREFIXES, FOLK_EPITHET_SUFFIXES } = getNameGenRuntime();
   const mode = Math.random();
   if (mode < 0.45) {
     return randomPick(FOLK_NICKNAMES);
@@ -953,8 +941,8 @@ function pickJapaneseName(
   existing: ExistingNameIndex,
   batchSurnames: Set<string>
 ): RawCandidate {
-  let gPool = JAPANESE_GIVEN.filter((item) => genderMatches(item.g ?? 'n', gender));
-  if (gPool.length === 0) gPool = JAPANESE_GIVEN;
+  let gPool = getNameGenRuntime().JAPANESE_GIVEN.filter((item) => genderMatches(item.g ?? 'n', gender));
+  if (gPool.length === 0) gPool = getNameGenRuntime().JAPANESE_GIVEN;
   const gWeights = gPool.map((item) => foreignTierWeight(item.tier, obs));
   const given = weightedPick(gPool, gWeights);
 
@@ -973,19 +961,19 @@ function pickJapaneseName(
 
   let surname: JapaneseNameEntry;
   if (trimmedFixed) {
-    surname = JAPANESE_SURNAMES.find((s) => s.zh === trimmedFixed) ?? {
+    surname = getNameGenRuntime().JAPANESE_SURNAMES.find((s) => s.zh === trimmedFixed) ?? {
       zh: trimmedFixed,
       romaji: '',
       tier: 1,
     };
   } else {
-    const sWeights = JAPANESE_SURNAMES.map((item) => {
+    const sWeights = getNameGenRuntime().JAPANESE_SURNAMES.map((item) => {
       let w = foreignTierWeight(item.tier, obs);
       if (existing.usedSurnames.has(item.zh)) w *= 0.25;
       if (batchSurnames.has(item.zh)) w *= 0.08;
       return w;
     });
-    surname = weightedPick(JAPANESE_SURNAMES, sWeights);
+    surname = weightedPick(getNameGenRuntime().JAPANESE_SURNAMES, sWeights);
   }
 
   const fullZh = `${surname.zh}${given.zh}`;
@@ -1057,14 +1045,14 @@ function generateChineseGivenChars(
     otherChar: string | null,
     isTail: boolean
   ): ChineseCharEntry | null => {
-    const otherMeta = otherChar ? CHAR_ENTRY_MAP.get(otherChar) : undefined;
+    const otherMeta = otherChar ? getNameGenRuntime().CHAR_ENTRY_MAP.get(otherChar) : undefined;
     const otherIsAi = Boolean(otherMeta?.aiCliche);
     const otherIsTrendy = otherMeta?.layer === 'trendy';
 
     const candidates: ChineseCharEntry[] = [];
     const weights: number[] = [];
 
-    const genreExcluded = GENRE_EXCLUDED_GIVEN_CHARS[genreTag];
+    const genreExcluded = getNameGenRuntime().GENRE_EXCLUDED_GIVEN_CHARS[genreTag];
     for (const c of activePool) {
       if (otherChar && c.char === otherChar) continue;
       if (c.pos !== 'b' && c.pos !== pos) continue;
@@ -1167,8 +1155,8 @@ function generateSingleByGenre(
   // ---- 西幻 / 欧式 ----
   if (genre === 'western') {
     return pickForeignName(
-      WESTERN_SURNAMES,
-      WESTERN_GIVEN,
+      getNameGenRuntime().WESTERN_SURNAMES,
+      getNameGenRuntime().WESTERN_GIVEN,
       gender,
       obs,
       lengthMode,
@@ -1183,8 +1171,8 @@ function generateSingleByGenre(
   // ---- 克苏鲁 / 维多利亚 ----
   if (genre === 'cthulhu') {
     return pickForeignName(
-      CTHULHU_SURNAMES,
-      CTHULHU_GIVEN,
+      getNameGenRuntime().CTHULHU_SURNAMES,
+      getNameGenRuntime().CTHULHU_GIVEN,
       gender,
       obs,
       lengthMode,
@@ -1193,7 +1181,7 @@ function generateSingleByGenre(
       'cthulhu',
       existing,
       batchSurnames,
-      CTHULHU_TITLES,
+      getNameGenRuntime().CTHULHU_TITLES,
       mood
     );
   }
@@ -1217,8 +1205,9 @@ function generateSingleByGenre(
     const sText =
       trimmedFixed ||
       randomPick(
-        CYBER_SURNAMES.filter((s) => !batchSurnames.has(s) || Math.random() < 0.25)
+        getNameGenRuntime().CYBER_SURNAMES.filter((s) => !batchSurnames.has(s) || Math.random() < 0.25)
       );
+    const { CYBER_GIVEN_M, CYBER_GIVEN_F } = getNameGenRuntime();
     const givenPool =
       gender === 'male'
         ? CYBER_GIVEN_M
@@ -1277,14 +1266,20 @@ function generateSingleByGenre(
 
     if (!trimmedFixed && !lockedChar && lengthMode !== 'full' && Math.random() < 0.62) {
       // 优先从手工打磨的短名池抽取
-      const matched = PSEUDO_EAST_CURATED.filter((item) => {
+      const matched = getNameGenRuntime().PSEUDO_EAST_CURATED.filter((item) => {
         if (!genderMatches(item.g, gender)) return false;
         if (mood !== 'any' && item.mood !== mood) return Math.random() < 0.25;
         return true;
       });
-      const picked = randomPick(matched.length > 0 ? matched : PSEUDO_EAST_CURATED);
+      const picked = randomPick(matched.length > 0 ? matched : getNameGenRuntime().PSEUDO_EAST_CURATED);
       name = picked.text;
     } else {
+      const {
+        PSEUDO_EAST_PREFIX_F,
+        PSEUDO_EAST_PREFIX_M,
+        PSEUDO_EAST_SUFFIX_F,
+        PSEUDO_EAST_SUFFIX_M,
+      } = getNameGenRuntime();
       const pPool =
         gender === 'female'
           ? PSEUDO_EAST_PREFIX_F
@@ -1318,7 +1313,7 @@ function generateSingleByGenre(
         surnameOut = trimmedFixed;
         name = lengthMode === 'short' && !lockedChar ? `${trimmedFixed}${g1}` : `${trimmedFixed}${g1}${g2}`;
       } else if (lengthMode === 'full' || (Math.random() < 0.35 && lengthMode === 'auto')) {
-        surnameOut = randomPick(PSEUDO_EAST_SURNAMES.filter((s) => s !== g1 && s !== g2));
+        surnameOut = randomPick(getNameGenRuntime().PSEUDO_EAST_SURNAMES.filter((s) => s !== g1 && s !== g2));
         name = `${surnameOut}${g1}${g2}`;
       } else {
         name = `${g1}${g2}`;
@@ -1334,7 +1329,7 @@ function generateSingleByGenre(
 
     return {
       name,
-      alias: includeAlias ? randomPick(PSEUDO_EAST_ALIASES) : undefined,
+      alias: includeAlias ? randomPick(getNameGenRuntime().PSEUDO_EAST_ALIASES) : undefined,
       genre: 'pseudo_east',
       secondaryGenre,
       gender,
@@ -1356,6 +1351,7 @@ function generateSingleByGenre(
     const locked = fixedGivenChar.trim();
     let given = '';
     if (!locked && lengthMode !== 'short' && Math.random() < 0.58) {
+      const { FOLK_GIVEN_F, FOLK_GIVEN_M } = getNameGenRuntime();
       const pool =
         gender === 'female'
           ? FOLK_GIVEN_F
@@ -1419,6 +1415,7 @@ function generateSingleByGenre(
   let givenChars: string[] | null = null;
   // 现代长辈优先使用真实年代感双字组合；古风适度混入手工典雅名提升出处感
   if (!hasLockedGiven && gLen === 2 && genre === 'modern' && era === 'elder' && Math.random() < 0.68) {
+    const { MODERN_ELDER_GIVEN_F, MODERN_ELDER_GIVEN_M } = getNameGenRuntime();
     const pool =
       gender === 'female'
         ? MODERN_ELDER_GIVEN_F
@@ -1434,6 +1431,7 @@ function generateSingleByGenre(
     (mood === 'any' || mood === 'scholar' || mood === 'aloof') &&
     Math.random() < 0.38
   ) {
+    const { WUXIA_CURATED_GIVEN_F, WUXIA_CURATED_GIVEN_M } = getNameGenRuntime();
     const pool =
       gender === 'female'
         ? WUXIA_CURATED_GIVEN_F
@@ -1479,16 +1477,16 @@ function generateSingleByGenre(
 
   if (includeAlias) {
     if (genre === 'wuxia') {
-      alias = pickAliasForMood(WUXIA_COURTESY_NAMES, mood);
+      alias = pickAliasForMood(getNameGenRuntime().WUXIA_COURTESY_NAMES, mood);
     } else if (genre === 'republic') {
-      alias = pickAliasForMood(REPUBLIC_ALIASES, mood);
+      alias = pickAliasForMood(getNameGenRuntime().REPUBLIC_ALIASES, mood);
     } else if (options.genres.includes('cyber')) {
       // 现代 + 赛博融合时，别名优先使用赛博代号/编号，避免出现违和英文名
       alias = generateCyberCallsign();
     } else {
       // modern: 自然英文名或小名
       const hasEuro = options.genres.includes('western') || options.genres.includes('cthulhu');
-      const westernPool = WESTERN_GIVEN.filter((w) =>
+      const westernPool = getNameGenRuntime().WESTERN_GIVEN.filter((w) =>
         genderMatches(w.g ?? 'n', gender) && w.tier === 0
       );
       if (hasEuro && westernPool.length > 0) {
@@ -1535,7 +1533,7 @@ function generateSplicedCandidate(
 
   // 若 A 为外语或日系，B 为中文/异域/赛博等，按各自惯例优雅拼接
   if (primary === 'western' || primary === 'cthulhu') {
-    const sPool = primary === 'cthulhu' ? CTHULHU_SURNAMES : WESTERN_SURNAMES;
+    const sPool = primary === 'cthulhu' ? getNameGenRuntime().CTHULHU_SURNAMES : getNameGenRuntime().WESTERN_SURNAMES;
     const sText = fixedSurname.trim() || weightedPick(sPool, sPool.map((s) => foreignTierWeight(s.tier, obs))).zh;
     const fakeEntry: SurnameEntry = {
       text: sText,
@@ -1577,7 +1575,7 @@ function generateSplicedCandidate(
   if (primary === 'japanese') {
     const sEntry = fixedSurname.trim()
       ? { zh: fixedSurname.trim(), romaji: '', tier: 1 as const }
-      : weightedPick(JAPANESE_SURNAMES, JAPANESE_SURNAMES.map((s) => foreignTierWeight(s.tier, obs)));
+      : weightedPick(getNameGenRuntime().JAPANESE_SURNAMES, getNameGenRuntime().JAPANESE_SURNAMES.map((s) => foreignTierWeight(s.tier, obs)));
     const fakeEntry: SurnameEntry = {
       text: sEntry.zh,
       pinyin: [],
@@ -1628,13 +1626,13 @@ function generateSplicedCandidate(
   );
 
   if (secondary === 'western' || secondary === 'cthulhu') {
-    const gPool = (secondary === 'cthulhu' ? CTHULHU_GIVEN : WESTERN_GIVEN).filter((g) =>
+    const gPool = (secondary === 'cthulhu' ? getNameGenRuntime().CTHULHU_GIVEN : getNameGenRuntime().WESTERN_GIVEN).filter((g) =>
       genderMatches(g.g ?? 'n', gender)
     );
     const given = weightedPick(gPool, gPool.map((g) => foreignTierWeight(g.tier, obs)));
     const alias =
       includeAlias && secondary === 'cthulhu'
-        ? pickAliasForMood(CTHULHU_TITLES, mood)
+        ? pickAliasForMood(getNameGenRuntime().CTHULHU_TITLES, mood)
         : includeAlias
           ? given.en
           : undefined;
@@ -1652,7 +1650,7 @@ function generateSplicedCandidate(
   }
 
   if (secondary === 'japanese') {
-    const gPool = JAPANESE_GIVEN.filter((g) => genderMatches(g.g ?? 'n', gender));
+    const gPool = getNameGenRuntime().JAPANESE_GIVEN.filter((g) => genderMatches(g.g ?? 'n', gender));
     const given = weightedPick(gPool, gPool.map((g) => foreignTierWeight(g.tier, obs)));
     return {
       name: `${surnameEntry.text}${given.zh}`,
@@ -2055,6 +2053,7 @@ export function extractSurnameForSibling(fullName: string): string {
   // 仅包含汉字时：先检查中文复姓，再检查日式多字姓氏，最后取首字
   if (/^[\u4e00-\u9fff]+$/.test(clean)) {
     if (clean.length >= 3) {
+      const { COMPOUND_SURNAME_LIST, JAPANESE_SURNAME_LIST } = getNameGenRuntime();
       for (const cs of COMPOUND_SURNAME_LIST) {
         if (clean.startsWith(cs.text)) return cs.text;
       }

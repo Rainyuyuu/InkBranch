@@ -8,7 +8,8 @@
     "build:obsidian": "npm run build:web && node scripts/build-obsidian.mjs",
     "check:obsidian": "node scripts/check-obsidian-release.mjs",
     "build": "npm run build:obsidian",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "bench": "node scripts/bench-million-word.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
