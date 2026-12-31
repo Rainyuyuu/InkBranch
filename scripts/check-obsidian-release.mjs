@@ -284,6 +284,13 @@ if (!fs.existsSync(builtMainPath) || !fs.existsSync(builtCssPath) || !fs.existsS
     pass('main.js 零 eval() / new Function()');
   }
 
+  // Verify trailing /* nosourcemap */ marker (no trailing newline) so Obsidian skips slow pre-eval sourcemap scanning
+  if (!builtMain.endsWith('/* nosourcemap */')) {
+    fail('main.js 缺少尾部 /* nosourcemap */ 标记（无尾部换行），可能导致本地安装时启动额外卡顿 ~1.4s');
+  } else {
+    pass('main.js 尾部已含 /* nosourcemap */ 标记（启动免 sourcemap 扫描）');
+  }
+
   // Verify zero innerHTML / eval in bundled obsidian plugin code
   const builtCss = fs.readFileSync(builtCssPath, 'utf8');
   if (/@layer\b/i.test(builtCss)) {

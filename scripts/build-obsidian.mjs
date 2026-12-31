@@ -289,6 +289,15 @@ async function run() {
     outfile: path.join(OUT_DIR, 'main.js'),
   });
 
+  // 追加 Obsidian 官方 /* nosourcemap */ 尾部标记（无尾部换行），避免加载器在每次启动时对 2MB+ 单行 main.js 执行耗时的 sourcemap 扫描/剥离
+  const mainJsPath = path.join(OUT_DIR, 'main.js');
+  const rawMainJs = fs.readFileSync(mainJsPath, 'utf8').trimEnd();
+  fs.writeFileSync(
+    mainJsPath,
+    rawMainJs.endsWith('/* nosourcemap */') ? rawMainJs : `${rawMainJs}\n\n/* nosourcemap */`,
+    'utf8'
+  );
+
   // 2. 读取最新 Vite 编译出的 CSS 并生成作用域隔离后的 styles.css
   const assetsDir = path.join(ROOT, 'dist', 'assets');
   if (!fs.existsSync(assetsDir)) {
