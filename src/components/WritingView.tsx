@@ -6,37 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  Activity,
-  AlertTriangle,
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  ExternalLink,
-  Eye,
-  Feather,
-  GitBranch,
-  GitFork,
-  LayoutList,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PenLine,
-  PencilLine,
-  Plus,
-  Save,
-  Search,
-  Sparkles,
-  Trash2,
-  Users,
-  X,
-} from 'lucide-react';
+import {  Feather,  Plus,} from 'lucide-react';
 import {
   buildInitialChapterFrontmatter,
   joinFrontmatter,
@@ -51,34 +21,25 @@ import {
   registerBeforeUnloadFlush,
   resolveChapterGitRepoDir,
 } from '../lib/hostBridge';
-import { makeId } from '../lib/id';
-import type { ManuscriptRepoSnapshot } from '../lib/manuscriptMiniGit';
 import {
   scanManuscriptEntities,
   type ManuscriptEntityScanResult,
 } from '../lib/manuscriptScanner';
 import {
-  searchPriorMentions,
-  type PriorMentionChapterResult,
-} from '../lib/priorMentionSearch';
-import {
   analyzeManuscriptWords,
   countManuscriptWords,
-  formatChapterOutlineForWriting,
-  resolveChapterActId,
   type ManuscriptWordStats,
 } from '../lib/storyAnalytics';
-import { formatBranchDisplayName } from '../lib/storyConstants';
 import {
-  joinVaultPath,
   normalizeVaultPath,
-  sanitizeFolderSegment,
 } from '../lib/vaultMiniGit';
 import { getObsidianHost } from '../lib/hostBridge';
+import { makeId } from '../lib/id';
+import type { ManuscriptRepoSnapshot } from '../lib/manuscriptMiniGit';
+import { formatBranchDisplayName } from '../lib/storyConstants';
+import { sanitizeFolderSegment } from '../lib/vaultMiniGit';
 import {
-  findAllMatches,
   formatForWebNovelCopy,
-  replaceAllMatches,
   type WebNovelCopyStyle,
 } from '../lib/webnovelFormat';
 import {
@@ -105,19 +66,7 @@ import {
   type TypingSpeedTracker,
   type WritingChangeSource,
 } from '../lib/writingMetrics';
-import { useInspirations } from '../store/InspirationContext';
 import { useNovelCore } from '../store/NovelContext';
-import {
-  createCharacterEntity,
-  createForeshadowingEntity,
-  createPlotCardEntity,
-  createWorldEntryEntity,
-  mutateAddCharacter,
-  mutateAddForeshadowing,
-  mutateAddPlotCard,
-  mutateAddSceneToChapter,
-  mutateAddWorldEntry,
-} from '../store/novelMutations';
 import { useWorkbenchUI } from '../store/WorkbenchUIContext';
 import {
   clampWritingSidebarRatio,
@@ -126,7 +75,7 @@ import {
   WRITING_SIDEBAR_RATIO_MAX,
   WRITING_SIDEBAR_RATIO_MIN,
 } from '../store/SettingsContext';
-import type { Chapter, Character, PlotCard, RepoSnapshot } from '../types/novel';
+import type { Chapter, Character, RepoSnapshot } from '../types/novel';
 
 const LazyChaptersView = React.lazy(() =>
   import('./ChaptersView').then((m) => ({ default: m.ChaptersView }))
@@ -137,10 +86,8 @@ import {
   type ManuscriptEditorHandle,
 } from './writing/ManuscriptEditorSurface';
 import { SensitiveWordsModal } from './writing/SensitiveWordsModal';
-import { WebNovelCopyPopover } from './writing/WebNovelCopyPopover';
 import {
   ManuscriptDiffMergeModal,
-  type ManuscriptModalMode,
 } from './writing/ManuscriptDiffMergeModal';
 import { ManuscriptGitDrawer } from './writing/ManuscriptGitDrawer';
 import { ManuscriptReadingPreview } from './writing/ManuscriptReadingPreview';
@@ -149,188 +96,37 @@ import type { ChapterManuscriptStat } from './writing/WritingChapterSidebar';
 import { WritingFindReplaceBar } from './writing/WritingFindReplaceBar';
 import { WritingPrompterPanel } from './writing/WritingPrompterPanel';
 import { WritingStatusBar } from './writing/WritingStatusBar';
-import { WritingTypographyPopover } from './writing/WritingTypographyPopover';
 
-type SaveIndicatorState = 'saved' | 'saving' | 'unsaved' | 'conflict' | 'error';
+import { WritingBanners } from './writing/WritingBanners';
+import { WritingStateCaptureModal } from './writing/WritingStateCaptureModal';
+import { WritingToolbar } from './writing/WritingToolbar';
+import { useChapterManuscriptGit } from './writing/useChapterManuscriptGit';
+import { useChapterManuscriptStats } from './writing/useChapterManuscriptStats';
+import { useWritingFindReplace } from './writing/useWritingFindReplace';
+import { useWritingQuickCapture } from './writing/useWritingQuickCapture';
+import {
+  buildRenamedChapterPath,
+  DEBOUNCE_SAVE_MS,
+  DEFAULT_CHAPTER_TARGET_WORDS,
+  EMPTY_SCAN_RESULT,
+  EMPTY_WORD_STATS,
+  ENTITY_SCAN_DEBOUNCE_MS,
+  formatConflictStamp,
+  getBookTitle,
+  makeProjectKey,
+  MAX_DIRTY_WAIT_MS,
+  SPEED_TICK_INTERVAL_MS,
+  splitPathStem,
+  TODAY_PROGRESS_SAVE_DEBOUNCE_MS,
+  WEB_NOVEL_COPY_STYLE_OPTIONS,
+  WORD_STATS_THROTTLE_MS,
+  writeTextToClipboard,
+  type ConflictInfo,
+  type FlushOptions,
+  type LoadedDocState,
+  type SaveIndicatorState,
+} from './writing/writingViewShared';
 
-interface ConflictInfo {
-  diskContent: string;
-  diskMtime: number;
-}
-
-interface LoadedDocState {
-  chapterId: string;
-  projectKey: string;
-  bookTitle: string;
-  path: string;
-  gitRepoDir: string;
-  linkedNotePathBound: boolean;
-  frontmatter: string;
-  body: string;
-  syncedFullContent: string;
-  syncedMtime: number;
-  fileExistsOnDisk: boolean;
-  dirty: boolean;
-  conflict: ConflictInfo | null;
-  deletedExternally: boolean;
-}
-
-interface FlushOptions {
-  forceOverwrite?: boolean;
-  explicitManual?: boolean;
-  snapshotOverride?: LoadedDocState;
-}
-
-const DEBOUNCE_SAVE_MS = 1000;
-const MAX_DIRTY_WAIT_MS = 5000;
-const WORD_STATS_THROTTLE_MS = 120;
-const ENTITY_SCAN_DEBOUNCE_MS = 300;
-const TODAY_PROGRESS_SAVE_DEBOUNCE_MS = 1500;
-const SPEED_TICK_INTERVAL_MS = 5000;
-const DEFAULT_CHAPTER_TARGET_WORDS = 3000;
-const STAT_PRIORITY_NEIGHBORS = 20;
-const STAT_BATCH_SIZE = 30;
-const DROPDOWN_CHAPTER_PAGE_SIZE = 80;
-const EMPTY_WORD_STATS: ManuscriptWordStats = {
-  total: 0,
-  withoutPunctuation: 0,
-  cjk: 0,
-  punctuation: 0,
-  englishWords: 0,
-  numberGroups: 0,
-  nonWhitespaceChars: 0,
-};
-const EMPTY_SCAN_RESULT: ManuscriptEntityScanResult = {
-  characterIds: [],
-  worldIds: [],
-  characterHits: {},
-  worldHits: {},
-};
-
-const WEB_NOVEL_COPY_STYLE_OPTIONS: readonly {
-  value: WebNovelCopyStyle;
-  shortZh: string;
-  shortEn: string;
-  labelZh: string;
-  labelEn: string;
-  descZh: string;
-  descEn: string;
-}[] = [
-  {
-    value: 'indent-tight',
-    shortZh: '段首空两格',
-    shortEn: 'First-line indent',
-    labelZh: '段首空两格（起点/番茄）',
-    labelEn: 'First-line indent (Qidian/Fanqie)',
-    descZh: '段首全角空两格，段间紧凑无空行',
-    descEn: 'Two fullwidth spaces per paragraph, tight spacing',
-  },
-  {
-    value: 'blank-line',
-    shortZh: '段间空一行',
-    shortEn: 'Blank line',
-    labelZh: '段间空一行',
-    labelEn: 'Blank line between paragraphs',
-    descZh: '无首行缩进，段与段之间留一空行',
-    descEn: 'No indent, one blank line between paragraphs',
-  },
-  {
-    value: 'indent-blank',
-    shortZh: '空两格+空行',
-    shortEn: 'Indent + blank line',
-    labelZh: '空两格+空行',
-    labelEn: 'Indent + blank line',
-    descZh: '段首全角空两格，且段间留一空行',
-    descEn: 'Fullwidth indent plus one blank line',
-  },
-];
-
-async function writeTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy textarea copy fallback
-    }
-  }
-  if (typeof document !== 'undefined') {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', 'true');
-    ta.className = 'fixed -left-[9999px] -top-[9999px] opacity-0 pointer-events-none';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    try {
-      return document.execCommand('copy');
-    } catch {
-      return false;
-    } finally {
-      document.body.removeChild(ta);
-    }
-  }
-  return false;
-}
-
-function computeDropdownChapterWindow(
-  total: number,
-  activeIdx: number,
-  pageSize: number
-): { start: number; end: number } {
-  if (total <= pageSize) return { start: 0, end: total };
-  const safeIdx = activeIdx >= 0 && activeIdx < total ? activeIdx : 0;
-  if (safeIdx < pageSize) {
-    return { start: 0, end: pageSize };
-  }
-  const half = Math.floor(pageSize / 2);
-  let start = Math.max(0, safeIdx - half);
-  let end = Math.min(total, start + pageSize);
-  if (end - start < pageSize) {
-    start = Math.max(0, end - pageSize);
-  }
-  return { start, end };
-}
-
-function formatConflictStamp(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-}
-
-function splitPathStem(normPath: string): { stem: string; ext: string } {
-  const dotIdx = normPath.lastIndexOf('.');
-  const slashIdx = normPath.lastIndexOf('/');
-  if (dotIdx > slashIdx) {
-    return { stem: normPath.slice(0, dotIdx), ext: normPath.slice(dotIdx) };
-  }
-  return { stem: normPath, ext: '.md' };
-}
-
-function buildRenamedChapterPath(oldPath: string, newTitle: string): string {
-  const normOld = normalizeVaultPath(oldPath);
-  const slashIdx = normOld.lastIndexOf('/');
-  const parentDir = slashIdx >= 0 ? normOld.slice(0, slashIdx) : '';
-  const fileName = slashIdx >= 0 ? normOld.slice(slashIdx + 1) : normOld;
-  const { stem, ext } = splitPathStem(fileName);
-  const branchSuffixMatch = stem.match(/( \[[^[\]]+\])(?: \(\d+\))?$/);
-  const branchTag = branchSuffixMatch ? branchSuffixMatch[1] : '';
-  const safeTitle = sanitizeFolderSegment(newTitle.trim() || '未命名章节');
-  const nextFileName = `${safeTitle}${branchTag}${ext || '.md'}`;
-  return parentDir
-    ? joinVaultPath(parentDir, nextFileName)
-    : normalizeVaultPath(nextFileName);
-}
-
-function makeProjectKey(repo: RepoSnapshot | null): string {
-  if (!repo) return '';
-  return `${repo.projectPath ?? '__virtual__'}::${repo.currentBranch}`;
-}
-
-function getBookTitle(repo: RepoSnapshot | null): string {
-  if (!repo) return '未命名作品';
-  return repo.data.meta.title?.trim() || repo.projectName?.trim() || '未命名作品';
-}
 
 export const WritingView: React.FC = () => {
   const {
@@ -356,7 +152,6 @@ export const WritingView: React.FC = () => {
     focusViewItem,
   } = useWorkbenchUI();
   const { settings, updateSettings, locale, tr } = useSettings();
-  const { addInspiration } = useInspirations();
 
   const bridge = getManuscriptBridge();
   const bridgeRef = useRef(bridge);
@@ -459,9 +254,20 @@ export const WritingView: React.FC = () => {
   const maxWaitTimerRef = useRef<number | null>(null);
   const wordStatsTimerRef = useRef<number | null>(null);
   const pendingChangeSourceRef = useRef<WritingChangeSource>('typing');
-  const prevStatProjectKeyRef = useRef<string>('');
   const loadSeqRef = useRef(0);
   const selectSeqRef = useRef(0);
+
+  // Progressive batched stat for sidebar word counts
+  const { chapterStats, setChapterStats } = useChapterManuscriptStats({
+    repo,
+    chapters,
+    projectKey,
+    projectKeyRef,
+    activeChapterIdRef,
+    docRef,
+    bridge,
+    resolveChapterPath,
+  });
 
   // Session net words tracking per (projectKey::chapterId)
   const sessionBaselineRef = useRef<Map<string, number>>(new Map());
@@ -487,7 +293,6 @@ export const WritingView: React.FC = () => {
   const [conflictState, setConflictState] = useState<ConflictInfo | null>(null);
   const [deletedExternally, setDeletedExternally] = useState(false);
   const [activePathDisplay, setActivePathDisplay] = useState('');
-  const [chapterStats, setChapterStats] = useState<Record<string, ChapterManuscriptStat>>({});
   const [sessionNetWords, setSessionNetWords] = useState(0);
   const [todayNetWords, setTodayNetWords] = useState<number>(
     () => initialTodayProgress.netWords
@@ -555,25 +360,10 @@ export const WritingView: React.FC = () => {
   }, []);
   const [aaMenuOpen, setAaMenuOpen] = useState(false);
   const [chapterDropdownOpen, setChapterDropdownOpen] = useState(false);
-  const [dropdownActFilter, setDropdownActFilter] = useState<'all' | 'unassigned' | string>(
-    'all'
-  );
-  const [dropdownWindow, setDropdownWindow] = useState<{ start: number; end: number }>({
-    start: 0,
-    end: DROPDOWN_CHAPTER_PAGE_SIZE,
-  });
   const [titleDraft, setTitleDraft] = useState('');
   const titleInputCancelledRef = useRef(false);
   const renamingChaptersRef = useRef<Set<string>>(new Set());
 
-  // In-chapter Find & Replace state
-  const [findOpen, setFindOpen] = useState(false);
-  const [findShowReplace, setFindShowReplace] = useState(false);
-  const [findQuery, setFindQuery] = useState('');
-  const [replaceText, setReplaceText] = useState('');
-  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
-  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
-  const [findFocusTrigger, setFindFocusTrigger] = useState(0);
 
   const bodyRef = useRef(body);
   bodyRef.current = body;
@@ -588,13 +378,6 @@ export const WritingView: React.FC = () => {
   const [dismissedDraftImportIds, setDismissedDraftImportIds] = useState<Set<string>>(
     () => new Set()
   );
-
-  // Single-chapter Git version control state
-  const [gitSnapshot, setGitSnapshot] = useState<ManuscriptRepoSnapshot | null>(null);
-  const [gitLoading, setGitLoading] = useState(false);
-  const [gitBusy, setGitBusy] = useState(false);
-  const [gitDrawerOpen, setGitDrawerOpen] = useState(false);
-  const [gitModalMode, setGitModalMode] = useState<ManuscriptModalMode | null>(null);
 
   // Derived responsive flags (>= 900px docked resizable split defaulting to 50/50, < 900px floating drawer)
   const canDockLeft = containerWidth >= 900;
@@ -1201,6 +984,51 @@ export const WritingView: React.FC = () => {
   const flushNowRef = useRef(flushNow);
   flushNowRef.current = flushNow;
 
+  // Single-chapter Git version control state & handlers
+  const {
+    gitSnapshot,
+    setGitSnapshot,
+    gitLoading,
+    setGitLoading,
+    gitBusy,
+    gitDrawerOpen,
+    setGitDrawerOpen,
+    gitModalMode,
+    setGitModalMode,
+    effectiveGitSnapshot,
+    handleGitCommit,
+    handleGitCreateBranch,
+    handleGitCheckoutBranch,
+    handleGitDeleteBranch,
+    handleGitRenameBranch,
+    handleGitRestoreCommit,
+    handleGitCompareRef,
+    handleGitMergeBranch,
+    handleGitConfirmMerge,
+    handleReadGitRefContent,
+    handleGitInsertSnippet,
+  } = useChapterManuscriptGit({
+    chapterGitRepoDir,
+    body,
+    docRef,
+    manuscriptGitRef,
+    editorRef,
+    sessionBaselineRef,
+    sessionCurrentRef,
+    pendingChangeSourceRef,
+    clearSaveTimers,
+    clearWordStatsTimer,
+    flushNow,
+    setBody,
+    setWordStats,
+    setConflictState,
+    setDeletedExternally,
+    setChapterStats,
+    recomputeSessionNetWords,
+    recordTypingForDoc,
+    notify,
+    tr,
+  });
   const scheduleAutoSave = useCallback(() => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
@@ -1449,127 +1277,6 @@ export const WritingView: React.FC = () => {
     };
   }, [clearSaveTimers, clearWordStatsTimer, flushTodayProgressNow]);
 
-  // Batch stat all chapters for sidebar word counts (never persisted into NovelData)
-  const chapterPathPairs = useMemo(() => {
-    if (!repo) return [];
-    return chapters.map((ch) => ({
-      id: ch.id,
-      path: resolveChapterPath(ch, repo),
-    }));
-  }, [chapters, repo, resolveChapterPath]);
-
-  const chapterPathPairsRef = useRef(chapterPathPairs);
-  chapterPathPairsRef.current = chapterPathPairs;
-
-  const chapterPathsSig = useMemo(
-    () => `${projectKey}::${chapterPathPairs.map((p) => `${p.id}=${p.path}`).join('|')}`,
-    [chapterPathPairs, projectKey]
-  );
-
-  // Only re-run when chapterPathsSig or bridge changes (never on unrelated outline / beat edits).
-  // Cold start prioritizes active chapter + 20 neighbors, then progressively stats remaining chapters in batches of 30.
-  useEffect(() => {
-    const pairs = chapterPathPairsRef.current;
-    const runProjectKey = projectKeyRef.current;
-
-    if (pairs.length === 0) {
-      prevStatProjectKeyRef.current = runProjectKey;
-      setChapterStats({});
-      return;
-    }
-
-    if (prevStatProjectKeyRef.current !== runProjectKey) {
-      prevStatProjectKeyRef.current = runProjectKey;
-      setChapterStats({});
-    } else {
-      const validIds = new Set(pairs.map((p) => p.id));
-      setChapterStats((prev) => {
-        let pruned = false;
-        const next: Record<string, ChapterManuscriptStat> = {};
-        for (const key of Object.keys(prev)) {
-          if (validIds.has(key)) next[key] = prev[key];
-          else pruned = true;
-        }
-        return pruned ? next : prev;
-      });
-    }
-
-    let cancelled = false;
-    const pendingTimers: number[] = [];
-
-    const curActiveId = activeChapterIdRef.current;
-    const activeIdx = curActiveId ? pairs.findIndex((p) => p.id === curActiveId) : 0;
-    const centerIdx = activeIdx >= 0 ? activeIdx : 0;
-    const halfWindow = Math.floor(STAT_PRIORITY_NEIGHBORS / 2);
-    let prioStart = Math.max(0, centerIdx - halfWindow);
-    const prioEnd = Math.min(pairs.length, prioStart + STAT_PRIORITY_NEIGHBORS + 1);
-    if (prioEnd - prioStart < STAT_PRIORITY_NEIGHBORS + 1) {
-      prioStart = Math.max(0, prioEnd - (STAT_PRIORITY_NEIGHBORS + 1));
-    }
-
-    const priorityPairs = pairs.slice(prioStart, prioEnd);
-    const remainingPairs = [...pairs.slice(0, prioStart), ...pairs.slice(prioEnd)];
-
-    const statAndMergeBatch = async (batch: typeof pairs) => {
-      if (cancelled || batch.length === 0 || projectKeyRef.current !== runProjectKey) return;
-      const uniquePaths = Array.from(new Set(batch.map((p) => p.path).filter(Boolean)));
-      if (uniquePaths.length === 0) return;
-
-      const statsByPath = await bridge.statManuscripts(uniquePaths);
-      if (cancelled || projectKeyRef.current !== runProjectKey) return;
-
-      setChapterStats((prev) => {
-        const next: Record<string, ChapterManuscriptStat> = { ...prev };
-        const curDoc = docRef.current;
-        for (const pair of batch) {
-          const diskStat = statsByPath[pair.path] ?? {
-            exists: false,
-            mtime: 0,
-            wordCount: 0,
-          };
-          if (
-            curDoc &&
-            curDoc.projectKey === runProjectKey &&
-            curDoc.chapterId === pair.id &&
-            curDoc.dirty
-          ) {
-            next[pair.id] = {
-              exists: diskStat.exists || prev[pair.id]?.exists || false,
-              mtime: diskStat.mtime || prev[pair.id]?.mtime || 0,
-              wordCount: prev[pair.id]?.wordCount ?? diskStat.wordCount,
-            };
-          } else {
-            next[pair.id] = diskStat;
-          }
-        }
-        return next;
-      });
-    };
-
-    void (async () => {
-      try {
-        await statAndMergeBatch(priorityPairs);
-        for (let offset = 0; offset < remainingPairs.length; offset += STAT_BATCH_SIZE) {
-          if (cancelled || projectKeyRef.current !== runProjectKey) return;
-          await new Promise<void>((resolve) => {
-            const timer = window.setTimeout(resolve, 0);
-            pendingTimers.push(timer);
-          });
-          if (cancelled || projectKeyRef.current !== runProjectKey) return;
-          await statAndMergeBatch(remainingPairs.slice(offset, offset + STAT_BATCH_SIZE));
-        }
-      } catch {
-        // Ignore transient stat failures
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      for (const timer of pendingTimers) {
-        window.clearTimeout(timer);
-      }
-    };
-  }, [chapterPathsSig, bridge]);
 
   // Subscribe to external Vault file events (modify / rename / delete)
   useEffect(() => {
@@ -1854,180 +1561,6 @@ export const WritingView: React.FC = () => {
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [copyMenuOpen, aaMenuOpen, chapterDropdownOpen]);
 
-  // Scoped Esc handling coordinated after App.tsx modal stack (so modals close before popovers / drawers / preview / zen mode)
-  useEffect(() => {
-    const onViewEscape = (ev: Event) => {
-      if (gitModalMode) {
-        ev.preventDefault();
-        setGitModalMode(null);
-      } else if (gitDrawerOpen) {
-        ev.preventDefault();
-        setGitDrawerOpen(false);
-      } else if (speedDashboardOpen) {
-        ev.preventDefault();
-        setSpeedDashboardOpen(false);
-      } else if (copyMenuOpen) {
-        ev.preventDefault();
-        setCopyMenuOpen(false);
-      } else if (aaMenuOpen) {
-        ev.preventDefault();
-        setAaMenuOpen(false);
-      } else if (findOpen) {
-        ev.preventDefault();
-        setFindOpen(false);
-      } else if (chapterDropdownOpen) {
-        ev.preventDefault();
-        setChapterDropdownOpen(false);
-      } else if (leftDrawerOpen) {
-        ev.preventDefault();
-        setLeftDrawerOpen(false);
-      } else if (surfaceMode === 'preview') {
-        ev.preventDefault();
-        handleChangeSurfaceMode('edit');
-      } else if (zenMode) {
-        ev.preventDefault();
-        setZenMode(false);
-      }
-    };
-    window.addEventListener('inkbranch:view-escape', onViewEscape);
-    return () => window.removeEventListener('inkbranch:view-escape', onViewEscape);
-  }, [
-    gitModalMode,
-    gitDrawerOpen,
-    speedDashboardOpen,
-    copyMenuOpen,
-    aaMenuOpen,
-    findOpen,
-    chapterDropdownOpen,
-    leftDrawerOpen,
-    surfaceMode,
-    handleChangeSurfaceMode,
-    zenMode,
-  ]);
-
-  // Scoped Ctrl+F / Ctrl+H for in-chapter Find & Replace (strictly respects Obsidian active view & modals)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod || e.altKey || e.shiftKey) return;
-      const key = e.key.toLowerCase();
-      if (key !== 'f' && key !== 'h') return;
-
-      if (isRunningInObsidian() && !isObsidianViewActive()) return;
-      if (document.querySelector('.modal-container, .prompt')) return;
-
-      const targetNode = e.target as Node | null;
-      const writingEl = containerRef.current;
-      const targetInWriting = Boolean(
-        writingEl && targetNode && writingEl.contains(targetNode)
-      );
-      if (!targetInWriting) {
-        const isBodyOrDoc =
-          !targetNode ||
-          targetNode === document.body ||
-          targetNode === document.documentElement;
-        if (!isBodyOrDoc) return;
-      }
-
-      e.preventDefault();
-      e.stopPropagation();
-      handleChangeSurfaceMode('edit');
-      setFindOpen(true);
-      if (key === 'h') {
-        setFindShowReplace(true);
-      }
-      setFindFocusTrigger((n) => n + 1);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleChangeSurfaceMode]);
-
-  // Act filter data for the undocked chapter switcher dropdown
-  const sortedActs = useMemo(
-    () => [...(data?.acts ?? [])].sort((a, b) => a.order - b.order),
-    [data?.acts]
-  );
-
-  const chapterIndexMap = useMemo(() => {
-    const map = new Map<string, number>();
-    chapters.forEach((ch, idx) => {
-      map.set(ch.id, idx);
-    });
-    return map;
-  }, [chapters]);
-
-  const chapterActIdMap = useMemo(() => {
-    const map = new Map<string, string | null>();
-    if (!data) return map;
-    for (const ch of chapters) {
-      map.set(ch.id, resolveChapterActId(ch, data));
-    }
-    return map;
-  }, [chapters, data]);
-
-  const { actChapterCounts, unassignedChapterCount } = useMemo(() => {
-    const counts = new Map<string, number>();
-    let unassigned = 0;
-    for (const ch of chapters) {
-      const resolved = chapterActIdMap.get(ch.id) ?? null;
-      if (resolved) {
-        counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
-      } else {
-        unassigned += 1;
-      }
-    }
-    return { actChapterCounts: counts, unassignedChapterCount: unassigned };
-  }, [chapterActIdMap, chapters]);
-
-  const effectiveDropdownActFilter = useMemo(() => {
-    if (dropdownActFilter === 'all' || dropdownActFilter === 'unassigned') {
-      return dropdownActFilter;
-    }
-    return sortedActs.some((a) => a.id === dropdownActFilter)
-      ? dropdownActFilter
-      : 'all';
-  }, [dropdownActFilter, sortedActs]);
-
-  const filteredDropdownChapters = useMemo(() => {
-    if (effectiveDropdownActFilter === 'all') return chapters;
-    if (effectiveDropdownActFilter === 'unassigned') {
-      return chapters.filter((ch) => (chapterActIdMap.get(ch.id) ?? null) === null);
-    }
-    return chapters.filter(
-      (ch) => chapterActIdMap.get(ch.id) === effectiveDropdownActFilter
-    );
-  }, [chapterActIdMap, chapters, effectiveDropdownActFilter]);
-
-  const filteredActiveDropdownIdx = useMemo(
-    () =>
-      activeChapterId
-        ? filteredDropdownChapters.findIndex((c) => c.id === activeChapterId)
-        : -1,
-    [activeChapterId, filteredDropdownChapters]
-  );
-
-  // Reset act filter when switching project/branch
-  useEffect(() => {
-    setDropdownActFilter('all');
-  }, [projectKey]);
-
-  // Reset undocked chapter dropdown progressive window whenever opened or act filter changes
-  useEffect(() => {
-    if (!chapterDropdownOpen) return;
-    setDropdownWindow(
-      computeDropdownChapterWindow(
-        filteredDropdownChapters.length,
-        filteredActiveDropdownIdx,
-        DROPDOWN_CHAPTER_PAGE_SIZE
-      )
-    );
-  }, [
-    chapterDropdownOpen,
-    effectiveDropdownActFilter,
-    filteredActiveDropdownIdx,
-    filteredDropdownChapters.length,
-  ]);
 
   // Editor text change handler — 60fps hot path (no sync regex word count, no 600-key chapterStats clone)
   const handleBodyChange = useCallback(
@@ -2854,880 +2387,178 @@ export const WritingView: React.FC = () => {
     [handleBodyChange, notify, tr]
   );
 
-  // In-chapter Find & Replace matches and actions
-  const findMatches = useMemo(
-    () =>
-      findOpen && findQuery
-        ? findAllMatches(body, findQuery, findCaseSensitive)
-        : [],
-    [body, findCaseSensitive, findOpen, findQuery]
-  );
+  // In-chapter Find & Replace state, matches, and stable handlers
+  const {
+    findOpen,
+    setFindOpen,
+    setFindShowReplace,
+    findShowReplace,
+    findQuery,
+    setFindQuery,
+    replaceText,
+    setReplaceText,
+    findCaseSensitive,
+    findMatches,
+    safeActiveMatchIdx,
+    findFocusTrigger,
+    setFindFocusTrigger,
+    handleToggleFindBar,
+    handleFindNext,
+    handleFindPrev,
+    handleReplaceCurrent,
+    handleReplaceAll,
+    handleCloseFindBar,
+    handleToggleFindReplaceRow,
+    handleToggleFindCaseSensitive,
+  } = useWritingFindReplace({
+    body,
+    bodyRef,
+    editorRef,
+    handleChangeSurfaceMode,
+    handleBodyChange,
+    setCopyMenuOpen,
+    setAaMenuOpen,
+    setSpeedDashboardOpen,
+    notify,
+    tr,
+  });
 
-  const safeActiveMatchIdx =
-    findMatches.length > 0 ? Math.min(activeMatchIdx, findMatches.length - 1) : -1;
-
+  // Scoped Esc handling coordinated after App.tsx modal stack (so modals close before popovers / drawers / preview / zen mode)
   useEffect(() => {
-    if (!findOpen || !findQuery) {
-      setActiveMatchIdx(0);
-      return;
-    }
-    setActiveMatchIdx(0);
-    const matches = findAllMatches(bodyRef.current, findQuery, findCaseSensitive);
-    if (matches.length > 0) {
-      const first = matches[0];
-      requestAnimationFrame(() => {
-        editorRef.current?.selectRangeAndScroll(first.start, first.end);
-      });
-    }
-  }, [findOpen, findQuery, findCaseSensitive]);
-
-  const handleToggleFindBar = useCallback(() => {
-    if (findOpen) {
-      setFindOpen(false);
-    } else {
-      handleChangeSurfaceMode('edit');
-      setCopyMenuOpen(false);
-      setAaMenuOpen(false);
-      setSpeedDashboardOpen(false);
-      setFindOpen(true);
-      setFindFocusTrigger((n) => n + 1);
-    }
-  }, [findOpen, handleChangeSurfaceMode]);
-
-  const handleFindNext = useCallback(() => {
-    if (findMatches.length === 0) return;
-    const nextIdx =
-      safeActiveMatchIdx >= 0 ? (safeActiveMatchIdx + 1) % findMatches.length : 0;
-    const match = findMatches[nextIdx];
-    setActiveMatchIdx(nextIdx);
-    editorRef.current?.selectRangeAndScroll(match.start, match.end);
-  }, [findMatches, safeActiveMatchIdx]);
-
-  const handleFindPrev = useCallback(() => {
-    if (findMatches.length === 0) return;
-    const prevIdx =
-      safeActiveMatchIdx >= 0
-        ? (safeActiveMatchIdx - 1 + findMatches.length) % findMatches.length
-        : findMatches.length - 1;
-    const match = findMatches[prevIdx];
-    setActiveMatchIdx(prevIdx);
-    editorRef.current?.selectRangeAndScroll(match.start, match.end);
-  }, [findMatches, safeActiveMatchIdx]);
-
-  const handleReplaceCurrent = useCallback(() => {
-    if (findMatches.length === 0 || safeActiveMatchIdx < 0) return;
-    const current = findMatches[safeActiveMatchIdx];
-    const nextPreview =
-      body.slice(0, current.start) + replaceText + body.slice(current.end);
-    const nextMatches = findAllMatches(nextPreview, findQuery, findCaseSensitive);
-    const searchFrom = current.start + replaceText.length;
-    let nextIdx = nextMatches.findIndex((m) => m.start >= searchFrom);
-    if (nextIdx === -1) nextIdx = 0;
-
-    editorRef.current?.replaceRange(current.start, current.end, replaceText);
-    setActiveMatchIdx(nextIdx);
-    if (nextMatches[nextIdx]) {
-      const targetMatch = nextMatches[nextIdx];
-      requestAnimationFrame(() => {
-        editorRef.current?.selectRangeAndScroll(targetMatch.start, targetMatch.end);
-      });
-    }
-  }, [body, findCaseSensitive, findMatches, findQuery, replaceText, safeActiveMatchIdx]);
-
-  const handleReplaceAll = useCallback(() => {
-    if (!findQuery) return;
-    const { nextText, count } = replaceAllMatches(
-      body,
-      findQuery,
-      replaceText,
-      findCaseSensitive
-    );
-    if (count === 0) return;
-    handleBodyChange(nextText, { source: 'programmatic' });
-    setActiveMatchIdx(0);
-    notify(tr(`已替换 ${count} 处`, `Replaced ${count} matches`), 'success');
-  }, [body, findCaseSensitive, findQuery, handleBodyChange, notify, replaceText, tr]);
-
-  const handleCloseFindBar = useCallback(() => {
-    setFindOpen(false);
-  }, []);
-
-  const handleToggleFindReplaceRow = useCallback(() => {
-    setFindShowReplace((v) => !v);
-  }, []);
-
-  const handleToggleFindCaseSensitive = useCallback(() => {
-    setFindCaseSensitive((v) => !v);
-  }, []);
-
-  // Floating selection toolbar callbacks (stable refs for React.memo ManuscriptEditorSurface)
-  const handleSaveSelectionToInspiration = useCallback(
-    (selectedText: string) => {
-      if (!selectedText.trim()) return;
-      const currentRepo = repoRef.current;
-      const chapTitle =
-        activeChapter?.title?.trim() || tr('未命名章节', 'Untitled chapter');
-      addInspiration({
-        kind: 'inspiration',
-        title: `${chapTitle} · ${tr('片段', 'Excerpt')}`,
-        content: selectedText,
-        bookScope:
-          currentRepo?.data.meta.title?.trim() ||
-          currentRepo?.projectName?.trim() ||
-          '',
-        tags: [tr('正文摘录', 'Prose clip')],
-      });
-      notify(tr('已存入灵感库', 'Saved to Inspirations'), 'success');
-    },
-    [activeChapter?.title, addInspiration, notify, tr]
-  );
-
-  const handleCutSelectionToInspiration = useCallback(
-    (selectedText: string) => {
-      if (!selectedText.trim()) return;
-      const currentRepo = repoRef.current;
-      const chapTitle =
-        activeChapter?.title?.trim() || tr('未命名章节', 'Untitled chapter');
-      addInspiration({
-        kind: 'inspiration',
-        title: `${chapTitle} · ${tr('剪存片段', 'Cut excerpt')}`,
-        content: selectedText,
-        bookScope:
-          currentRepo?.data.meta.title?.trim() ||
-          currentRepo?.projectName?.trim() ||
-          '',
-        tags: [tr('正文废稿', 'Cut prose')],
-      });
-      notify(
-        tr(
-          '已剪存到灵感库（可随时 Ctrl+Z 撤销正文删除）',
-          'Cut to Inspirations (press Ctrl+Z anytime to undo deletion)'
-        ),
-        'success'
-      );
-    },
-    [activeChapter?.title, addInspiration, notify, tr]
-  );
-
-  const handleInspectMatchedEntity = useCallback(
-    (target: { kind: 'character' | 'world'; id: string }) => {
-      setInspector(target);
-    },
-    [setInspector]
-  );
-
-  // Zero-interruption silent capture & prior-mention search states
-  const [prevChapterTail, setPrevChapterTail] = useState<{
-    chapterId: string;
-    chapterTitle: string;
-    tailText: string;
-    hook?: string;
-  } | null>(null);
-  const [priorSearch, setPriorSearch] = useState<{
-    query: string;
-    loading: boolean;
-    results: PriorMentionChapterResult[];
-  } | null>(null);
-  const priorSearchSeqRef = useRef(0);
-  const chapterTextCacheRef = useRef<Map<string, { mtime: number; content: string }>>(new Map());
-
-  const handleQuickCaptureCharacter = useCallback(
-    (selectedText: string, contextSentence: string) => {
-      const name = selectedText.trim();
-      const curData = repoRef.current?.data;
-      if (!name || !curData) return;
-      const existing = curData.characters.find(
-        (c) => c.name.trim().toLowerCase() === name.toLowerCase()
-      );
-      if (existing) {
-        notify(
-          tr(`角色「${existing.name}」已存在`, `Character "${existing.name}" already exists`),
-          'info',
-          {
-            label: tr('查看档案', 'View'),
-            onClick: () => setInspector({ kind: 'character', id: existing.id }),
-          }
-        );
-        return;
-      }
-      const created = createCharacterEntity(curData, {
-        name,
-        role: tr('配角', 'Supporting'),
-        summary: contextSentence.trim(),
-        tags: [tr('待完善', 'Needs detail')],
-      });
-      updateNovel((d) => mutateAddCharacter(d, created));
-      notify(
-        tr(`已静默建角色草稿「${name}」`, `Draft character "${name}" saved`),
-        'success',
-        {
-          label: tr('补详情', 'Edit'),
-          onClick: () => setInspector({ kind: 'character', id: created.id }),
-        }
-      );
-    },
-    [notify, setInspector, tr, updateNovel]
-  );
-
-  const handleQuickCaptureWorld = useCallback(
-    (selectedText: string, contextSentence: string) => {
-      const title = selectedText.trim();
-      const curData = repoRef.current?.data;
-      if (!title || !curData) return;
-      const existing = curData.worldEntries.find(
-        (w) => w.title.trim().toLowerCase() === title.toLowerCase()
-      );
-      if (existing) {
-        notify(
-          tr(`设定「${existing.title}」已存在`, `Lore entry "${existing.title}" already exists`),
-          'info',
-          {
-            label: tr('查看词条', 'View'),
-            onClick: () => setInspector({ kind: 'world', id: existing.id }),
-          }
-        );
-        return;
-      }
-      const created = createWorldEntryEntity({
-        title,
-        category: tr('设定', 'Lore'),
-        summary: contextSentence.trim(),
-        tags: [tr('待完善', 'Needs detail')],
-      });
-      updateNovel((d) => mutateAddWorldEntry(d, created));
-      notify(
-        tr(`已静默存设定草稿「${title}」`, `Draft lore "${title}" saved`),
-        'success',
-        {
-          label: tr('补详情', 'Edit'),
-          onClick: () => setInspector({ kind: 'world', id: created.id }),
-        }
-      );
-    },
-    [notify, setInspector, tr, updateNovel]
-  );
-
-  const handleQuickCaptureForeshadowing = useCallback(
-    (selectedText: string, contextSentence: string) => {
-      const curData = repoRef.current?.data;
-      const chap = activeChapter;
-      if (!curData) return;
-      const cleaned = selectedText
-        .trim()
-        .replace(/^[“”"'「」『』《》【】]+/, '')
-        .replace(/[“”"'「」『』《》【】，。！？；：、,.!?;:]+$/, '')
-        .trim();
-      const titleBase = cleaned || selectedText.trim();
-      if (!titleBase) return;
-      const title = titleBase.length > 28 ? `${titleBase.slice(0, 28)}…` : titleBase;
-      const anchorSceneId = chap?.sceneIds?.[0];
-      const created = createForeshadowingEntity(curData, {
-        title,
-        summary: contextSentence.trim(),
-        status: 'open',
-        milestones: anchorSceneId
-          ? [
-              {
-                id: makeId('fm'),
-                sceneId: anchorSceneId,
-                kind: 'plant',
-                note: selectedText.trim().slice(0, 120),
-              },
-            ]
-          : [],
-      });
-      updateNovel((d) => mutateAddForeshadowing(d, created));
-      notify(
-        tr(`已静默挂入待回收伏笔「${title}」`, `Open clue "${title}" saved`),
-        'success',
-        {
-          label: tr('去伏笔页', 'Open Clues'),
-          onClick: () => {
-            focusViewItem('foreshadowing', created.id);
-            openScenesView('foreshadowing');
-          },
-        }
-      );
-    },
-    [activeChapter, focusViewItem, notify, openScenesView, tr, updateNovel]
-  );
-
-  // Quick 1-second state-change capture from prose selection bar
-  const [stateCaptureDraft, setStateCaptureDraft] = useState<{
-    targetKind: 'world' | 'character';
-    entityId: string;
-    category: string;
-    detail: string;
-    sceneId: string;
-  } | null>(null);
-
-  const handleQuickCaptureStateChange = useCallback(
-    (selectedText: string, contextSentence: string) => {
-      const curData = repoRef.current?.data;
-      const chap = activeChapter;
-      if (!curData || !chap) return;
-
-      const selScan = scanManuscriptEntities(selectedText, curData);
-      const ctxScan = scanManuscriptEntities(contextSentence, curData);
-
-      let targetKind: 'world' | 'character' = 'world';
-      let entityId = '';
-
-      if (selScan.worldIds.length > 0) {
-        targetKind = 'world';
-        entityId = selScan.worldIds[0];
-      } else if (selScan.characterIds.length > 0) {
-        targetKind = 'character';
-        entityId = selScan.characterIds[0];
-      } else if (ctxScan.worldIds.length > 0) {
-        targetKind = 'world';
-        entityId = ctxScan.worldIds[0];
-      } else if (ctxScan.characterIds.length > 0) {
-        targetKind = 'character';
-        entityId = ctxScan.characterIds[0];
-      } else {
-        const chapFirstWorld = chap.sceneIds
-          .map((sid) => curData.plotCards.find((p) => p.id === sid))
-          .flatMap((p) => p?.worldIds ?? [])
-          .find((wid) => curData.worldEntries.some((w) => w.id === wid));
-        if (chapFirstWorld) {
-          targetKind = 'world';
-          entityId = chapFirstWorld;
-        } else if (curData.worldEntries.length > 0) {
-          targetKind = 'world';
-          entityId = curData.worldEntries[0].id;
-        } else if (curData.characters.length > 0) {
-          targetKind = 'character';
-          entityId = curData.characters[0].id;
-        }
-      }
-
-      const defaultSceneId =
-        chap.sceneIds.length > 0
-          ? chap.sceneIds[chap.sceneIds.length - 1]
-          : '';
-
-      setStateCaptureDraft({
-        targetKind,
-        entityId,
-        category: tr('状态', 'Status'),
-        detail: selectedText.trim(),
-        sceneId: defaultSceneId,
-      });
-    },
-    [activeChapter, tr]
-  );
-
-  const closeStateCaptureDraft = useCallback(() => {
-    setStateCaptureDraft(null);
-    requestAnimationFrame(() => editorRef.current?.focus());
-  }, []);
-
-  const commitStateCaptureDraft = useCallback(
-    (createSceneIfMissing = false) => {
-      const draft = stateCaptureDraft;
-      const curData = repoRef.current?.data;
-      const chap = activeChapter;
-      if (!draft || !curData || !chap) return;
-      const detail = draft.detail.trim();
-      if (!detail || !draft.entityId) return;
-
-      let targetSceneId = draft.sceneId;
-      if (!targetSceneId) {
-        if (!createSceneIfMissing) return;
-        const createdPlot = createPlotCardEntity(curData, {
-          title: chap.title.trim() || tr('本章情节', 'Chapter plot'),
-          actId: chap.actId ?? '',
-        });
-        targetSceneId = createdPlot.id;
-        updateNovel((d) =>
-          mutateAddSceneToChapter(
-            mutateAddPlotCard(d, createdPlot),
-            createdPlot.id,
-            chap.id
-          )
-        );
-      }
-
-      const cat = draft.category.trim() || tr('状态', 'Status');
-      if (draft.targetKind === 'world') {
-        addSceneWorldStateChange(targetSceneId, draft.entityId, cat, detail);
-        const w = curData.worldEntries.find((e) => e.id === draft.entityId);
-        notify(
-          tr(
-            `已记设定变动：「${w?.title || '设定'} · ${cat}」`,
-            `Lore change saved: "${w?.title || 'Lore'} · ${cat}"`
-          ),
-          'success',
-          {
-            label: tr('查看情节', 'Open plot'),
-            onClick: () => setInspector({ kind: 'plot', id: targetSceneId }),
-          }
-        );
-      } else {
-        addSceneStateChange(targetSceneId, draft.entityId, cat, detail);
-        const ch = curData.characters.find((c) => c.id === draft.entityId);
-        notify(
-          tr(
-            `已记角色变动：「${ch?.name || '角色'} · ${cat}」`,
-            `Cast change saved: "${ch?.name || 'Cast'} · ${cat}"`
-          ),
-          'success',
-          {
-            label: tr('查看情节', 'Open plot'),
-            onClick: () => setInspector({ kind: 'plot', id: targetSceneId }),
-          }
-        );
-      }
-
-      setStateCaptureDraft(null);
-      requestAnimationFrame(() => editorRef.current?.focus());
-    },
-    [
-      activeChapter,
-      addSceneStateChange,
-      addSceneWorldStateChange,
-      notify,
-      setInspector,
-      stateCaptureDraft,
-      tr,
-      updateNovel,
-    ]
-  );
-
-  const handleSearchPriorMentions = useCallback(
-    (rawTerm: string) => {
-      const term = rawTerm.trim();
-      if (!term) return;
-      const currentRepo = repoRef.current;
-      if (!currentRepo || !activeChapter) return;
-      if (canDockLeft) {
-        updateSettings({ writingPrompterOpen: true });
-      } else {
-        setLeftDrawerOpen(true);
-      }
-      const seq = (priorSearchSeqRef.current += 1);
-      setPriorSearch({ query: term, loading: true, results: [] });
-
-      const otherChapters = [...(currentRepo.data.chapters ?? [])]
-        .filter((c) => c.id !== activeChapter.id)
-        .sort((a, b) => a.order - b.order);
-      const curOrder = activeChapter.order;
-
-      void (async () => {
-        const loaded: Array<{ id: string; title: string; order: number; content: string }> = [];
-        for (const ch of otherChapters) {
-          let content = '';
-          try {
-            const path = resolveChapterPath(ch, currentRepo);
-            if (path) {
-              const snap = await bridgeRef.current.readManuscript(path);
-              if (snap.exists && snap.content) {
-                content = snap.content;
-                chapterTextCacheRef.current.set(ch.id, { mtime: snap.mtime, content });
-              }
-            }
-          } catch {
-            const cached = chapterTextCacheRef.current.get(ch.id);
-            if (cached) content = cached.content;
-          }
-          if (!content.trim() && ch.draft?.trim()) {
-            content = ch.draft;
-          }
-          loaded.push({ id: ch.id, title: ch.title, order: ch.order, content });
-        }
-        if (priorSearchSeqRef.current !== seq) return;
-        const results = searchPriorMentions(term, loaded, curOrder);
-        setPriorSearch({ query: term, loading: false, results });
-      })();
-    },
-    [activeChapter, canDockLeft, resolveChapterPath, updateSettings]
-  );
-
-  const handleClearPriorSearch = useCallback(() => {
-    priorSearchSeqRef.current += 1;
-    setPriorSearch(null);
-  }, []);
-
-  const handleUpdatePlotCardInPrompter = useCallback(
-    (sceneId: string, patch: Partial<PlotCard>) => {
-      updatePlotCard(sceneId, patch);
-    },
-    [updatePlotCard]
-  );
-
-  const handleAttachPlotToChapter = useCallback(
-    (sceneId: string) => {
-      if (!activeChapterId) return;
-      addSceneToChapter(sceneId, activeChapterId);
-      notify(tr('已挂入本章细纲', 'Attached plot to this chapter'), 'success');
-    },
-    [activeChapterId, addSceneToChapter, notify, tr]
-  );
-
-  const handleCreatePlotInChapter = useCallback(
-    (title: string) => {
-      const trimmed = title.trim();
-      const chap = activeChapter;
-      const curData = repoRef.current?.data;
-      if (!trimmed || !chap || !curData) return;
-      const actId = resolveChapterActId(chap, curData) ?? curData.acts[0]?.id ?? '';
-      const created = createPlotCardEntity(curData, { title: trimmed, actId });
-      updateNovel((d) => mutateAddSceneToChapter(mutateAddPlotCard(d, created), created.id, chap.id));
-      notify(tr(`已新建并挂入情节「${trimmed}」`, `Created and attached "${trimmed}"`), 'success');
-    },
-    [activeChapter, notify, tr, updateNovel]
-  );
-
-  const handleCopyChapterBrief = useCallback(() => {
-    const curData = repoRef.current?.data;
-    if (!activeChapter || !curData) return;
-    const text = formatChapterOutlineForWriting(activeChapter, curData);
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        notify(
-          tr(
-            `已复制「${activeChapter.title}」写作简报，可直接交给写作/代笔参考`,
-            `Copied handoff brief for "${activeChapter.title}"`
-          ),
-          'success'
-        );
-      })
-      .catch(() => {
-        notify(tr('复制失败，请检查剪贴板权限', 'Copy failed'), 'error');
-      });
-  }, [activeChapter, notify, tr]);
-
-  // Derive real-time Git dirty state from in-memory body (zero disk IO during typing)
-  const effectiveGitSnapshot = useMemo<ManuscriptRepoSnapshot | null>(() => {
-    if (!gitSnapshot) return null;
-    const isDirty = gitSnapshot.initialized && body !== gitSnapshot.headContent;
-    return {
-      ...gitSnapshot,
-      isDirty,
-      workingContent: body,
-      branches: gitSnapshot.branches.map((b) =>
-        b.isCurrent ? { ...b, hasDraft: isDirty } : b
-      ),
-    };
-  }, [gitSnapshot, body]);
-
-  // Apply manuscript body produced by single-chapter Git operations losslessly back to editor & .md file
-  const applyBodyFromGit = useCallback(
-    async (nextBody: string): Promise<void> => {
-      clearSaveTimers();
-      clearWordStatsTimer();
-      const doc = docRef.current;
-      const nextStats = analyzeManuscriptWords(nextBody);
-      if (!doc) {
-        setBody(nextBody);
-        setWordStats(nextStats);
-        return;
-      }
-
-      const oldWc = countManuscriptWords(doc.body);
-      const newWc = nextStats.total;
-
-      doc.body = nextBody;
-      doc.dirty = true;
-      doc.conflict = null;
-      doc.deletedExternally = false;
-
-      setBody(nextBody);
-      setWordStats(nextStats);
-      setConflictState(null);
-      setDeletedExternally(false);
-
-      const sessionKey = `${doc.projectKey}::${doc.chapterId}`;
-      const prevBase = sessionBaselineRef.current.get(sessionKey);
-      if (prevBase !== undefined) {
-        sessionBaselineRef.current.set(sessionKey, prevBase + (newWc - oldWc));
-      } else {
-        sessionBaselineRef.current.set(sessionKey, newWc);
-      }
-      sessionCurrentRef.current.set(sessionKey, newWc);
-      recomputeSessionNetWords(doc.projectKey);
-      pendingChangeSourceRef.current = 'typing';
-      recordTypingForDoc(doc, newWc, 'programmatic');
-
-      setChapterStats((prev) => ({
-        ...prev,
-        [doc.chapterId]: {
-          exists: prev[doc.chapterId]?.exists ?? doc.fileExistsOnDisk,
-          mtime: prev[doc.chapterId]?.mtime ?? doc.syncedMtime,
-          wordCount: newWc,
-        },
-      }));
-
-      await flushNow({ forceOverwrite: true, explicitManual: true });
-    },
-    [clearSaveTimers, clearWordStatsTimer, flushNow, recomputeSessionNetWords, recordTypingForDoc]
-  );
-
-  const handleGitCommit = useCallback(
-    async (message: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        await flushNow();
-        const currentBody = docRef.current?.body ?? body;
-        const wc = countManuscriptWords(currentBody);
-        const res = await manuscriptGitRef.current.commit(
-          chapterGitRepoDir,
-          message,
-          currentBody,
-          wc
-        );
-        setGitSnapshot(res.snapshot);
-        if (res.skipped) {
-          notify(
-            tr(
-              '当前正文与最新提交一致，无需重复提交',
-              'Manuscript matches the latest commit; no new version needed'
-            ),
-            'info'
-          );
-        } else {
-          notify(tr('已存为新版本', 'Committed as new version'), 'success');
-        }
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [body, chapterGitRepoDir, flushNow, notify, tr]
-  );
-
-  const handleGitCreateBranch = useCallback(
-    async (branchName: string, fromRef?: string, commitCurrentFirst?: boolean) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        await flushNow();
-        const currentBody = docRef.current?.body ?? body;
-        const wc = countManuscriptWords(currentBody);
-        const snapshot = await manuscriptGitRef.current.createBranch(
-          chapterGitRepoDir,
-          branchName,
-          fromRef,
-          currentBody,
-          {
-            commitCurrentFirstMessage: commitCurrentFirst
-              ? tr(
-                  `创建分支「${branchName}」前自动提交`,
-                  `Auto-commit before creating branch "${branchName}"`
-                )
-              : undefined,
-            wordCount: wc,
-          }
-        );
-        if (snapshot.workingContent !== currentBody) {
-          await applyBodyFromGit(snapshot.workingContent);
-        }
-        setGitSnapshot(snapshot);
-        notify(
-          tr(
-            `已创建并切换到单章分支「${branchName}」`,
-            `Created and switched to branch "${branchName}"`
-          ),
-          'success'
-        );
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [applyBodyFromGit, body, chapterGitRepoDir, flushNow, notify, tr]
-  );
-
-  const handleGitCheckoutBranch = useCallback(
-    async (branchName: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        await flushNow();
-        const currentBody = docRef.current?.body ?? body;
-        const snapshot = await manuscriptGitRef.current.checkoutBranch(
-          chapterGitRepoDir,
-          branchName,
-          currentBody
-        );
-        await applyBodyFromGit(snapshot.workingContent);
-        setGitSnapshot(snapshot);
-        const displayName = branchName === 'main' ? tr('主稿', 'Main') : branchName;
-        notify(
-          tr(
-            `已切换到单章分支「${displayName}」`,
-            `Switched to chapter branch "${displayName}"`
-          ),
-          'success'
-        );
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [applyBodyFromGit, body, chapterGitRepoDir, flushNow, notify, tr]
-  );
-
-  const handleGitDeleteBranch = useCallback(
-    async (branchName: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        const currentBody = docRef.current?.body ?? body;
-        const snapshot = await manuscriptGitRef.current.deleteBranch(
-          chapterGitRepoDir,
-          branchName,
-          currentBody
-        );
-        setGitSnapshot(snapshot);
-        notify(
-          tr(`已删除单章分支「${branchName}」`, `Deleted chapter branch "${branchName}"`),
-          'info'
-        );
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [body, chapterGitRepoDir, notify, tr]
-  );
-
-  const handleGitRenameBranch = useCallback(
-    async (oldName: string, newName: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        const currentBody = docRef.current?.body ?? body;
-        const snapshot = await manuscriptGitRef.current.renameBranch(
-          chapterGitRepoDir,
-          oldName,
-          newName,
-          currentBody
-        );
-        setGitSnapshot(snapshot);
-        notify(
-          tr(
-            `已将分支「${oldName}」重命名为「${newName}」`,
-            `Renamed branch "${oldName}" to "${newName}"`
-          ),
-          'success'
-        );
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [body, chapterGitRepoDir, notify, tr]
-  );
-
-  const handleGitRestoreCommit = useCallback(
-    async (ref: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        await flushNow();
-        const currentBody = docRef.current?.body ?? body;
-        const wc = countManuscriptWords(currentBody);
-        const res = await manuscriptGitRef.current.restoreCommitToWorking(
-          chapterGitRepoDir,
-          ref,
-          currentBody,
-          wc
-        );
-        await applyBodyFromGit(res.snapshot.workingContent);
-        setGitSnapshot(res.snapshot);
-        if (res.autoBackedUp) {
-          notify(
-            tr(
-              '已恢复该版本，原未提交改动已自动存档备份',
-              'Restored version; previous uncommitted edits were automatically backed up'
-            ),
-            'success'
-          );
-        } else {
-          notify(tr('已恢复该版本正文', 'Restored version to working draft'), 'success');
-        }
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [applyBodyFromGit, body, chapterGitRepoDir, flushNow, notify, tr]
-  );
-
-  const handleGitCompareRef = useCallback((leftRef: string, rightRef?: string) => {
-    setGitModalMode({
-      kind: 'compare',
-      leftRef,
-      rightRef: rightRef ?? '__working__',
-    });
-  }, []);
-
-  const handleGitMergeBranch = useCallback(
-    async (sourceBranch: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        await flushNow();
-        const currentBody = docRef.current?.body ?? body;
-        const mergePrep = await manuscriptGitRef.current.prepareMerge(
-          chapterGitRepoDir,
-          sourceBranch,
-          currentBody
-        );
-        setGitModalMode({
-          kind: 'merge',
-          sourceBranch,
-          mergePrep,
-        });
-      } finally {
-        setGitBusy(false);
-      }
-    },
-    [body, chapterGitRepoDir, flushNow]
-  );
-
-  const handleGitConfirmMerge = useCallback(
-    async (sourceBranch: string, mergedContent: string, commitMessage: string) => {
-      if (!chapterGitRepoDir) return;
-      setGitBusy(true);
-      try {
-        const snapshot = await manuscriptGitRef.current.completeMerge(
-          chapterGitRepoDir,
-          sourceBranch,
-          mergedContent,
-          countManuscriptWords(mergedContent),
-          commitMessage
-        );
-        await applyBodyFromGit(snapshot.workingContent);
-        setGitSnapshot(snapshot);
+    const onViewEscape = (ev: Event) => {
+      if (gitModalMode) {
+        ev.preventDefault();
         setGitModalMode(null);
-        notify(
-          tr(
-            '分支合并完成并已存为新版本',
-            'Branch merged and committed as new version'
-          ),
-          'success'
-        );
-      } finally {
-        setGitBusy(false);
+      } else if (gitDrawerOpen) {
+        ev.preventDefault();
+        setGitDrawerOpen(false);
+      } else if (speedDashboardOpen) {
+        ev.preventDefault();
+        setSpeedDashboardOpen(false);
+      } else if (copyMenuOpen) {
+        ev.preventDefault();
+        setCopyMenuOpen(false);
+      } else if (aaMenuOpen) {
+        ev.preventDefault();
+        setAaMenuOpen(false);
+      } else if (findOpen) {
+        ev.preventDefault();
+        setFindOpen(false);
+      } else if (chapterDropdownOpen) {
+        ev.preventDefault();
+        setChapterDropdownOpen(false);
+      } else if (leftDrawerOpen) {
+        ev.preventDefault();
+        setLeftDrawerOpen(false);
+      } else if (surfaceMode === 'preview') {
+        ev.preventDefault();
+        handleChangeSurfaceMode('edit');
+      } else if (zenMode) {
+        ev.preventDefault();
+        setZenMode(false);
       }
-    },
-    [applyBodyFromGit, chapterGitRepoDir, notify, tr]
-  );
+    };
+    window.addEventListener('inkbranch:view-escape', onViewEscape);
+    return () => window.removeEventListener('inkbranch:view-escape', onViewEscape);
+  }, [
+    gitModalMode,
+    setGitModalMode,
+    gitDrawerOpen,
+    setGitDrawerOpen,
+    speedDashboardOpen,
+    copyMenuOpen,
+    aaMenuOpen,
+    findOpen,
+    setFindOpen,
+    chapterDropdownOpen,
+    leftDrawerOpen,
+    surfaceMode,
+    handleChangeSurfaceMode,
+    zenMode,
+  ]);
 
-  const handleReadGitRefContent = useCallback(
-    async (ref: string): Promise<string> => {
-      if (!chapterGitRepoDir) return '';
-      return manuscriptGitRef.current.readRefContent(chapterGitRepoDir, ref);
-    },
-    [chapterGitRepoDir]
-  );
+  // Scoped Ctrl+F / Ctrl+H for in-chapter Find & Replace (strictly respects Obsidian active view & modals)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'f' && key !== 'h') return;
 
-  const handleGitInsertSnippet = useCallback(
-    (text: string) => {
-      editorRef.current?.insertAtCursor(text);
-      notify(tr('已插入到当前光标处', 'Inserted at current cursor'), 'info');
-    },
-    [notify, tr]
-  );
+      if (isRunningInObsidian() && !isObsidianViewActive()) return;
+      if (document.querySelector('.modal-container, .prompt')) return;
+
+      const targetNode = e.target as Node | null;
+      const writingEl = containerRef.current;
+      const targetInWriting = Boolean(
+        writingEl && targetNode && writingEl.contains(targetNode)
+      );
+      if (!targetInWriting) {
+        const isBodyOrDoc =
+          !targetNode ||
+          targetNode === document.body ||
+          targetNode === document.documentElement;
+        if (!isBodyOrDoc) return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      handleChangeSurfaceMode('edit');
+      setFindOpen(true);
+      if (key === 'h') {
+        setFindShowReplace(true);
+      }
+      setFindFocusTrigger((n) => n + 1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleChangeSurfaceMode, setFindFocusTrigger, setFindOpen, setFindShowReplace]);
+
+  // Zero-interruption silent capture, quick state change, prior-mention search & prompter plot actions
+  const {
+    prevChapterTail,
+    setPrevChapterTail,
+    priorSearch,
+    stateCaptureDraft,
+    setStateCaptureDraft,
+    handleSaveSelectionToInspiration,
+    handleCutSelectionToInspiration,
+    handleInspectMatchedEntity,
+    handleQuickCaptureCharacter,
+    handleQuickCaptureWorld,
+    handleQuickCaptureForeshadowing,
+    handleQuickCaptureStateChange,
+    closeStateCaptureDraft,
+    commitStateCaptureDraft,
+    handleSearchPriorMentions,
+    handleClearPriorSearch,
+    handleUpdatePlotCardInPrompter,
+    handleAttachPlotToChapter,
+    handleCreatePlotInChapter,
+    handleCopyChapterBrief,
+  } = useWritingQuickCapture({
+    repoRef,
+    bridgeRef,
+    editorRef,
+    activeChapter,
+    activeChapterId,
+    canDockLeft,
+    resolveChapterPath,
+    updateNovel,
+    updatePlotCard,
+    addSceneToChapter,
+    addSceneStateChange,
+    addSceneWorldStateChange,
+    setInspector,
+    focusViewItem,
+    openScenesView,
+    updateSettings,
+    setLeftDrawerOpen,
+    notify,
+    tr,
+  });
+
 
   const handleToggleSidebar = useCallback(() => {
     if (canDockLeft) {
@@ -3988,800 +2819,6 @@ export const WritingView: React.FC = () => {
     );
   }
 
-  const saveIndicator = (() => {
-    switch (saveState) {
-      case 'saving':
-        return {
-          label: tr('保存中…', 'Saving…'),
-          color: 'var(--text-muted)',
-          bg: 'var(--bg-subtle)',
-          icon: <Loader2 className="w-3 h-3 animate-spin" />,
-          compactIcon: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
-        };
-      case 'unsaved':
-        return {
-          label: tr('未保存', 'Unsaved'),
-          color: 'var(--accent-amber)',
-          bg: 'var(--accent-amber-soft)',
-          icon: <Save className="w-3 h-3" />,
-          compactIcon: (
-            <span
-              className="w-2 h-2 rounded-full block"
-              style={{ background: 'var(--accent-amber)' }}
-            />
-          ),
-        };
-      case 'conflict':
-        return {
-          label: tr('冲突', 'Conflict'),
-          color: 'var(--accent-vermilion)',
-          bg: 'var(--accent-vermilion-soft)',
-          icon: <AlertTriangle className="w-3 h-3" />,
-          compactIcon: <AlertTriangle className="w-3.5 h-3.5" />,
-        };
-      case 'error':
-        return {
-          label: tr('重试保存', 'Retry save'),
-          color: 'var(--accent-vermilion)',
-          bg: 'var(--accent-vermilion-soft)',
-          icon: <AlertTriangle className="w-3 h-3" />,
-          compactIcon: <AlertTriangle className="w-3.5 h-3.5" />,
-        };
-      default:
-        return {
-          label: tr('已保存', 'Saved'),
-          color: 'var(--accent-sage)',
-          bg: 'var(--accent-sage-soft)',
-          icon: <Check className="w-3 h-3" />,
-          compactIcon: <Check className="w-3.5 h-3.5" />,
-        };
-    }
-  })();
-
-  // Shared toolbar pieces used across single-row (>= 620px) and two-row (< 620px) layouts
-  const toolbarLeftCluster = (
-    <div className="flex items-center gap-1.5 min-w-0 flex-1">
-      {!isCompactToolbar && (
-        <div
-          className="inline-flex items-center rounded-lg p-0.5 text-[11.5px] shrink-0"
-          style={{
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border-ink)',
-          }}
-        >
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-semibold cursor-default whitespace-nowrap"
-            style={{
-              background: 'var(--bg-elevated)',
-              color: 'var(--text-ink)',
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <PenLine className="w-3 h-3" style={{ color: 'var(--accent-indigo)' }} />
-            <span>{tr('正文', 'Write')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleJumpToChaptersDocked}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium cursor-pointer transition hover:text-[var(--text-ink)] whitespace-nowrap"
-            style={{ color: 'var(--text-muted)' }}
-            title={tr('切换到章节编排（拖拽情节组章与调序）', 'Switch to chapter composer')}
-          >
-            <LayoutList className="w-3 h-3" />
-            <span>{tr('编排', 'Compose')}</span>
-          </button>
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={handleToggleSidebar}
-        className={`inline-flex items-center justify-center gap-1.5 ${
-          isCompactToolbar ? 'p-1.5' : 'px-2.5 py-1.5'
-        } rounded-lg text-xs font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap`}
-        style={{
-          background: sidebarIsOpen ? 'var(--accent-indigo-soft)' : 'transparent',
-          color: sidebarIsOpen ? 'var(--accent-indigo)' : 'var(--text-muted)',
-        }}
-        title={
-          sidebarIsOpen
-            ? tr('收起目录与作战台', 'Collapse chapters & prompter')
-            : tr('展开目录与作战台', 'Open chapters & prompter')
-        }
-        aria-label={
-          sidebarIsOpen
-            ? tr('收起目录与作战台', 'Collapse chapters & prompter')
-            : tr('展开目录与作战台', 'Open chapters & prompter')
-        }
-        aria-pressed={sidebarIsOpen}
-      >
-        {sidebarIsOpen ? (
-          <PanelLeftClose className="w-4 h-4 shrink-0" />
-        ) : (
-          <PanelLeftOpen className="w-4 h-4 shrink-0" />
-        )}
-        {!isCompactToolbar && <span>{tr('作战台', 'Desk')}</span>}
-      </button>
-
-      {/* Lightweight chapter switcher capsule when unified left sidebar is not docked */}
-      {!leftDocked && (
-        <div
-          className="inline-flex items-center rounded-lg border shrink-0 relative"
-          style={{
-            borderColor: 'var(--border-ink)',
-            background: 'var(--bg-canvas)',
-          }}
-        >
-          <button
-            type="button"
-            disabled={!prevChapter}
-            onClick={() => {
-              if (prevChapter) void handleSelectChapter(prevChapter.id);
-            }}
-            className="p-1.5 rounded-l-lg hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
-            style={{ color: 'var(--text-muted)' }}
-            title={
-              prevChapter
-                ? tr(`上一章：${prevChapter.title}`, `Previous: ${prevChapter.title}`)
-                : tr('已是第一章', 'First chapter')
-            }
-            aria-label={tr('上一章', 'Previous chapter')}
-          >
-            <ChevronLeft className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            ref={chapterDropdownBtnRef}
-            type="button"
-            onClick={() => {
-              setCopyMenuOpen(false);
-              setAaMenuOpen(false);
-              setSpeedDashboardOpen(false);
-              setChapterDropdownOpen((v) => !v);
-            }}
-            className="px-1.5 py-1 text-xs font-mono-code inline-flex items-center gap-0.5 hover:bg-[var(--bg-hover)] cursor-pointer transition border-x whitespace-nowrap"
-            style={{
-              borderColor: 'var(--border-ink)',
-              color: 'var(--text-muted)',
-            }}
-            title={tr('切换章节', 'Switch chapter')}
-          >
-            <span>
-              {String(activeChapterIdx + 1).padStart(2, '0')}/{chapters.length}
-            </span>
-            <ChevronDown className="w-3 h-3" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!nextChapter}
-            onClick={() => {
-              if (nextChapter) void handleSelectChapter(nextChapter.id);
-            }}
-            className="p-1.5 rounded-r-lg hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
-            style={{ color: 'var(--text-muted)' }}
-            title={
-              nextChapter
-                ? tr(`下一章：${nextChapter.title}`, `Next: ${nextChapter.title}`)
-                : tr('已是最后一章', 'Last chapter')
-            }
-            aria-label={tr('下一章', 'Next chapter')}
-          >
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-
-          {chapterDropdownOpen && (
-            <div
-              ref={chapterDropdownRef}
-              className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] max-h-80 flex flex-col overflow-hidden rounded-xl border z-40"
-              style={{
-                background: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
-                boxShadow: 'var(--shadow-float)',
-              }}
-            >
-              {/* Act filter pills */}
-              {sortedActs.length > 0 && (
-                <div
-                  className="shrink-0 p-1.5 border-b flex flex-wrap gap-1"
-                  style={{ borderColor: 'var(--border-ink)' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDropdownActFilter('all')}
-                    className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
-                    style={
-                      effectiveDropdownActFilter === 'all'
-                        ? {
-                            background: 'var(--accent-indigo-soft)',
-                            color: 'var(--accent-indigo)',
-                          }
-                        : { color: 'var(--text-muted)' }
-                    }
-                  >
-                    {tr('全部', 'All')} ({chapters.length})
-                  </button>
-                  {sortedActs.map((act) => {
-                    const active = effectiveDropdownActFilter === act.id;
-                    const count = actChapterCounts.get(act.id) ?? 0;
-                    return (
-                      <button
-                        key={act.id}
-                        type="button"
-                        onClick={() => setDropdownActFilter(act.id)}
-                        className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] max-w-[140px] truncate"
-                        style={
-                          active
-                            ? {
-                                background: 'var(--accent-indigo-soft)',
-                                color: 'var(--accent-indigo)',
-                              }
-                            : { color: 'var(--text-muted)' }
-                        }
-                        title={`${act.name} (${count})`}
-                      >
-                        {act.name} ({count})
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => setDropdownActFilter('unassigned')}
-                    className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
-                    style={
-                      effectiveDropdownActFilter === 'unassigned'
-                        ? {
-                            background: 'var(--accent-indigo-soft)',
-                            color: 'var(--accent-indigo)',
-                          }
-                        : { color: 'var(--text-muted)' }
-                    }
-                  >
-                    {tr('未分卷', 'Unassigned')} ({unassignedChapterCount})
-                  </button>
-                </div>
-              )}
-
-              <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
-                {dropdownWindow.start > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDropdownWindow((prev) => ({
-                        start: Math.max(0, prev.start - DROPDOWN_CHAPTER_PAGE_SIZE),
-                        end: prev.end,
-                      }))
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                    style={{ color: 'var(--accent-indigo)' }}
-                  >
-                    {tr(
-                      `显示更早章节（上方还有 ${dropdownWindow.start} 章）`,
-                      `Show earlier chapters (${dropdownWindow.start} above)`
-                    )}
-                  </button>
-                )}
-                {filteredDropdownChapters.length === 0 ? (
-                  <div
-                    className="px-3 py-5 text-center text-xs"
-                    style={{ color: 'var(--text-faint)' }}
-                  >
-                    {tr('该筛选下暂无章节', 'No chapters in this act')}
-                  </div>
-                ) : (
-                  filteredDropdownChapters
-                    .slice(
-                      dropdownWindow.start,
-                      Math.min(filteredDropdownChapters.length, dropdownWindow.end)
-                    )
-                    .map((ch) => {
-                      const idx = chapterIndexMap.get(ch.id) ?? 0;
-                      const isCur = ch.id === activeChapterId;
-                      const wc = isCur
-                        ? currentWordCount
-                        : (chapterStats[ch.id]?.wordCount ?? 0);
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          onClick={() => {
-                            void handleSelectChapter(ch.id);
-                          }}
-                          className="w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-start justify-between gap-2 cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                          style={{
-                            background: isCur ? 'var(--accent-indigo-soft)' : undefined,
-                            color: 'var(--text-ink)',
-                          }}
-                        >
-                          <span className="font-serif-editorial font-medium leading-snug break-words flex-1 min-w-0">
-                            <span
-                              className="font-mono-code text-xs mr-1.5"
-                              style={{ color: 'var(--text-faint)' }}
-                            >
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            {ch.title || tr('未命名章节', 'Untitled chapter')}
-                          </span>
-                          {wc > 0 && (
-                            <span
-                              className="font-mono-code text-xs shrink-0 mt-0.5"
-                              style={{ color: 'var(--text-faint)' }}
-                            >
-                              {wc.toLocaleString()}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })
-                )}
-                {dropdownWindow.end < filteredDropdownChapters.length && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDropdownWindow((prev) => ({
-                        start: prev.start,
-                        end: Math.min(
-                          filteredDropdownChapters.length,
-                          prev.end + DROPDOWN_CHAPTER_PAGE_SIZE
-                        ),
-                      }))
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium text-center cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                    style={{ color: 'var(--accent-indigo)' }}
-                  >
-                    {tr(
-                      `显示更多章节（剩余 ${filteredDropdownChapters.length - dropdownWindow.end} 章）`,
-                      `Show more chapters (${filteredDropdownChapters.length - dropdownWindow.end} remaining)`
-                    )}
-                  </button>
-                )}
-              </div>
-
-              <div
-                className="shrink-0 p-1.5 border-t"
-                style={{ borderColor: 'var(--border-ink)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleAddChapter();
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--accent-indigo)' }}
-                >
-                  <Plus className="w-4 h-4" />
-                  {tr('新建章节', 'New chapter')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Inline editable Chapter Title only when left sidebar is NOT docked (left sidebar header owns title & rename when docked) */}
-      {!leftDocked && (
-        <div className="flex-1 min-w-0 max-w-[340px] overflow-hidden">
-          <input
-            type="text"
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={() => {
-              void handleCommitHeaderTitle();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                titleInputCancelledRef.current = true;
-                setTitleDraft(activeChapter.title ?? '');
-                e.currentTarget.blur();
-              }
-            }}
-            placeholder={tr('输入章节标题…', 'Chapter title…')}
-            className="w-full min-w-0 bg-transparent border border-transparent hover:border-[var(--border-ink)] focus:border-[var(--accent-indigo)] rounded-lg px-2 py-1 font-serif-editorial font-semibold text-sm outline-none transition truncate"
-            style={{ color: 'var(--text-ink)' }}
-            title={
-              activePathDisplay
-                ? tr(`关联路径：${activePathDisplay}`, `Path: ${activePathDisplay}`)
-                : titleDraft || undefined
-            }
-          />
-        </div>
-      )}
-
-      {/* Multi-branch shared capsule + Copy-on-Fork button (only inline when pane >= 1120px) */}
-      {sharedBranches.length > 0 && showSharedBranchInline && (
-        <div
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] shrink-0 border overflow-hidden"
-          style={{
-            background: 'var(--accent-amber-soft)',
-            borderColor: 'color-mix(in srgb, var(--accent-amber) 30%, transparent)',
-            color: 'var(--accent-amber)',
-          }}
-        >
-          <GitFork className="w-3 h-3 shrink-0" />
-          <span className="truncate max-w-[140px]">
-            {tr(
-              `共享正文（${sharedBranches
-                .map((b) => formatBranchDisplayName(b, locale))
-                .join('、')}）`,
-              `Shared (${sharedBranches
-                .map((b) => formatBranchDisplayName(b, locale))
-                .join(', ')})`
-            )}
-          </span>
-          <button
-            type="button"
-            disabled={forkingBranchDraft}
-            onClick={() => {
-              void handleForkBranchManuscript();
-            }}
-            className="px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer transition hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
-            style={{
-              background: 'var(--accent-amber)',
-              color: '#ffffff',
-            }}
-          >
-            {forkingBranchDraft
-              ? tr('派生中…', 'Forking…')
-              : tr('为当前分支派生独立稿', 'Fork for branch')}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
-  const toolbarSaveButton = (
-    <button
-      type="button"
-      onClick={() => {
-        void handleManualSave();
-      }}
-      className={`inline-flex items-center justify-center gap-1 ${
-        saveState === 'saved' || isCompactToolbar ? 'w-7 h-7 p-0' : 'px-2 py-1'
-      } rounded-lg text-[11px] font-medium cursor-pointer transition shrink-0 whitespace-nowrap ${
-        saveState === 'saved' ? 'hover:bg-[var(--bg-hover)]' : 'hover:opacity-90'
-      }`}
-      style={
-        saveState === 'saved'
-          ? {
-              background: 'transparent',
-              color: 'var(--text-faint)',
-            }
-          : {
-              background: saveIndicator.bg,
-              color: saveIndicator.color,
-            }
-      }
-      title={`${saveIndicator.label} · ${tr('点击立即保存 (Ctrl+S)', 'Click to save now (Ctrl+S)')}`}
-      aria-label={`${saveIndicator.label} · ${tr('立即保存正文', 'Save manuscript now')}`}
-    >
-      {saveState === 'saved' || isCompactToolbar
-        ? saveIndicator.compactIcon
-        : saveIndicator.icon}
-      {saveState !== 'saved' && !isCompactToolbar && <span>{saveIndicator.label}</span>}
-    </button>
-  );
-
-  const toolbarEditPreviewToggle = (
-    <div
-      role="group"
-      aria-label={tr('编辑与阅读预览切换', 'Edit and reading preview mode')}
-      className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
-      style={{
-        background: 'var(--bg-subtle)',
-        borderColor: 'var(--border-ink)',
-      }}
-    >
-      <button
-        type="button"
-        onClick={() => handleChangeSurfaceMode('edit')}
-        aria-pressed={surfaceMode === 'edit'}
-        title={tr('编辑模式', 'Edit mode')}
-        className={`inline-flex items-center gap-1 ${
-          isCompactToolbar ? 'px-1.5' : 'px-2'
-        } py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap`}
-        style={
-          surfaceMode === 'edit'
-            ? {
-                background: 'var(--bg-surface)',
-                color: 'var(--accent-indigo)',
-                boxShadow: 'var(--shadow-card)',
-              }
-            : { color: 'var(--text-muted)' }
-        }
-      >
-        <PencilLine className="w-3 h-3 shrink-0" />
-        <span>{tr('编辑', 'Edit')}</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => handleChangeSurfaceMode('preview')}
-        aria-pressed={surfaceMode === 'preview'}
-        title={tr('阅读排版预览（不丢失编辑进度）', 'Reading layout preview (preserves cursor & scroll)')}
-        className={`inline-flex items-center gap-1 ${
-          isCompactToolbar ? 'px-1.5' : 'px-2'
-        } py-0.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap`}
-        style={
-          surfaceMode === 'preview'
-            ? {
-                background: 'var(--bg-surface)',
-                color: 'var(--accent-indigo)',
-                boxShadow: 'var(--shadow-card)',
-              }
-            : { color: 'var(--text-muted)' }
-        }
-      >
-        <Eye className="w-3 h-3 shrink-0" />
-        <span>{tr('预览', 'Preview')}</span>
-      </button>
-    </div>
-  );
-
-  const toolbarActionButtons = (
-    <div className="flex items-center gap-1 shrink-0">
-      {/* In-chapter Find & Replace toggle */}
-      <button
-        type="button"
-        onClick={handleToggleFindBar}
-        className="p-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0"
-        style={{
-          background: findOpen ? 'var(--accent-indigo-soft)' : undefined,
-          color: findOpen ? 'var(--accent-indigo)' : 'var(--text-muted)',
-        }}
-        title={tr('查找与替换 (Ctrl+F)', 'Find & replace (Ctrl+F)')}
-        aria-label={tr('查找与替换 (Ctrl+F)', 'Find & replace (Ctrl+F)')}
-        aria-pressed={findOpen}
-      >
-        <Search className="w-3.5 h-3.5" />
-      </button>
-
-      {/* One-click Web-Novel Plain-Text Copy split button + format popover */}
-      <div className="relative inline-flex items-center shrink-0">
-        <div
-          className="inline-flex items-center rounded-lg border overflow-hidden"
-          style={{
-            borderColor: copyMenuOpen
-              ? 'color-mix(in srgb, var(--accent-indigo) 38%, transparent)'
-              : 'var(--border-ink)',
-            background: copyMenuOpen ? 'var(--accent-indigo-soft)' : 'transparent',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              void handleCopyForWebNovel();
-            }}
-            className={`inline-flex items-center gap-1 ${
-              isCompactToolbar ? 'px-1.5 py-1' : 'px-2 py-1'
-            } text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap`}
-            style={{
-              color: copyMenuOpen ? 'var(--accent-indigo)' : 'var(--text-muted)',
-            }}
-            title={tr(
-              '网文复制：一键清洗 Markdown 并按网文格式复制全文到剪贴板',
-              'Copy prose: clean Markdown and copy web-novel formatted plain text'
-            )}
-            aria-label={tr('网文复制', 'Copy prose')}
-          >
-            <Copy className="w-3.5 h-3.5 shrink-0" />
-            {!isCompactToolbar && <span>{tr('网文复制', 'Copy prose')}</span>}
-          </button>
-          <button
-            ref={copyMenuBtnRef}
-            type="button"
-            onClick={() => {
-              setAaMenuOpen(false);
-              setChapterDropdownOpen(false);
-              setSpeedDashboardOpen(false);
-              setCopyMenuOpen((v) => !v);
-            }}
-            className="px-1 py-1 border-l cursor-pointer transition hover:bg-[var(--bg-hover)]"
-            style={{
-              borderColor: 'var(--border-ink)',
-              color: copyMenuOpen ? 'var(--accent-indigo)' : 'var(--text-faint)',
-            }}
-            title={tr('选择网文复制排版格式', 'Choose web-novel copy format')}
-            aria-label={tr('选择网文复制排版格式', 'Choose web-novel copy format')}
-            aria-expanded={copyMenuOpen}
-          >
-            <ChevronDown className="w-3 h-3" />
-          </button>
-        </div>
-
-        {copyMenuOpen && (
-          <WebNovelCopyPopover
-            popoverRef={copyMenuRef}
-            alignUltraCompactRight={!leftDocked && isUltraCompactToolbar}
-            body={body}
-            copyStyle={settings.webNovelCopyStyle}
-            styleOptions={WEB_NOVEL_COPY_STYLE_OPTIONS}
-            fixPunctuation={settings.webNovelFixPunctuation}
-            preCopyCheck={settings.webNovelPreCopyCheck}
-            sensitiveEntries={sensitiveEntries}
-            onClose={() => setCopyMenuOpen(false)}
-            onSelectStyle={(style) => updateSettings({ webNovelCopyStyle: style })}
-            onToggleFixPunctuation={() => {
-              const next = !settings.webNovelFixPunctuation;
-              updateSettings({
-                webNovelFixPunctuation: next,
-                webNovelNormalizeQuotes: next,
-              });
-            }}
-            onTogglePreCopyCheck={() =>
-              updateSettings({ webNovelPreCopyCheck: !settings.webNovelPreCopyCheck })
-            }
-            onOpenSensitiveWords={() => {
-              setCopyMenuOpen(false);
-              setSensitiveModalOpen(true);
-            }}
-            onJumpToRange={handleJumpToProofreadRange}
-            onApplyPunctuationToBody={handleApplyPunctuationToBody}
-            onCopy={(opts) => {
-              setCopyMenuOpen(false);
-              void handleCopyForWebNovel(opts);
-            }}
-          />
-        )}
-      </div>
-
-      {/* Single-chapter Git Versions button (quiet icon-only) */}
-      <button
-        type="button"
-        onClick={() => setGitDrawerOpen((v) => !v)}
-        className="relative inline-flex items-center justify-center gap-1 p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
-        style={{
-          background: gitDrawerOpen ? 'var(--accent-indigo-soft)' : 'transparent',
-          color: gitDrawerOpen
-            ? 'var(--accent-indigo)'
-            : effectiveGitSnapshot?.initialized
-              ? 'var(--text-ink)'
-              : 'var(--text-muted)',
-          border: gitDrawerOpen
-            ? '1px solid color-mix(in srgb, var(--accent-indigo) 30%, transparent)'
-            : '1px solid transparent',
-        }}
-        title={
-          effectiveGitSnapshot?.initialized
-            ? tr(
-                `本章版本库：${
-                  effectiveGitSnapshot.currentBranch === 'main'
-                    ? '主稿'
-                    : effectiveGitSnapshot.currentBranch
-                }（共 ${effectiveGitSnapshot.commits.length} 个版本${
-                  effectiveGitSnapshot.isDirty ? ' · 有未提交改动' : ''
-                }）`,
-                `Chapter Git: ${
-                  effectiveGitSnapshot.currentBranch === 'main'
-                    ? 'Main'
-                    : effectiveGitSnapshot.currentBranch
-                } (${effectiveGitSnapshot.commits.length} commits${
-                  effectiveGitSnapshot.isDirty ? ' · uncommitted edits' : ''
-                })`
-              )
-            : tr('打开本章版本库与分支管理', 'Open chapter version control')
-        }
-        aria-label={tr('本章版本库与分支管理', 'Chapter version control')}
-        aria-expanded={gitDrawerOpen}
-      >
-        <GitBranch className="w-3.5 h-3.5 shrink-0" />
-        {effectiveGitSnapshot?.initialized && effectiveGitSnapshot.commits.length > 0 && (
-          <span
-            className="text-[10px] font-mono-code leading-none"
-            style={{ color: gitDrawerOpen ? 'var(--accent-indigo)' : 'var(--text-faint)' }}
-          >
-            {effectiveGitSnapshot.commits.length}
-          </span>
-        )}
-        {effectiveGitSnapshot?.isDirty && (
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: 'var(--accent-amber)' }}
-            aria-label={tr('有未提交改动', 'Uncommitted edits')}
-          />
-        )}
-      </button>
-
-      {/* Aa Typography Popover */}
-      <div className="relative shrink-0">
-        <button
-          ref={aaButtonRef}
-          type="button"
-          onClick={() => {
-            setCopyMenuOpen(false);
-            setChapterDropdownOpen(false);
-            setSpeedDashboardOpen(false);
-            setAaMenuOpen((v) => !v);
-          }}
-          className="px-2 py-1 rounded-lg text-xs font-serif-editorial font-semibold cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
-          style={{
-            background: aaMenuOpen ? 'var(--accent-indigo-soft)' : undefined,
-            color: aaMenuOpen ? 'var(--accent-indigo)' : 'var(--text-muted)',
-          }}
-          title={tr('排版与写作偏好', 'Typography & writing preferences')}
-          aria-expanded={aaMenuOpen}
-        >
-          Aa
-        </button>
-
-        {aaMenuOpen && (
-          <WritingTypographyPopover
-            ref={aaMenuRef}
-            fontSize={settings.editorFontSize}
-            prompterFontSize={settings.writingPrompterFontSize}
-            lineHeight={settings.editorLineHeight}
-            maxWidth={settings.writingMaxWidth}
-            typewriterMode={settings.writingTypewriterMode}
-            autoIndent={settings.writingAutoIndent}
-            showStatusBar={settings.writingShowStatusBar}
-            showEntityUnderlines={settings.writingHighlightEntities}
-            onChange={updateSettings}
-            onChangePrompterFontSize={(size) =>
-              updateSettings({ writingPrompterFontSize: size })
-            }
-            onToggleShowStatusBar={(v) =>
-              updateSettings({ writingShowStatusBar: v })
-            }
-            onToggleEntityUnderlines={(v) =>
-              updateSettings({ writingHighlightEntities: v })
-            }
-            onClose={() => setAaMenuOpen(false)}
-            tr={tr}
-          />
-        )}
-      </div>
-
-      {/* Obsidian native open OR Web download .md (icon-only) */}
-      {bridge.openInNativePane ? (
-        <button
-          type="button"
-          onClick={() => {
-            void handleOpenInNativePane();
-          }}
-          className="inline-flex items-center justify-center p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
-          style={{ color: 'var(--text-muted)' }}
-          title={tr('原生打开：在 Obsidian 原生分屏中打开该 Markdown 文件', 'Open in native Obsidian pane')}
-          aria-label={tr('原生打开', 'Open native')}
-        >
-          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleDownloadMarkdown}
-          className="inline-flex items-center justify-center p-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0 whitespace-nowrap"
-          style={{ color: 'var(--text-muted)' }}
-          title={tr('下载 .md：导出本章正文为 Markdown 文件', 'Download chapter as .md')}
-          aria-label={tr('下载 .md', 'Download .md')}
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-        </button>
-      )}
-
-      {/* Zen mode button */}
-      <button
-        type="button"
-        onClick={() => {
-          setLeftDrawerOpen(false);
-          setCopyMenuOpen(false);
-          setAaMenuOpen(false);
-          setChapterDropdownOpen(false);
-          setGitDrawerOpen(false);
-          setSpeedDashboardOpen(false);
-          setZenMode(true);
-        }}
-        className="p-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)] shrink-0"
-        style={{ color: 'var(--text-muted)' }}
-        title={tr('禅模式：隐藏侧栏专注写作', 'Zen Mode')}
-        aria-label={tr('禅模式', 'Zen Mode')}
-      >
-        <Maximize2 className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
 
   return (
     <div
@@ -4865,161 +2902,87 @@ export const WritingView: React.FC = () => {
         style={{ background: 'var(--bg-surface)' }}
       >
         {/* Top Toolbar (Normal vs Zen Mode) */}
-        {zenMode ? (
-          <header
-            className="h-10 px-4 border-b flex items-center justify-between gap-2 shrink-0 select-none relative z-20"
-            style={{
-              borderColor: 'var(--border-ink)',
-              background: 'var(--bg-surface)',
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-              <div
-                className="inline-flex items-center rounded-md border shrink-0"
-                style={{
-                  borderColor: 'var(--border-ink)',
-                  background: 'var(--bg-canvas)',
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={!prevChapter}
-                  onClick={() => {
-                    if (prevChapter) void handleSelectChapter(prevChapter.id);
-                  }}
-                  className="p-1 rounded-l-md hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
-                  style={{ color: 'var(--text-muted)' }}
-                  title={
-                    prevChapter
-                      ? tr(`上一章：${prevChapter.title}`, `Previous: ${prevChapter.title}`)
-                      : tr('已是第一章', 'First chapter')
-                  }
-                  aria-label={tr('上一章', 'Previous chapter')}
-                >
-                  <ChevronLeft className="w-3 h-3" />
-                </button>
-                <span
-                  className="px-1.5 text-[11px] font-mono-code border-x whitespace-nowrap"
-                  style={{
-                    borderColor: 'var(--border-ink)',
-                    color: 'var(--text-faint)',
-                  }}
-                >
-                  {String(activeChapterIdx + 1).padStart(2, '0')}/{chapters.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={!nextChapter}
-                  onClick={() => {
-                    if (nextChapter) void handleSelectChapter(nextChapter.id);
-                  }}
-                  className="p-1 rounded-r-md hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default transition"
-                  style={{ color: 'var(--text-muted)' }}
-                  title={
-                    nextChapter
-                      ? tr(`下一章：${nextChapter.title}`, `Next: ${nextChapter.title}`)
-                      : tr('已是最后一章', 'Last chapter')
-                  }
-                  aria-label={tr('下一章', 'Next chapter')}
-                >
-                  <ChevronRight className="w-3 h-3" />
-                </button>
-              </div>
-              <span
-                className="font-serif-editorial text-xs font-medium truncate"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {activeChapter.title || tr('未命名章节', 'Untitled chapter')}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
-              {!settings.writingShowStatusBar && (
-                <span
-                  className="font-mono-code cursor-help whitespace-nowrap"
-                  style={{ color: 'var(--text-muted)' }}
-                  title={wordCountTooltip}
-                >
-                  {targetWords > 0
-                    ? `${currentWordCount.toLocaleString()} / ${targetWords.toLocaleString()} ${tr('字', 'chars')}`
-                    : `${currentWordCount.toLocaleString()} ${tr('字', 'chars')}`}
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  void handleManualSave();
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:opacity-90 whitespace-nowrap"
-                style={{
-                  background: saveIndicator.bg,
-                  color: saveIndicator.color,
-                }}
-                title={`${saveIndicator.label} · ${tr('立即保存正文 (Ctrl+S)', 'Save manuscript now (Ctrl+S)')}`}
-              >
-                {editorPaneWidth < 480 ? saveIndicator.compactIcon : saveIndicator.icon}
-                {editorPaneWidth >= 480 && <span>{saveIndicator.label}</span>}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setZenMode(false)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition hover:bg-[var(--bg-hover)] whitespace-nowrap"
-                style={{
-                  color: 'var(--text-ink)',
-                  border: '1px solid var(--border-ink)',
-                }}
-                title={tr('退出禅模式 (Esc)', 'Exit Zen Mode (Esc)')}
-              >
-                <Minimize2 className="w-3 h-3 shrink-0" />
-                {editorPaneWidth >= 460 && <span>{tr('退出禅模式', 'Exit Zen')}</span>}
-              </button>
-            </div>
-          </header>
-        ) : isTwoRowToolbar ? (
-          <header
-            className="px-2.5 py-1.5 min-h-12 border-b flex flex-wrap items-center gap-x-2 gap-y-1.5 shrink-0 relative z-20"
-            style={{
-              borderColor: 'var(--border-ink)',
-              background: 'var(--bg-surface)',
-            }}
-          >
-            {/* Row 1: [Sidebar toggle] Chapter title (flex-1 min-w-0 truncate) + [Save state] */}
-            <div className="w-full flex items-center justify-between gap-1.5 min-w-0">
-              {toolbarLeftCluster}
-              {toolbarSaveButton}
-            </div>
-
-            {/* Row 2: Compact tool buttons */}
-            <div className="w-full flex items-center justify-between gap-1.5 min-w-0 flex-wrap">
-              {toolbarEditPreviewToggle}
-              {toolbarActionButtons}
-            </div>
-          </header>
-        ) : (
-          <header
-            className={`h-12 ${
-              isCompactToolbar ? 'px-2.5 gap-1.5' : 'px-3 gap-2'
-            } border-b flex items-center justify-between shrink-0 relative z-20`}
-            style={{
-              borderColor: 'var(--border-ink)',
-              background: 'var(--bg-surface)',
-            }}
-          >
-            {toolbarLeftCluster}
-
-            <div
-              className={`flex items-center ${
-                editorPaneWidth < 1040 ? 'gap-1' : 'gap-1.5'
-              } shrink-0 min-w-0`}
-            >
-              {toolbarSaveButton}
-              {toolbarEditPreviewToggle}
-              {toolbarActionButtons}
-            </div>
-          </header>
-        )}
+        <WritingToolbar
+          zenMode={zenMode}
+          onSetZenMode={setZenMode}
+          editorPaneWidth={editorPaneWidth}
+          isCompactToolbar={isCompactToolbar}
+          isTwoRowToolbar={isTwoRowToolbar}
+          isUltraCompactToolbar={isUltraCompactToolbar}
+          leftDocked={leftDocked}
+          sidebarIsOpen={sidebarIsOpen}
+          showSharedBranchInline={showSharedBranchInline}
+          projectKey={projectKey}
+          data={data}
+          chapters={chapters}
+          activeChapter={activeChapter}
+          activeChapterId={activeChapterId}
+          activeChapterIdx={activeChapterIdx}
+          prevChapter={prevChapter}
+          nextChapter={nextChapter}
+          chapterStats={chapterStats}
+          currentWordCount={currentWordCount}
+          targetWords={targetWords}
+          wordCountTooltip={wordCountTooltip}
+          showStatusBar={settings.writingShowStatusBar}
+          saveState={saveState}
+          surfaceMode={surfaceMode}
+          findOpen={findOpen}
+          copyMenuOpen={copyMenuOpen}
+          setCopyMenuOpen={setCopyMenuOpen}
+          aaMenuOpen={aaMenuOpen}
+          setAaMenuOpen={setAaMenuOpen}
+          chapterDropdownOpen={chapterDropdownOpen}
+          setChapterDropdownOpen={setChapterDropdownOpen}
+          setSpeedDashboardOpen={setSpeedDashboardOpen}
+          setLeftDrawerOpen={setLeftDrawerOpen}
+          setGitDrawerOpen={setGitDrawerOpen}
+          setSensitiveModalOpen={setSensitiveModalOpen}
+          copyMenuRef={copyMenuRef}
+          copyMenuBtnRef={copyMenuBtnRef}
+          aaMenuRef={aaMenuRef}
+          aaButtonRef={aaButtonRef}
+          chapterDropdownRef={chapterDropdownRef}
+          chapterDropdownBtnRef={chapterDropdownBtnRef}
+          titleDraft={titleDraft}
+          setTitleDraft={setTitleDraft}
+          titleInputCancelledRef={titleInputCancelledRef}
+          activePathDisplay={activePathDisplay}
+          sharedBranches={sharedBranches}
+          forkingBranchDraft={forkingBranchDraft}
+          body={body}
+          copyStyle={settings.webNovelCopyStyle}
+          fixPunctuation={settings.webNovelFixPunctuation}
+          preCopyCheck={settings.webNovelPreCopyCheck}
+          sensitiveEntries={sensitiveEntries}
+          effectiveGitSnapshot={effectiveGitSnapshot}
+          gitDrawerOpen={gitDrawerOpen}
+          hasNativePane={Boolean(bridge.openInNativePane)}
+          editorFontSize={settings.editorFontSize}
+          writingPrompterFontSize={settings.writingPrompterFontSize}
+          editorLineHeight={settings.editorLineHeight}
+          writingMaxWidth={settings.writingMaxWidth}
+          writingTypewriterMode={settings.writingTypewriterMode}
+          writingAutoIndent={settings.writingAutoIndent}
+          writingHighlightEntities={settings.writingHighlightEntities}
+          locale={locale}
+          tr={tr}
+          onSelectChapter={handleSelectChapter}
+          onAddChapter={handleAddChapter}
+          onCommitHeaderTitle={handleCommitHeaderTitle}
+          onJumpToChaptersDocked={handleJumpToChaptersDocked}
+          onToggleSidebar={handleToggleSidebar}
+          onForkBranchManuscript={handleForkBranchManuscript}
+          onManualSave={handleManualSave}
+          onChangeSurfaceMode={handleChangeSurfaceMode}
+          onToggleFindBar={handleToggleFindBar}
+          onCopyForWebNovel={handleCopyForWebNovel}
+          onUpdateSettings={updateSettings}
+          onJumpToProofreadRange={handleJumpToProofreadRange}
+          onApplyPunctuationToBody={handleApplyPunctuationToBody}
+          onOpenInNativePane={handleOpenInNativePane}
+          onDownloadMarkdown={handleDownloadMarkdown}
+        />
 
         {/* Top Word Count & Real-time Typing Speed Status Bar (right below toolbar, above prose & banners) */}
         {settings.writingShowStatusBar && (
@@ -5043,250 +3006,48 @@ export const WritingView: React.FC = () => {
           />
         )}
 
-        {/* Dedicated Multi-branch Shared Banner (shown whenever pane < 1120px so header never crowds) */}
-        {!zenMode && sharedBranches.length > 0 && !showSharedBranchInline && (
-          <div
-            className="px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] shrink-0"
-            style={{
-              background: 'var(--accent-amber-soft)',
-              borderColor: 'color-mix(in srgb, var(--accent-amber) 30%, transparent)',
-              color: 'var(--accent-amber)',
-            }}
-          >
-            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-              <GitFork className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {tr(
-                  `共享正文（${sharedBranches
-                    .map((b) => formatBranchDisplayName(b, locale))
-                    .join('、')}）`,
-                  `Shared (${sharedBranches
-                    .map((b) => formatBranchDisplayName(b, locale))
-                    .join(', ')})`
-                )}
-              </span>
-            </span>
-            <button
-              type="button"
-              disabled={forkingBranchDraft}
-              onClick={() => {
-                void handleForkBranchManuscript();
-              }}
-              className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 cursor-pointer whitespace-nowrap"
-              style={{ background: 'var(--accent-amber)', color: '#ffffff' }}
-            >
-              {forkingBranchDraft
-                ? tr('派生中…', 'Forking…')
-                : tr('派生独立稿', 'Fork draft')}
-            </button>
-          </div>
-        )}
-
-        {/* Web Preview Mode Dismissible Notice */}
-        {!zenMode && !bridge.isPersistentVault && !webNoticeDismissed && (
-          <div
-            className="px-4 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] shrink-0"
-            style={{
-              background: 'var(--bg-canvas)',
-              borderColor: 'var(--border-ink)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <span className="truncate">
-              {tr(
-                '当前为浏览器预览模式，正文保存在本地 IndexedDB；建议随时点击「下载 .md」备份，在 Obsidian 中使用时将直接读写 Vault 文件。',
-                'Browser preview mode: manuscripts are stored in IndexedDB. Download .md anytime; Obsidian saves directly to your Vault.'
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={() => setWebNoticeDismissed(true)}
-              className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
-              aria-label={tr('关闭提示', 'Dismiss notice')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* CAS External Conflict Protection Banner */}
-        {conflictState && (
-          <div
-            role="alert"
-            className="px-4 py-3 border-b space-y-2 shrink-0"
-            style={{
-              background: 'var(--accent-vermilion-soft)',
-              borderColor: 'color-mix(in srgb, var(--accent-vermilion) 32%, transparent)',
-            }}
-          >
-            <div className="flex items-start gap-2 text-xs">
-              <AlertTriangle
-                className="w-4 h-4 shrink-0 mt-0.5"
-                style={{ color: 'var(--accent-vermilion)' }}
-              />
-              <div className="space-y-0.5 min-w-0">
-                <div
-                  className="font-semibold"
-                  style={{ color: 'var(--accent-vermilion)' }}
-                >
-                  {tr(
-                    '检测到正文文件在外部被修改，已暂停自动保存以防静默覆盖',
-                    'External file modification detected — auto-save paused to prevent data loss'
-                  )}
-                </div>
-                <p
-                  className="text-[11px] leading-relaxed"
-                  style={{ color: 'var(--text-ink)' }}
-                >
-                  {tr(
-                    '以下任意选择都会先为您完整留存另一版本副本，绝不丢失任何字句：',
-                    'Both resolution actions automatically save a backup copy of the other version so nothing is lost:'
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pl-6">
-              <button
-                type="button"
-                disabled={resolvingConflict}
-                onClick={() => {
-                  void handleConflictKeepLocal();
-                }}
-                className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium text-white cursor-pointer transition hover:opacity-90 disabled:opacity-50"
-                style={{ background: 'var(--accent-indigo)' }}
-              >
-                {tr(
-                  '保留当前稿（外部版另存冲突副本）',
-                  'Keep local draft (save external copy)'
-                )}
-              </button>
-
-              <button
-                type="button"
-                disabled={resolvingConflict}
-                onClick={() => {
-                  void handleConflictUseExternal();
-                }}
-                className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer transition border hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-ink)',
-                }}
-              >
-                {tr(
-                  '采用外部最新版（当前稿另存备份）',
-                  'Use external version (backup local draft)'
-                )}
-              </button>
-
-              {bridge.openInNativePane && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleOpenExternalFile();
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11.5px] font-medium cursor-pointer transition border hover:bg-[var(--bg-hover)]"
-                  style={{
-                    background: 'var(--bg-surface)',
-                    borderColor: 'var(--border-ink)',
-                    color: 'var(--text-muted)',
-                  }}
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  {tr('在 Obsidian 原生分屏打开外部文件', 'Open external file in Obsidian')}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* External File Deleted Protection Banner */}
-        {deletedExternally && !conflictState && (
-          <div
-            role="alert"
-            className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
-            style={{
-              background: 'var(--accent-amber-soft)',
-              borderColor: 'color-mix(in srgb, var(--accent-amber) 32%, transparent)',
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Trash2
-                className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent-amber)' }}
-              />
-              <span className="leading-relaxed" style={{ color: 'var(--text-ink)' }}>
-                {tr(
-                  '该章节的正文文件已在外部被删除，编辑器已完整保留当前全部文字。',
-                  'The manuscript file was deleted externally. All your text is preserved in memory.'
-                )}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                void handleResaveDeletedFile();
-              }}
-              className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium text-white cursor-pointer transition hover:opacity-90 shrink-0"
-              style={{ background: 'var(--accent-indigo)' }}
-            >
-              {tr('重新保存到 Vault', 'Re-save to Vault')}
-            </button>
-          </div>
-        )}
-
-        {/* Legacy Chapter.draft One-Click Import Banner */}
-        {showDraftImportBanner && !conflictState && !deletedExternally && (
-          <div
-            className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
-            style={{
-              background: 'var(--accent-indigo-soft)',
-              borderColor: 'color-mix(in srgb, var(--accent-indigo) 22%, transparent)',
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Sparkles
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: 'var(--accent-indigo)' }}
-              />
-              <span className="truncate" style={{ color: 'var(--text-ink)' }}>
-                {tr(
-                  `本章细纲台已有摘录片段（${draftExcerptWords.toLocaleString()} 字），可一键导入为正文初稿`,
-                  `This chapter has outline excerpts (${draftExcerptWords.toLocaleString()} chars) ready to import as your draft`
-                )}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  void handleImportDraftExcerpt();
-                }}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-white cursor-pointer transition hover:opacity-90"
-                style={{ background: 'var(--accent-indigo)' }}
-              >
-                {tr('导入为初稿', 'Import as draft')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDismissedDraftImportIds((prev) => {
-                    const next = new Set(prev);
-                    next.add(activeChapter.id);
-                    return next;
-                  });
-                }}
-                className="p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ color: 'var(--text-muted)' }}
-                aria-label={tr('暂不导入', 'Dismiss')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
+        <WritingBanners
+          zenMode={zenMode}
+          sharedBranches={sharedBranches}
+          showSharedBranchInline={showSharedBranchInline}
+          forkingBranchDraft={forkingBranchDraft}
+          onForkBranchManuscript={() => {
+            void handleForkBranchManuscript();
+          }}
+          isPersistentVault={bridge.isPersistentVault}
+          webNoticeDismissed={webNoticeDismissed}
+          onDismissWebNotice={() => setWebNoticeDismissed(true)}
+          conflictState={conflictState}
+          resolvingConflict={resolvingConflict}
+          onConflictKeepLocal={() => {
+            void handleConflictKeepLocal();
+          }}
+          onConflictUseExternal={() => {
+            void handleConflictUseExternal();
+          }}
+          canOpenInNativePane={Boolean(bridge.openInNativePane)}
+          onOpenExternalFile={() => {
+            void handleOpenExternalFile();
+          }}
+          deletedExternally={deletedExternally}
+          onResaveDeletedFile={() => {
+            void handleResaveDeletedFile();
+          }}
+          showDraftImportBanner={showDraftImportBanner}
+          draftExcerptWords={draftExcerptWords}
+          onImportDraftExcerpt={() => {
+            void handleImportDraftExcerpt();
+          }}
+          onDismissDraftImport={() => {
+            setDismissedDraftImportIds((prev) => {
+              const next = new Set(prev);
+              next.add(activeChapter.id);
+              return next;
+            });
+          }}
+          locale={locale}
+          tr={tr}
+        />
 
         {/* In-chapter Find & Replace Bar (visible in edit mode) */}
         <WritingFindReplaceBar
@@ -5462,303 +3223,18 @@ export const WritingView: React.FC = () => {
       />
 
       {/* Quick 1-Second State Change Capture Modal */}
-      {stateCaptureDraft && (() => {
-        const chapterScenes = activeChapter.sceneIds
-          .map((sid) => data.plotCards.find((p) => p.id === sid))
-          .filter((p): p is NonNullable<typeof p> => Boolean(p));
-        const quickCats =
-          stateCaptureDraft.targetKind === 'world'
-            ? locale === 'en'
-              ? ['Status', 'Owner', 'Ability', 'Faction', 'Rule', 'Damaged']
-              : ['状态', '归属', '能力', '势力格局', '规则揭露', '损毁']
-            : locale === 'en'
-              ? ['Realm', 'Item', 'Injury', 'Bond', 'Secret']
-              : ['境界', '持有物', '伤势', '关系', '秘密'];
-
-        const orderedWorlds = [
-          ...data.worldEntries.filter((w) => priorityWorldIds.has(w.id)),
-          ...data.worldEntries.filter((w) => !priorityWorldIds.has(w.id)),
-        ];
-        const orderedChars = [
-          ...data.characters.filter((c) => priorityCharacterIds.has(c.id)),
-          ...data.characters.filter((c) => !priorityCharacterIds.has(c.id)),
-        ];
-
-        const hasScene = Boolean(stateCaptureDraft.sceneId);
-        const canSubmit =
-          Boolean(stateCaptureDraft.detail.trim()) &&
-          Boolean(stateCaptureDraft.entityId);
-
-        return (
-          <div
-            className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/30 backdrop-blur-[1px]"
-            onClick={closeStateCaptureDraft}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={tr('快速记入状态变动', 'Quick log state change')}
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeStateCaptureDraft();
-                }
-              }}
-              className="paper-elevated w-full max-w-md rounded-2xl border overflow-hidden"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <div
-                className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
-                style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Activity className="w-3.5 h-3.5" style={{ color: 'var(--accent-indigo)' }} />
-                  <span>{tr('1 秒记状态变动', 'Quick state change')}</span>
-                </div>
-                <div
-                  className="inline-flex rounded-lg p-0.5 text-[11px]"
-                  style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-ink)' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextEntity =
-                        orderedWorlds[0]?.id ?? '';
-                      setStateCaptureDraft((prev) =>
-                        prev
-                          ? { ...prev, targetKind: 'world', entityId: nextEntity }
-                          : null
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium cursor-pointer transition"
-                    style={
-                      stateCaptureDraft.targetKind === 'world'
-                        ? {
-                            background: 'var(--bg-elevated)',
-                            color: 'var(--accent-amber)',
-                            boxShadow: 'var(--shadow-card)',
-                          }
-                        : { color: 'var(--text-muted)' }
-                    }
-                  >
-                    <BookOpen className="w-3 h-3" />
-                    {tr('设定词条', 'Lore')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextEntity =
-                        orderedChars[0]?.id ?? '';
-                      setStateCaptureDraft((prev) =>
-                        prev
-                          ? { ...prev, targetKind: 'character', entityId: nextEntity }
-                          : null
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium cursor-pointer transition"
-                    style={
-                      stateCaptureDraft.targetKind === 'character'
-                        ? {
-                            background: 'var(--bg-elevated)',
-                            color: 'var(--accent-indigo)',
-                            boxShadow: 'var(--shadow-card)',
-                          }
-                        : { color: 'var(--text-muted)' }
-                    }
-                  >
-                    <Users className="w-3 h-3" />
-                    {tr('人物', 'Cast')}
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-4 space-y-2.5 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <select
-                    value={stateCaptureDraft.entityId}
-                    onChange={(e) =>
-                      setStateCaptureDraft((prev) =>
-                        prev ? { ...prev, entityId: e.target.value } : null
-                      )
-                    }
-                    className="sm:col-span-7 px-2.5 py-1.5 rounded-lg outline-none"
-                    style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-input)',
-                      color: 'var(--text-ink)',
-                    }}
-                  >
-                    {stateCaptureDraft.targetKind === 'world' ? (
-                      orderedWorlds.length === 0 ? (
-                        <option value="">{tr('暂无设定词条', 'No lore entries')}</option>
-                      ) : (
-                        orderedWorlds.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.category ? `${w.title}（${w.category}）` : w.title}
-                          </option>
-                        ))
-                      )
-                    ) : orderedChars.length === 0 ? (
-                      <option value="">{tr('暂无人物', 'No characters')}</option>
-                    ) : (
-                      orderedChars.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <input
-                    value={stateCaptureDraft.category}
-                    onChange={(e) =>
-                      setStateCaptureDraft((prev) =>
-                        prev ? { ...prev, category: e.target.value } : null
-                      )
-                    }
-                    placeholder={tr('类别（如 状态）', 'Category')}
-                    className="sm:col-span-5 px-2.5 py-1.5 rounded-lg outline-none"
-                    style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-input)',
-                      color: 'var(--text-ink)',
-                    }}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1">
-                  {quickCats.map((cat) => {
-                    const active = stateCaptureDraft.category === cat;
-                    const isWorld = stateCaptureDraft.targetKind === 'world';
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() =>
-                          setStateCaptureDraft((prev) =>
-                            prev ? { ...prev, category: cat } : null
-                          )
-                        }
-                        className="px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition"
-                        style={
-                          active
-                            ? {
-                                background: isWorld
-                                  ? 'var(--accent-amber-soft)'
-                                  : 'var(--accent-indigo-soft)',
-                                color: isWorld
-                                  ? 'var(--accent-amber)'
-                                  : 'var(--accent-indigo)',
-                                fontWeight: 600,
-                              }
-                            : {
-                                background: 'var(--bg-subtle)',
-                                color: 'var(--text-muted)',
-                              }
-                        }
-                      >
-                        {cat}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <input
-                  autoFocus
-                  value={stateCaptureDraft.detail}
-                  onChange={(e) =>
-                    setStateCaptureDraft((prev) =>
-                      prev ? { ...prev, detail: e.target.value } : null
-                    )
-                  }
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' && canSubmit) {
-                      e.preventDefault();
-                      commitStateCaptureDraft(!hasScene);
-                    }
-                  }}
-                  placeholder={tr('简述这一刻发生了什么变化…', 'Describe what changed…')}
-                  className="w-full px-3 py-2 rounded-lg outline-none"
-                  style={{
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border-input)',
-                    color: 'var(--text-ink)',
-                  }}
-                />
-
-                {chapterScenes.length > 1 && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
-                      {tr('挂入情节：', 'Plot:')}
-                    </span>
-                    <select
-                      value={stateCaptureDraft.sceneId}
-                      onChange={(e) =>
-                        setStateCaptureDraft((prev) =>
-                          prev ? { ...prev, sceneId: e.target.value } : null
-                        )
-                      }
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] outline-none"
-                      style={{
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-ink)',
-                      }}
-                    >
-                      {chapterScenes.map((sc) => (
-                        <option key={sc.id} value={sc.id}>
-                          {sc.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {!hasScene && (
-                  <p className="text-[11px]" style={{ color: 'var(--accent-amber)' }}>
-                    {tr(
-                      '本章暂无挂入情节，确认后将自动为本章新建情节并记录此变动。',
-                      'This chapter has no plot yet — confirming will create one and attach this change.'
-                    )}
-                  </p>
-                )}
-              </div>
-
-              <div
-                className="px-4 py-2.5 border-t flex items-center justify-end gap-2"
-                style={{ borderColor: 'var(--border-ink)', background: 'var(--bg-surface)' }}
-              >
-                <button
-                  type="button"
-                  onClick={closeStateCaptureDraft}
-                  className="px-3 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {tr('取消', 'Cancel')}
-                </button>
-                <button
-                  type="button"
-                  disabled={!canSubmit}
-                  onClick={() => commitStateCaptureDraft(!hasScene)}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-40 transition hover:opacity-90"
-                  style={{
-                    background:
-                      stateCaptureDraft.targetKind === 'world'
-                        ? 'var(--accent-amber)'
-                        : 'var(--accent-indigo)',
-                  }}
-                >
-                  {hasScene
-                    ? tr('记入变动', 'Save change')
-                    : tr('新建情节并记入', 'Create plot & save')}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <WritingStateCaptureModal
+        draft={stateCaptureDraft}
+        activeChapter={activeChapter}
+        data={data}
+        priorityWorldIds={priorityWorldIds}
+        priorityCharacterIds={priorityCharacterIds}
+        locale={locale}
+        tr={tr}
+        onChangeDraft={setStateCaptureDraft}
+        onClose={closeStateCaptureDraft}
+        onCommit={commitStateCaptureDraft}
+      />
     </div>
   );
 };
