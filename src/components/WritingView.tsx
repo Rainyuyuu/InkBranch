@@ -106,7 +106,7 @@ import {
   type WritingChangeSource,
 } from '../lib/writingMetrics';
 import { useInspirations } from '../store/InspirationContext';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore } from '../store/NovelContext';
 import {
   createCharacterEntity,
   createForeshadowingEntity,
@@ -335,9 +335,6 @@ function getBookTitle(repo: RepoSnapshot | null): string {
 export const WritingView: React.FC = () => {
   const {
     repo,
-    activeWriteChapterId,
-    setActiveWriteChapterId,
-    setInspector,
     addChapter,
     updateChapter,
     updateNovel,
@@ -347,10 +344,17 @@ export const WritingView: React.FC = () => {
     addSceneWorldStateChange,
     readRefData,
     flushSaveNow,
+  } = useNovelCore();
+  const {
+    activeWriteChapterId,
+    setActiveWriteChapterId,
+    setInspector,
     notify,
-  } = useNovel();
-  const { writingSubView, setWritingSubView, openScenesView, focusViewItem } =
-    useWorkbenchUI();
+    writingSubView,
+    setWritingSubView,
+    openScenesView,
+    focusViewItem,
+  } = useWorkbenchUI();
   const { settings, updateSettings, locale, tr } = useSettings();
   const { addInspiration } = useInspirations();
 

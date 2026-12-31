@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { getEntityPresenceByAct, getWorldStateTimeline } from '../lib/storyAnalytics';
 import type { StoryTimelineSnapshot } from '../lib/storyTimelineSnapshot';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { MapPin, PlotCard } from '../types/novel';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
@@ -35,6 +35,7 @@ import { MentionRichText } from './MentionField';
 const CAT_COLORS = ['#2B4C7E', '#B84333', '#436E5A', '#A87124', '#735D78', '#2E6F7E'];
 const PIN_COLORS = ['#B84333', '#2B4C7E', '#436E5A', '#A87124', '#735D78'];
 const MAX_VISIBLE_LINKED_PLOTS = 6;
+const WORLD_LIST_PAGE_SIZE = 60;
 const EMPTY_PLOTS: PlotCard[] = [];
 
 export interface WorldViewProps {
@@ -59,13 +60,12 @@ export const WorldView: React.FC<WorldViewProps> = ({
   const { tr } = useI18n();
   const {
     repo,
-    inspector,
-    setInspector,
     addWorldEntry,
     updateWorldEntry,
     uploadAsset,
     resolveAssetUrl,
-  } = useNovel();
+  } = useNovelCore();
+  const { inspector, setInspector } = useWorkbenchUI();
 
   const [subMode, setSubMode] = useState<'cards' | 'map'>('cards');
   const activeSubMode = forcedSubMode ?? subMode;
@@ -119,6 +119,11 @@ export const WorldView: React.FC<WorldViewProps> = ({
   }, [isPlacingPin, editingPinId, mapBreadcrumb, activeSubMode]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [expandedLinkedIds, setExpandedLinkedIds] = useState<Set<string>>(() => new Set());
+  const [visibleCount, setVisibleCount] = useState(WORLD_LIST_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(WORLD_LIST_PAGE_SIZE);
+  }, [catFilter, search, activeSubMode]);
   const [draggingPin, setDraggingPin] = useState<{
     id: string;
     x: number;
@@ -1198,7 +1203,7 @@ export const WorldView: React.FC<WorldViewProps> = ({
                 className="paper-card rounded-xl overflow-hidden divide-y"
                 style={{ borderColor: 'var(--border-ink)' }}
               >
-                {rowItems.map(
+                {rowItems.slice(0, visibleCount).map(
                   ({
                     entry,
                     catName,
@@ -1796,6 +1801,33 @@ export const WorldView: React.FC<WorldViewProps> = ({
                       </div>
                     );
                   }
+                )}
+                {rowItems.length > visibleCount && (
+                  <div className="px-4 py-3 flex items-center justify-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((c) => c + WORLD_LIST_PAGE_SIZE)}
+                      className="px-3 py-1.5 rounded-lg border cursor-pointer transition hover:bg-[var(--bg-hover)] font-medium"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-ink)',
+                        color: 'var(--text-ink)',
+                      }}
+                    >
+                      {tr(
+                        `加载更多词条（剩余 ${rowItems.length - visibleCount} 条）`,
+                        `Load more entries (${rowItems.length - visibleCount} remaining)`
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(rowItems.length)}
+                      className="px-2.5 py-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--accent-indigo)' }}
+                    >
+                      {tr(`显示全部 ${rowItems.length} 条`, `Show all ${rowItems.length}`)}
+                    </button>
+                  </div>
                 )}
               </div>
             )}

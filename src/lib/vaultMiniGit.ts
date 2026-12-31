@@ -246,6 +246,7 @@ export class VaultMiniGit {
   private rootFolder: string;
   private readonly commitCache = new Map<string, NovelData>();
   private readonly headFingerprintCache = new Map<string, string>();
+  private readonly metaCache = new Map<string, { meta: MiniGitMetaFile; mtime?: number; size?: number }>();
   private readonly lastWorkingJson = new Map<string, string>();
   private readonly knownWorkingFingerprintMap = new Map<string, string>();
   private readonly knownWorkingMtimeMap = new Map<string, number>();
@@ -660,15 +661,50 @@ export class VaultMiniGit {
     return rebuilt;
   }
 
+  private invalidateMetaCache(bookDir: string): void {
+    this.metaCache.delete(normalizeVaultPath(bookDir).toLowerCase());
+  }
+
   private async readMeta(bookDir: string): Promise<MiniGitMetaFile> {
     const normDir = normalizeVaultPath(bookDir);
+    const bookKey = normDir.toLowerCase();
     const p = joinVaultPath(normDir, META_FILE);
+
+    // Fast path: when adapter supports stat(), reuse parsed meta.json if mtime & size match
+    if (typeof this.adapter.stat === 'function') {
+      const cached = this.metaCache.get(bookKey);
+      if (cached && cached.mtime !== undefined && cached.mtime > 0) {
+        const st = await this.safeStat(p);
+        if (st && st.mtime === cached.mtime && (cached.size === undefined || st.size === cached.size)) {
+          return {
+            ...cached.meta,
+            branches: { ...cached.meta.branches },
+            commits: { ...cached.meta.commits },
+            evaluations: { ...cached.meta.evaluations },
+          };
+        }
+      }
+    }
+
     if (await this.adapter.exists(p)) {
       let raw = '';
       try {
         raw = await this.adapter.read(p);
-        return this.parseMetaRaw(raw, p);
+        const parsed = this.parseMetaRaw(raw, p);
+        const st = await this.safeStat(p);
+        this.metaCache.set(bookKey, {
+          meta: parsed,
+          mtime: st?.mtime,
+          size: st?.size,
+        });
+        return {
+          ...parsed,
+          branches: { ...parsed.branches },
+          commits: { ...parsed.commits },
+          evaluations: { ...parsed.evaluations },
+        };
       } catch {
+        this.metaCache.delete(bookKey);
         await this.backupCorruptFile(normDir, META_FILE, raw);
       }
     }
@@ -679,20 +715,33 @@ export class VaultMiniGit {
         const bakRaw = await this.adapter.read(bakPath);
         const restored = this.parseMetaRaw(bakRaw, bakPath);
         await this.adapter.write(p, JSON.stringify(restored, null, 2));
-        return restored;
+        const st = await this.safeStat(p);
+        this.metaCache.set(bookKey, { meta: restored, mtime: st?.mtime, size: st?.size });
+        return {
+          ...restored,
+          branches: { ...restored.branches },
+          commits: { ...restored.commits },
+          evaluations: { ...restored.evaluations },
+        };
       } catch {
         // fall through to disk reconstruction
       }
     }
 
     const rebuilt = await this.reconstructMetaFromDisk(normDir);
-    if (rebuilt) return rebuilt;
+    if (rebuilt) {
+      const st = await this.safeStat(p);
+      this.metaCache.set(bookKey, { meta: rebuilt, mtime: st?.mtime, size: st?.size });
+      return rebuilt;
+    }
 
+    this.metaCache.delete(bookKey);
     throw new Error(`作品库元数据损坏或缺失：${p}`);
   }
 
   private async writeMeta(bookDir: string, meta: MiniGitMetaFile): Promise<void> {
     const normDir = normalizeVaultPath(bookDir);
+    const bookKey = normDir.toLowerCase();
     await this.ensureDir(normDir);
     const metaPath = joinVaultPath(normDir, META_FILE);
     const backupPath = joinVaultPath(normDir, META_BACKUP_FILE);
@@ -711,6 +760,22 @@ export class VaultMiniGit {
     await this.adapter.write(metaPath, nextRaw);
     // 3. 主文件成功落盘后，同步刷新影子备份，确保备份始终包含最新里程碑与分支指针
     await this.adapter.write(backupPath, nextRaw);
+    // 4. Refresh meta cache (only store stat-validated entry when adapter exposes stat())
+    const st = await this.safeStat(metaPath);
+    if (st && st.mtime > 0) {
+      this.metaCache.set(bookKey, {
+        meta: {
+          ...meta,
+          branches: { ...meta.branches },
+          commits: { ...meta.commits },
+          evaluations: { ...meta.evaluations },
+        },
+        mtime: st.mtime,
+        size: st.size,
+      });
+    } else {
+      this.metaCache.delete(bookKey);
+    }
   }
 
   private async writeWorking(
@@ -1200,6 +1265,7 @@ export class VaultMiniGit {
         }
         await this.adapter.rename(oldDir, targetDir);
         this.clearKnownWorking(oldDir);
+        this.invalidateMetaCache(oldDir);
         finalDir = targetDir;
       }
 

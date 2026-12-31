@@ -37,7 +37,7 @@ import {
   type WritingDailyLogEntry,
 } from '../lib/writingMetrics';
 import { useInspirations } from '../store/InspirationContext';
-import { useNovelData, useWorkbenchUI } from '../store/NovelContext';
+import { useNovelCore, useNovelTrash, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n, useSettings } from '../store/SettingsContext';
 import type { Chapter, RepoSnapshot } from '../types/novel';
 
@@ -381,7 +381,8 @@ export const DashboardView: React.FC = () => {
   const { locale, isEn, tr } = useI18n();
   const { settings } = useSettings();
   const { items: inspirations, inspirationTrashRecords } = useInspirations();
-  const { repo, bookTrashRecords } = useNovelData();
+  const { repo } = useNovelCore();
+  const { bookTrashRecords } = useNovelTrash();
   const {
     activeWriteChapterId,
     openChapterInWriter,

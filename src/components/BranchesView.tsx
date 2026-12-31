@@ -15,7 +15,8 @@ import {
 import { layoutDag } from '../lib/dagLayout';
 import { computeSemanticDiff } from '../lib/diffEngine';
 import { formatBranchDisplayName } from '../lib/storyConstants';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore } from '../store/NovelContext';
+import { useWorkbenchUIActions } from '../store/WorkbenchUIContext';
 import { useI18n } from '../store/SettingsContext';
 import type { GitCommit, NovelData } from '../types/novel';
 import { BranchDagSidebar } from './branches/BranchDagSidebar';
@@ -40,8 +41,8 @@ export const BranchesView: React.FC = () => {
     discardChanges,
     readRefData,
     updateBranchEvaluation,
-    notify,
-  } = useNovel();
+  } = useNovelCore();
+  const { notify } = useWorkbenchUIActions();
 
   const [rightTab, setRightTab] = useState<'diff' | 'notes' | 'preview'>('diff');
   const [mobilePane, setMobilePane] = useState<'tree' | 'compare'>('tree');

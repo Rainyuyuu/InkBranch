@@ -1,5 +1,5 @@
 ﻿import React, { useEffect } from 'react';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import { CharacterInspectorPanel } from './scene-workbench/CharacterInspectorPanel';
 import { WorldInspectorPanel } from './scene-workbench/WorldInspectorPanel';
@@ -15,12 +15,6 @@ export const InspectorDrawer: React.FC = () => {
   const { tr } = useI18n();
   const {
     repo,
-    viewMode,
-    worldSubView,
-    inspector,
-    setInspector,
-    returnToSceneId,
-    returnToPreviousScene,
     addCharacter,
     updateCharacter,
     deleteCharacter,
@@ -28,8 +22,16 @@ export const InspectorDrawer: React.FC = () => {
     deleteWorldEntry,
     uploadAsset,
     resolveAssetUrl,
+  } = useNovelCore();
+  const {
+    viewMode,
+    worldSubView,
+    inspector,
+    setInspector,
+    returnToSceneId,
+    returnToPreviousScene,
     notify,
-  } = useNovel();
+  } = useWorkbenchUI();
 
   const isModalMode =
     (viewMode === 'characters' || (viewMode === 'world' && worldSubView === 'graph')) &&

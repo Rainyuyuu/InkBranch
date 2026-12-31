@@ -6,12 +6,12 @@ import {
   HardDriveDownload,
   Loader2,
 } from 'lucide-react';
-import { useNovelData } from '../../store/NovelContext';
+import { useNovelSaveSync } from '../../store/NovelContext';
 import { useI18n } from '../../store/SettingsContext';
 
 export const ExternalSyncConflictBanner: React.FC = () => {
   const { tr } = useI18n();
-  const { externalSyncConflict, resolveExternalSyncConflict } = useNovelData();
+  const { externalSyncConflict, resolveExternalSyncConflict } = useNovelSaveSync();
 
   if (!externalSyncConflict) return null;
 

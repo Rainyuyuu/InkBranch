@@ -94,7 +94,11 @@ import {
   mutateUpdateWorldEntry,
 } from './novelMutations';
 import { useSettings } from './SettingsContext';
-import { HISTORY_COALESCE_MS, useNovelHistory } from './useNovelHistory';
+import {
+  computeAdaptiveHistoryLimit,
+  HISTORY_COALESCE_MS,
+  useNovelHistory,
+} from './useNovelHistory';
 import {
   WorkbenchUIProvider,
   useWorkbenchUI,
@@ -151,17 +155,37 @@ export interface ExternalSyncConflictState {
   lastError?: string;
 }
 
-export interface NovelDataContextValue {
-  repo: RepoSnapshot | null;
-  loading: boolean;
-  initError: string | null;
-  retryInitialize: () => Promise<void>;
+export interface NovelSaveSyncContextValue {
   saveStatus: 'saved' | 'saving' | 'error';
   saveError: string | null;
   retrySave: () => Promise<void>;
   flushSaveNow: () => Promise<void>;
   externalSyncConflict: ExternalSyncConflictState | null;
   resolveExternalSyncConflict: (strategy: ExternalSyncResolveStrategy) => Promise<void>;
+}
+
+export interface NovelTrashContextValue {
+  bookTrashRecords: BookTrashRecord[];
+  restoreBookTrashRecord: (
+    trashId: string,
+    strategy?: RestoreConflictStrategy
+  ) => Promise<void>;
+  permanentlyDeleteBookTrashRecord: (
+    trashId: string,
+    options?: { trashManuscriptFile?: boolean; removeChapterGit?: boolean }
+  ) => Promise<void>;
+  clearBookTrash: () => Promise<void>;
+  checkChapterTrashRefs: (
+    record: BookTrashRecord
+  ) => Promise<ChapterExternalAssetRefs | null>;
+}
+
+export interface NovelCoreContextValue {
+  repo: RepoSnapshot | null;
+  loading: boolean;
+  initError: string | null;
+  retryInitialize: () => Promise<void>;
+  flushSaveNow: () => Promise<void>;
 
   // Data mutations (auto-saved to working directory)
   updateNovel: (updater: (prev: NovelData) => NovelData) => void;
@@ -337,26 +361,17 @@ export interface NovelDataContextValue {
   openDemoVault: () => Promise<boolean>;
   removeVaultFromList: (dirPath: string) => void;
   revealVaultFolder: (dirPath: string) => Promise<void>;
-
-  // Book Trash (soft delete & restore)
-  bookTrashRecords: BookTrashRecord[];
-  restoreBookTrashRecord: (
-    trashId: string,
-    strategy?: RestoreConflictStrategy
-  ) => Promise<void>;
-  permanentlyDeleteBookTrashRecord: (
-    trashId: string,
-    options?: { trashManuscriptFile?: boolean; removeChapterGit?: boolean }
-  ) => Promise<void>;
-  clearBookTrash: () => Promise<void>;
-  checkChapterTrashRefs: (
-    record: BookTrashRecord
-  ) => Promise<ChapterExternalAssetRefs | null>;
 }
+
+export type NovelDataContextValue = NovelCoreContextValue &
+  Omit<NovelSaveSyncContextValue, 'flushSaveNow'> &
+  NovelTrashContextValue;
 
 export type NovelContextValue = NovelDataContextValue & WorkbenchUIContextValue;
 
-const NovelCoreContext = createContext<NovelDataContextValue | null>(null);
+const NovelCoreContext = createContext<NovelCoreContextValue | null>(null);
+const NovelSaveSyncContext = createContext<NovelSaveSyncContextValue | null>(null);
+const NovelTrashContext = createContext<NovelTrashContextValue | null>(null);
 
 const VAULTS_STORAGE_KEY = 'inkbranch_vaults_v1';
 
@@ -1130,7 +1145,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       editEpochRef.current += 1;
       repoRef.current = { ...curRepo, data: stampedData, isDirty: true };
       setRepo((prev) => (prev ? { ...prev, data: stampedData, isDirty: true } : prev));
-      pushSnapshot(prevSnapshot, now);
+      pushSnapshot(
+        prevSnapshot,
+        now,
+        computeAdaptiveHistoryLimit(estimateNovelSerializedBytes(stampedData))
+      );
       persistWorking(curRepo.projectPath, stampedData);
     },
     [persistWorking, pushSnapshot]
@@ -1171,7 +1190,11 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       editEpochRef.current += 1;
       repoRef.current = { ...curRepo, data: stampedData, isDirty: true };
       setRepo((prev) => (prev ? { ...prev, data: stampedData, isDirty: true } : prev));
-      pushSnapshot(prevSnapshot, now);
+      pushSnapshot(
+        prevSnapshot,
+        now,
+        computeAdaptiveHistoryLimit(estimateNovelSerializedBytes(stampedData))
+      );
       persistWorking(curRepo.projectPath, stampedData);
 
       const dir = resolveBookTrashDir(
@@ -2599,105 +2622,27 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     }
   }, [notify, tr]);
 
-  const value = useMemo<NovelDataContextValue>(
+  const saveSyncValue = useMemo<NovelSaveSyncContextValue>(
     () => ({
-      repo,
-      loading,
-      initError,
-      retryInitialize: runInitialize,
       saveStatus,
       saveError,
       retrySave,
       flushSaveNow,
       externalSyncConflict,
       resolveExternalSyncConflict,
-      updateNovel,
-      canUndo,
-      canRedo,
-      undoCount,
-      redoCount,
-      undo,
-      redo,
-      updateAxisLabels,
-      addAct,
-      updateAct,
-      moveAct,
-      deleteAct,
-      addTrack,
-      updateTrack,
-      moveTrack,
-      deleteTrack,
-      addPlotCard,
-      updatePlotCard,
-      deletePlotCard,
-      createSceneVariant,
-      linkSceneAsVariant,
-      unlinkSceneVariant,
-      addPlotEdge,
-      updatePlotEdge,
-      deletePlotEdge,
-      addChapter,
-      updateChapter,
-      moveChapter,
-      reorderChapterToIndex,
-      deleteChapter,
-      assignSceneToChapter,
-      addSceneToChapter,
-      removeSceneFromChapter,
-      moveSceneBetweenChapters,
-      reorderSceneInChapter,
-      forkAndUpdateSceneInChapter,
-      addCharacter,
-      updateCharacter,
-      deleteCharacter,
-      addRelation,
-      updateRelation,
-      deleteRelation,
-      batchUpdateCharacterPositions,
-      addFactionRelation,
-      updateFactionRelation,
-      deleteFactionRelation,
-      addWorldEntry,
-      updateWorldEntry,
-      deleteWorldEntry,
-      addForeshadowing,
-      updateForeshadowing,
-      deleteForeshadowing,
-      addForeshadowingMilestone,
-      updateForeshadowingMilestone,
-      deleteForeshadowingMilestone,
-      addSceneStateChange,
-      updateSceneStateChange,
-      deleteSceneStateChange,
-      addSceneWorldStateChange,
-      updateSceneWorldStateChange,
-      deleteSceneWorldStateChange,
-      addCanvasFrame,
-      updateCanvasFrame,
-      deleteCanvasFrame,
-      uploadAsset,
-      resolveAssetUrl,
-      updateBranchEvaluation,
-      switchingBranch,
-      commitSnapshot,
-      createBranch,
-      checkoutBranch,
-      deleteBranch,
-      mergeBranch,
-      applySelectiveMerge,
-      discardChanges,
-      readRefData,
-      openLocalProject,
-      createNewProject,
-      createVaultInParent,
-      selectFolder,
-      exportCurrentMarkdown,
-      vaults,
-      switchVault,
-      renameVault,
-      openDemoVault,
-      removeVaultFromList,
-      revealVaultFolder,
+    }),
+    [
+      saveStatus,
+      saveError,
+      retrySave,
+      flushSaveNow,
+      externalSyncConflict,
+      resolveExternalSyncConflict,
+    ]
+  );
+
+  const trashValue = useMemo<NovelTrashContextValue>(
+    () => ({
       bookTrashRecords,
       restoreBookTrashRecord,
       permanentlyDeleteBookTrashRecord,
@@ -2705,103 +2650,6 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       checkChapterTrashRefs,
     }),
     [
-      repo,
-      loading,
-      initError,
-      runInitialize,
-      saveStatus,
-      saveError,
-      retrySave,
-      flushSaveNow,
-      externalSyncConflict,
-      resolveExternalSyncConflict,
-      updateNovel,
-      canUndo,
-      canRedo,
-      undoCount,
-      redoCount,
-      undo,
-      redo,
-      updateAxisLabels,
-      addAct,
-      updateAct,
-      moveAct,
-      deleteAct,
-      addTrack,
-      updateTrack,
-      moveTrack,
-      deleteTrack,
-      addPlotCard,
-      updatePlotCard,
-      deletePlotCard,
-      createSceneVariant,
-      linkSceneAsVariant,
-      unlinkSceneVariant,
-      addPlotEdge,
-      updatePlotEdge,
-      deletePlotEdge,
-      addChapter,
-      updateChapter,
-      moveChapter,
-      reorderChapterToIndex,
-      deleteChapter,
-      assignSceneToChapter,
-      addSceneToChapter,
-      removeSceneFromChapter,
-      moveSceneBetweenChapters,
-      reorderSceneInChapter,
-      forkAndUpdateSceneInChapter,
-      addCharacter,
-      updateCharacter,
-      deleteCharacter,
-      addRelation,
-      updateRelation,
-      deleteRelation,
-      batchUpdateCharacterPositions,
-      addFactionRelation,
-      updateFactionRelation,
-      deleteFactionRelation,
-      addWorldEntry,
-      updateWorldEntry,
-      deleteWorldEntry,
-      addForeshadowing,
-      updateForeshadowing,
-      deleteForeshadowing,
-      addForeshadowingMilestone,
-      updateForeshadowingMilestone,
-      deleteForeshadowingMilestone,
-      addSceneStateChange,
-      updateSceneStateChange,
-      deleteSceneStateChange,
-      addSceneWorldStateChange,
-      updateSceneWorldStateChange,
-      deleteSceneWorldStateChange,
-      addCanvasFrame,
-      updateCanvasFrame,
-      deleteCanvasFrame,
-      uploadAsset,
-      resolveAssetUrl,
-      updateBranchEvaluation,
-      switchingBranch,
-      commitSnapshot,
-      createBranch,
-      checkoutBranch,
-      deleteBranch,
-      mergeBranch,
-      applySelectiveMerge,
-      discardChanges,
-      readRefData,
-      openLocalProject,
-      createNewProject,
-      createVaultInParent,
-      selectFolder,
-      exportCurrentMarkdown,
-      vaults,
-      switchVault,
-      renameVault,
-      openDemoVault,
-      removeVaultFromList,
-      revealVaultFolder,
       bookTrashRecords,
       restoreBookTrashRecord,
       permanentlyDeleteBookTrashRecord,
@@ -2810,7 +2658,204 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     ]
   );
 
-  return <NovelCoreContext.Provider value={value}>{children}</NovelCoreContext.Provider>;
+  const coreValue = useMemo<NovelCoreContextValue>(
+    () => ({
+      repo,
+      loading,
+      initError,
+      retryInitialize: runInitialize,
+      flushSaveNow,
+      updateNovel,
+      canUndo,
+      canRedo,
+      undoCount,
+      redoCount,
+      undo,
+      redo,
+      updateAxisLabels,
+      addAct,
+      updateAct,
+      moveAct,
+      deleteAct,
+      addTrack,
+      updateTrack,
+      moveTrack,
+      deleteTrack,
+      addPlotCard,
+      updatePlotCard,
+      deletePlotCard,
+      createSceneVariant,
+      linkSceneAsVariant,
+      unlinkSceneVariant,
+      addPlotEdge,
+      updatePlotEdge,
+      deletePlotEdge,
+      addChapter,
+      updateChapter,
+      moveChapter,
+      reorderChapterToIndex,
+      deleteChapter,
+      assignSceneToChapter,
+      addSceneToChapter,
+      removeSceneFromChapter,
+      moveSceneBetweenChapters,
+      reorderSceneInChapter,
+      forkAndUpdateSceneInChapter,
+      addCharacter,
+      updateCharacter,
+      deleteCharacter,
+      addRelation,
+      updateRelation,
+      deleteRelation,
+      batchUpdateCharacterPositions,
+      addFactionRelation,
+      updateFactionRelation,
+      deleteFactionRelation,
+      addWorldEntry,
+      updateWorldEntry,
+      deleteWorldEntry,
+      addForeshadowing,
+      updateForeshadowing,
+      deleteForeshadowing,
+      addForeshadowingMilestone,
+      updateForeshadowingMilestone,
+      deleteForeshadowingMilestone,
+      addSceneStateChange,
+      updateSceneStateChange,
+      deleteSceneStateChange,
+      addSceneWorldStateChange,
+      updateSceneWorldStateChange,
+      deleteSceneWorldStateChange,
+      addCanvasFrame,
+      updateCanvasFrame,
+      deleteCanvasFrame,
+      uploadAsset,
+      resolveAssetUrl,
+      updateBranchEvaluation,
+      switchingBranch,
+      commitSnapshot,
+      createBranch,
+      checkoutBranch,
+      deleteBranch,
+      mergeBranch,
+      applySelectiveMerge,
+      discardChanges,
+      readRefData,
+      openLocalProject,
+      createNewProject,
+      createVaultInParent,
+      selectFolder,
+      exportCurrentMarkdown,
+      vaults,
+      switchVault,
+      renameVault,
+      openDemoVault,
+      removeVaultFromList,
+      revealVaultFolder,
+    }),
+    [
+      repo,
+      loading,
+      initError,
+      runInitialize,
+      flushSaveNow,
+      updateNovel,
+      canUndo,
+      canRedo,
+      undoCount,
+      redoCount,
+      undo,
+      redo,
+      updateAxisLabels,
+      addAct,
+      updateAct,
+      moveAct,
+      deleteAct,
+      addTrack,
+      updateTrack,
+      moveTrack,
+      deleteTrack,
+      addPlotCard,
+      updatePlotCard,
+      deletePlotCard,
+      createSceneVariant,
+      linkSceneAsVariant,
+      unlinkSceneVariant,
+      addPlotEdge,
+      updatePlotEdge,
+      deletePlotEdge,
+      addChapter,
+      updateChapter,
+      moveChapter,
+      reorderChapterToIndex,
+      deleteChapter,
+      assignSceneToChapter,
+      addSceneToChapter,
+      removeSceneFromChapter,
+      moveSceneBetweenChapters,
+      reorderSceneInChapter,
+      forkAndUpdateSceneInChapter,
+      addCharacter,
+      updateCharacter,
+      deleteCharacter,
+      addRelation,
+      updateRelation,
+      deleteRelation,
+      batchUpdateCharacterPositions,
+      addFactionRelation,
+      updateFactionRelation,
+      deleteFactionRelation,
+      addWorldEntry,
+      updateWorldEntry,
+      deleteWorldEntry,
+      addForeshadowing,
+      updateForeshadowing,
+      deleteForeshadowing,
+      addForeshadowingMilestone,
+      updateForeshadowingMilestone,
+      deleteForeshadowingMilestone,
+      addSceneStateChange,
+      updateSceneStateChange,
+      deleteSceneStateChange,
+      addSceneWorldStateChange,
+      updateSceneWorldStateChange,
+      deleteSceneWorldStateChange,
+      addCanvasFrame,
+      updateCanvasFrame,
+      deleteCanvasFrame,
+      uploadAsset,
+      resolveAssetUrl,
+      updateBranchEvaluation,
+      switchingBranch,
+      commitSnapshot,
+      createBranch,
+      checkoutBranch,
+      deleteBranch,
+      mergeBranch,
+      applySelectiveMerge,
+      discardChanges,
+      readRefData,
+      openLocalProject,
+      createNewProject,
+      createVaultInParent,
+      selectFolder,
+      exportCurrentMarkdown,
+      vaults,
+      switchVault,
+      renameVault,
+      openDemoVault,
+      removeVaultFromList,
+      revealVaultFolder,
+    ]
+  );
+
+  return (
+    <NovelCoreContext.Provider value={coreValue}>
+      <NovelSaveSyncContext.Provider value={saveSyncValue}>
+        <NovelTrashContext.Provider value={trashValue}>{children}</NovelTrashContext.Provider>
+      </NovelSaveSyncContext.Provider>
+    </NovelCoreContext.Provider>
+  );
 };
 
 export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -2821,10 +2866,32 @@ export const NovelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 };
 
-export function useNovelData(): NovelDataContextValue {
+export function useNovelCore(): NovelCoreContextValue {
   const ctx = useContext(NovelCoreContext);
-  if (!ctx) throw new Error('useNovelData must be used within NovelProvider');
+  if (!ctx) throw new Error('useNovelCore must be used within NovelProvider');
   return ctx;
+}
+
+export function useNovelSaveSync(): NovelSaveSyncContextValue {
+  const ctx = useContext(NovelSaveSyncContext);
+  if (!ctx) throw new Error('useNovelSaveSync must be used within NovelProvider');
+  return ctx;
+}
+
+export function useNovelTrash(): NovelTrashContextValue {
+  const ctx = useContext(NovelTrashContext);
+  if (!ctx) throw new Error('useNovelTrash must be used within NovelProvider');
+  return ctx;
+}
+
+export function useNovelData(): NovelDataContextValue {
+  const core = useNovelCore();
+  const saveSync = useNovelSaveSync();
+  const trash = useNovelTrash();
+  return useMemo(
+    () => ({ ...core, ...saveSync, ...trash }),
+    [core, saveSync, trash]
+  );
 }
 
 export function useNovel(): NovelContextValue {

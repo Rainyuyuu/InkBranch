@@ -24,10 +24,10 @@ import { getPlotTreeIndex, isPlotCardEffectivelyCompleted } from '../lib/plotTre
 import { formatSceneOutlineForWriting } from '../lib/storyAnalytics';
 import { isOffscreenPlotCard, PLOT_STATUS_LIST, PLOT_STATUS_MAP } from '../lib/storyConstants';
 import { buildVariantGroupMap } from '../lib/textDiff';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore } from '../store/NovelContext';
 import { mutateAddChildPlotCard } from '../store/novelMutations';
 import { useI18n } from '../store/SettingsContext';
-import { useWorkbenchUI } from '../store/WorkbenchUIContext';
+import { useWorkbenchUI, useWorkbenchUIActions } from '../store/WorkbenchUIContext';
 import type { PlotCard, PlotStatus } from '../types/novel';
 import { useSceneContextMenu } from './ContextMenu';
 import { ForeshadowingView } from './ForeshadowingView';
@@ -60,7 +60,8 @@ const SceneLibraryList: React.FC<{
   onCycleCompletedMode: () => void;
 }> = ({ completedMode, onCycleCompletedMode }) => {
   const { isEn, tr } = useI18n();
-  const { repo, setInspector, addPlotCard, openVariantCompare, notify } = useNovel();
+  const { repo, addPlotCard } = useNovelCore();
+  const { setInspector, openVariantCompare, notify } = useWorkbenchUIActions();
   const openSceneMenu = useSceneContextMenu();
   const [search, setSearch] = useState('');
   const [assignFilter, setAssignFilter] = useState<'all' | 'unassigned' | 'assigned'>('all');
@@ -809,8 +810,8 @@ const SceneLibraryList: React.FC<{
 
 export const ScenesHubView: React.FC = () => {
   const { tr } = useI18n();
-  const { repo, sceneSubView, setSceneSubView, addPlotCard, updateNovel } = useNovel();
-  const { canvasParentId, setCanvasParentId } = useWorkbenchUI();
+  const { repo, addPlotCard, updateNovel } = useNovelCore();
+  const { sceneSubView, setSceneSubView, canvasParentId, setCanvasParentId } = useWorkbenchUI();
   const [canvasFilterCharId, setCanvasFilterCharId] = useState<string>('all');
   const [canvasActFilterId, setCanvasActFilterId] = useState<string>('all');
   const [completedMode, setCompletedMode] = useState<CompletedDisplayMode>('show');

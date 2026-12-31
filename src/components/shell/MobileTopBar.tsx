@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
-import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
+import {
+  useNovelCore,
+  useNovelSaveSync,
+  useNovelTrash,
+  useWorkbenchUI,
+} from '../../store/NovelContext';
 import { DEFAULT_SETTINGS, useI18n, useSettings } from '../../store/SettingsContext';
 import { FontSizeQuickPopover } from './FontSizeQuickPopover';
 
@@ -59,17 +64,15 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
   const {
     repo,
     switchingBranch,
-    saveStatus,
-    saveError,
-    retrySave,
     canUndo,
     canRedo,
     undoCount,
     redoCount,
     undo,
     redo,
-    bookTrashRecords,
-  } = useNovelData();
+  } = useNovelCore();
+  const { saveStatus, saveError, retrySave } = useNovelSaveSync();
+  const { bookTrashRecords } = useNovelTrash();
   const { viewMode, setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;

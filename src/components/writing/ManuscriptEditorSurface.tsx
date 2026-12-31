@@ -1,6 +1,7 @@
 import React, {
   forwardRef,
   useCallback,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -765,6 +766,8 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       [closeMention, closeSelectionBar]
     );
 
+    const deferredHighlightValue = useDeferredValue(value);
+
     const underlineMatcher = useMemo(
       () =>
         highlightEntities
@@ -774,9 +777,43 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     );
 
     const underlineSegments = useMemo(
-      () => (underlineMatcher ? segmentManuscriptForUnderlines(value, underlineMatcher) : null),
-      [underlineMatcher, value]
+      () =>
+        underlineMatcher
+          ? segmentManuscriptForUnderlines(deferredHighlightValue, underlineMatcher)
+          : null,
+      [underlineMatcher, deferredHighlightValue]
     );
+
+    const underlineNodes = useMemo(() => {
+      if (!underlineSegments) return null;
+      return (
+        <>
+          {underlineSegments.map((seg, i) =>
+            seg.kind === 'text' ? (
+              <React.Fragment key={i}>{seg.text}</React.Fragment>
+            ) : (
+              <span
+                key={i}
+                style={{
+                  color: 'transparent',
+                  textDecorationLine: 'underline',
+                  textDecorationStyle: 'wavy',
+                  textDecorationColor:
+                    seg.kind === 'character'
+                      ? `color-mix(in srgb, ${seg.color} 72%, transparent)`
+                      : 'color-mix(in srgb, var(--accent-amber) 75%, transparent)',
+                  textDecorationThickness: '1.25px',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                {seg.text}
+              </span>
+            )
+          )}
+          {deferredHighlightValue.endsWith('\n') ? '\u200b' : null}
+        </>
+      );
+    }, [underlineSegments, deferredHighlightValue]);
 
     const syncBackdrop = useCallback(() => {
       const el = textareaRef.current;
@@ -790,7 +827,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     useLayoutEffect(() => {
       if (!highlightEntities) return;
       syncBackdrop();
-    }, [highlightEntities, value, resolvedMaxWidth, typewriterMode, syncBackdrop]);
+    }, [highlightEntities, deferredHighlightValue, resolvedMaxWidth, typewriterMode, syncBackdrop]);
 
     useEffect(() => {
       if (!highlightEntities) return;
@@ -1694,7 +1731,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         className="flex-1 min-h-0 flex flex-col relative overflow-hidden"
         style={{ background: 'var(--bg-surface)' }}
       >
-        {highlightEntities && underlineSegments && (
+        {highlightEntities && underlineNodes && (
           <div
             ref={backdropRef}
             aria-hidden="true"
@@ -1709,29 +1746,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
               boxSizing: 'border-box',
             }}
           >
-            {underlineSegments.map((seg, i) =>
-              seg.kind === 'text' ? (
-                <React.Fragment key={i}>{seg.text}</React.Fragment>
-              ) : (
-                <span
-                  key={i}
-                  style={{
-                    color: 'transparent',
-                    textDecorationLine: 'underline',
-                    textDecorationStyle: 'wavy',
-                    textDecorationColor:
-                      seg.kind === 'character'
-                        ? `color-mix(in srgb, ${seg.color} 72%, transparent)`
-                        : 'color-mix(in srgb, var(--accent-amber) 75%, transparent)',
-                    textDecorationThickness: '1.25px',
-                    textUnderlineOffset: '3px',
-                  }}
-                >
-                  {seg.text}
-                </span>
-              )
-            )}
-            {value.endsWith('\n') ? '\u200b' : null}
+            {underlineNodes}
           </div>
         )}
         <textarea

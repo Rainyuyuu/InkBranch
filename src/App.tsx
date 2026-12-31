@@ -29,7 +29,7 @@ import { isObsidianViewActive, isRunningInObsidian } from './lib/hostBridge';
 
 const DashboardView = React.lazy(() => import('./components/DashboardView'));
 import { InspirationProvider, useInspirations } from './store/InspirationContext';
-import { NovelProvider, useNovelData, useWorkbenchUI } from './store/NovelContext';
+import { NovelProvider, useNovelCore, useWorkbenchUI } from './store/NovelContext';
 import { SettingsProvider, useI18n, useSettings } from './store/SettingsContext';
 
 const ToastBanner: React.FC = () => {
@@ -81,7 +81,7 @@ const WorkbenchShell: React.FC = () => {
   const { tr } = useI18n();
   const { settings, settingsOpen, toggleSidebar, setSettingsOpen } = useSettings();
   const { quickModalOpen, openQuickCapture, closeQuickCapture } = useInspirations();
-  const { repo, loading, initError, retryInitialize, undo, redo, flushSaveNow } = useNovelData();
+  const { repo, loading, initError, retryInitialize, undo, redo, flushSaveNow } = useNovelCore();
   const {
     viewMode,
     setViewMode,

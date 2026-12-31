@@ -10,7 +10,7 @@ import {
 import { PLOT_STATUS_MAP, suggestWhatIfBranchName } from '../lib/storyConstants';
 import { getVariantGroupMembers } from '../lib/textDiff';
 import { useInspirations } from '../store/InspirationContext';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore } from '../store/NovelContext';
 import { mutateAddChildPlotCard, mutateReparentPlotCard } from '../store/novelMutations';
 import { useI18n } from '../store/SettingsContext';
 import { useWorkbenchUI } from '../store/WorkbenchUIContext';
@@ -39,9 +39,6 @@ export const SceneWorkbenchModal: React.FC = () => {
   const { locale, isEn, tr } = useI18n();
   const {
     repo,
-    inspector,
-    setInspector,
-    jumpToEntityFromScene,
     updatePlotCard,
     updateNovel,
     deletePlotCard,
@@ -59,12 +56,15 @@ export const SceneWorkbenchModal: React.FC = () => {
     deleteSceneWorldStateChange,
     uploadAsset,
     resolveAssetUrl,
+  } = useNovelCore();
+
+  const {
+    inspector,
+    setInspector,
+    jumpToEntityFromScene,
     openWhatIfModal,
     openVariantCompare,
     notify,
-  } = useNovel();
-
-  const {
     openChapterInWriter,
     openPlotCanvasAt,
     setViewMode,

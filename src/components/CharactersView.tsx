@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Dices, Link2, List, Network, Plus, Shield } from 'lucide-react';
 import { collectFactionSuggestions } from '../lib/characterGraphLayout';
 import type { StoryTimelineSnapshot } from '../lib/storyTimelineSnapshot';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Character } from '../types/novel';
 import { CharacterGraphCanvas } from './characters/CharacterGraphCanvas';
@@ -28,8 +28,6 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   const { tr } = useI18n();
   const {
     repo,
-    inspector,
-    setInspector,
     addCharacter,
     updateCharacter,
     deleteCharacter,
@@ -41,8 +39,8 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     updateFactionRelation,
     deleteFactionRelation,
     resolveAssetUrl,
-    notify,
-  } = useNovel();
+  } = useNovelCore();
+  const { inspector, setInspector, notify } = useWorkbenchUI();
 
   const [mode, setMode] = useState<'graph' | 'cards'>('graph');
   const activeMode = forcedMode ?? mode;

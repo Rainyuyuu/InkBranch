@@ -427,3 +427,37 @@ test('VaultInspirations: serializes concurrent saves and backs up externally mod
   const backedUpRaw = await mock.adapter.read(extBackups[0]);
   assert.ok(backedUpRaw.includes('手机端新增灵感'));
 });
+
+test('VaultMiniGit: metaCache skips redundant meta.json reads when stat matches and invalidates on external change', async () => {
+  const mock = createMockVaultAdapter({ supportStat: true });
+  const miniGit = new VaultMiniGit(mock.adapter, 'InkBranch');
+  const bookDir = 'InkBranch/元数据缓存测试';
+  const metaPath = `${bookDir}/meta.json`;
+
+  const base = createSampleNovel('元数据缓存测试');
+  await miniGit.createProject(bookDir, base);
+
+  mock.readCounts.clear();
+
+  // First save hits cached meta populated by createProject -> writeMeta (0 meta.json reads!)
+  const d1 = clone(base);
+  d1.plotCards[0].summary = '修改 1';
+  await miniGit.saveWorkingData(bookDir, d1);
+  assert.equal(mock.readCounts.get(metaPath) ?? 0, 0, 'Consecutive save should reuse cached meta.json');
+
+  // Second save also skips reading meta.json
+  const d2 = clone(d1);
+  d2.plotCards[0].summary = '修改 2';
+  await miniGit.saveWorkingData(bookDir, d2);
+  assert.equal(mock.readCounts.get(metaPath) ?? 0, 0, 'Second save should still reuse cached meta.json');
+
+  // External change modifies meta.json mtime/size -> must re-read from disk
+  const rawMeta = JSON.parse(await mock.adapter.read(metaPath));
+  rawMeta.evaluations = { main: { branchName: 'main', tagline: '外部更新', authorNote: '', updatedAt: new Date().toISOString() } };
+  mock.setExternalWrite(metaPath, JSON.stringify(rawMeta, null, 2));
+
+  mock.readCounts.clear();
+  const snap = await miniGit.getRepoState(bookDir);
+  assert.equal(mock.readCounts.get(metaPath) ?? 0, 1, 'External meta.json change must invalidate metaCache');
+  assert.equal(snap.evaluations.main?.tagline, '外部更新');
+});

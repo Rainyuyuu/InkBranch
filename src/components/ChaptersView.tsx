@@ -4,7 +4,7 @@ import { getObsidianHost } from '../lib/hostBridge';
 import { isLeafPlotCard } from '../lib/plotTree';
 import { formatChapterOutlineForWriting } from '../lib/storyAnalytics';
 import { buildVariantGroupMap } from '../lib/textDiff';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Chapter } from '../types/novel';
 import {
@@ -27,8 +27,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   const { tr } = useI18n();
   const {
     repo,
-    inspector,
-    setInspector,
     addChapter,
     updateChapter,
     moveChapter,
@@ -40,10 +38,14 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     reorderSceneInChapter,
     addPlotCard,
     createSceneVariant,
+  } = useNovelCore();
+  const {
+    inspector,
+    setInspector,
     openVariantCompare,
     openChapterInWriter,
     notify,
-  } = useNovel();
+  } = useWorkbenchUI();
 
   const [mobileComposePane, setMobileComposePane] = useState<'chapters' | 'pool'>('chapters');
   const [poolFilter, setPoolFilter] = useState<'unassigned' | 'all'>('all');

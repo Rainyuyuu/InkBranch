@@ -24,7 +24,7 @@ import {
   getForeshadowingKindLabel,
   suggestWhatIfBranchName,
 } from '../lib/storyConstants';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import {
   createPlotCardEntity,
   mutateAddChildPlotCard,
@@ -101,8 +101,6 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
   const { locale, tr } = useI18n();
   const {
     repo,
-    inspector,
-    setInspector,
     addPlotCard,
     updatePlotCard,
     addPlotEdge,
@@ -114,12 +112,16 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
     addForeshadowing,
     addForeshadowingMilestone,
     deleteForeshadowingMilestone,
-    focusViewItem,
     updateNovel,
+  } = useNovelCore();
+  const {
+    inspector,
+    setInspector,
+    focusViewItem,
     openWhatIfModal,
     openVariantCompare,
     notify,
-  } = useNovel();
+  } = useWorkbenchUI();
 
   const { openContextMenu } = useContextMenu();
   const openSceneMenu = useSceneContextMenu();

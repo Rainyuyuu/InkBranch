@@ -56,6 +56,8 @@ interface VisibleChapterEntry {
   globalIdx: number;
 }
 
+const GANTT_ROW_PAGE_SIZE = 100;
+
 const COMPLETED_LABEL: Record<CompletedDisplayMode, { zh: string; en: string }> = {
   show: { zh: '已写完：正常', en: 'Done: Show' },
   dim: { zh: '已写完：淡化', en: 'Done: Dim' },
@@ -94,6 +96,11 @@ export const PlotGanttView: React.FC<PlotGanttViewProps> = ({
   const [trackMgrOpen, setTrackMgrOpen] = useState(false);
   const trackMgrRef = useRef<HTMLDivElement | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [visibleRowCount, setVisibleRowCount] = useState(GANTT_ROW_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleRowCount(GANTT_ROW_PAGE_SIZE);
+  }, [scale, actFilter, trackFilter, groupByTrack, completedMode]);
 
   useEffect(() => {
     if (!trackMgrOpen) return;
@@ -631,7 +638,7 @@ export const PlotGanttView: React.FC<PlotGanttViewProps> = ({
 
             {/* Plot Rows */}
             <div className="divide-y" style={{ borderColor: 'var(--border-ink)' }}>
-              {rows.map((row) => {
+              {rows.slice(0, visibleRowCount).map((row) => {
                 if (row.kind === 'group') {
                   return (
                     <div
@@ -825,20 +832,15 @@ export const PlotGanttView: React.FC<PlotGanttViewProps> = ({
                       className="relative flex items-center"
                       style={{ width: timelineWidth }}
                     >
-                      {/* Subtle gridlines */}
+                      {/* Subtle CSS gridlines (single element instead of colCount DOM nodes per row) */}
                       {colCount > 0 && (
-                        <div className="absolute inset-0 flex pointer-events-none">
-                          {Array.from({ length: colCount }).map((_, ci) => (
-                            <div
-                              key={ci}
-                              className="h-full border-r shrink-0"
-                              style={{
-                                width: colWidth,
-                                borderColor: 'color-mix(in srgb, var(--border-ink) 55%, transparent)',
-                              }}
-                            />
-                          ))}
-                        </div>
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${colWidth - 1}px, color-mix(in srgb, var(--border-ink) 55%, transparent) ${colWidth - 1}px, color-mix(in srgb, var(--border-ink) 55%, transparent) ${colWidth}px)`,
+                            backgroundSize: `${colWidth}px 100%`,
+                          }}
+                        />
                       )}
 
                       {hasBar ? (
@@ -888,6 +890,36 @@ export const PlotGanttView: React.FC<PlotGanttViewProps> = ({
                   </div>
                 );
               })}
+              {rows.length > visibleRowCount && (
+                <div
+                  className="sticky left-0 flex items-center gap-2 px-3.5 py-2.5 text-xs"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setVisibleRowCount((c) => c + GANTT_ROW_PAGE_SIZE)}
+                    className="px-3 py-1 rounded-lg border cursor-pointer transition hover:bg-[var(--bg-hover)] font-medium"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-ink)',
+                      color: 'var(--text-ink)',
+                    }}
+                  >
+                    {tr(
+                      `显示更多情节（剩余 ${rows.length - visibleRowCount} 条）`,
+                      `Show more plots (${rows.length - visibleRowCount} remaining)`
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleRowCount(rows.length)}
+                    className="px-2.5 py-1 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-indigo)' }}
+                  >
+                    {tr(`显示全部 ${rows.length} 条`, `Show all ${rows.length}`)}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

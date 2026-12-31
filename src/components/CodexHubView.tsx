@@ -4,7 +4,7 @@ import {
   computeStoryTimelineSnapshot,
   type StoryTimelineCursor,
 } from '../lib/storyTimelineSnapshot';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type { WorldSubView } from '../types/novel';
 import { CharactersView } from './CharactersView';
@@ -14,7 +14,8 @@ import { WorldView } from './WorldView';
 
 export const CodexHubView: React.FC = () => {
   const { tr } = useI18n();
-  const { repo, worldSubView, setWorldSubView, setInspector, addWorldEntry } = useNovel();
+  const { repo, addWorldEntry } = useNovelCore();
+  const { worldSubView, setWorldSubView, setInspector } = useWorkbenchUI();
 
   const [timelineCursor, setTimelineCursor] = useState<StoryTimelineCursor>({
     mode: 'plot',

@@ -24,7 +24,12 @@ import {
 import { isSceneUnassigned } from '../../lib/storyAnalytics';
 import { formatBranchDisplayName } from '../../lib/storyConstants';
 import { useInspirations } from '../../store/InspirationContext';
-import { useNovelData, useWorkbenchUI } from '../../store/NovelContext';
+import {
+  useNovelCore,
+  useNovelSaveSync,
+  useNovelTrash,
+  useWorkbenchUI,
+} from '../../store/NovelContext';
 import { DEFAULT_SETTINGS, useI18n, useSettings } from '../../store/SettingsContext';
 import { BranchSwitcherMenu } from './BranchSwitcherMenu';
 import { FontSizeQuickPopover } from './FontSizeQuickPopover';
@@ -71,9 +76,6 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   }, [isCompact, mobileDrawerOpen]);
   const {
     repo,
-    saveStatus,
-    saveError,
-    retrySave,
     switchingBranch,
     canUndo,
     canRedo,
@@ -82,8 +84,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     undo,
     redo,
     exportCurrentMarkdown,
-    bookTrashRecords,
-  } = useNovelData();
+  } = useNovelCore();
+  const { saveStatus, saveError, retrySave } = useNovelSaveSync();
+  const { bookTrashRecords } = useNovelTrash();
   const { viewMode, setViewMode, setVaultModalOpen, setTrashModalOpen } = useWorkbenchUI();
 
   if (!repo) return null;

@@ -155,6 +155,7 @@ import {
 import {
   HISTORY_COALESCE_MS,
   HISTORY_MAX_ENTRIES,
+  computeAdaptiveHistoryLimit,
   createEmptyHistory,
   popRedoSnapshot,
   popUndoSnapshot,
@@ -949,6 +950,23 @@ test('useNovelHistory pure history stack coalesces edits, enforces max cap, and 
   assert.equal(capped.past.length, HISTORY_MAX_ENTRIES);
   assert.equal(capped.past[0], 'snap-5');
   assert.equal(capped.past[HISTORY_MAX_ENTRIES - 1], `snap-${HISTORY_MAX_ENTRIES + 4}`);
+
+  // Adaptive history cap for large novels + custom maxEntries override
+  assert.equal(computeAdaptiveHistoryLimit(120_000), 60);
+  assert.equal(computeAdaptiveHistoryLimit(500_000), 35);
+  assert.equal(computeAdaptiveHistoryLimit(1_200_000), 20);
+  let customCapped = createEmptyHistory<string>();
+  for (let i = 0; i < 25; i++) {
+    customCapped = pushHistorySnapshot(
+      customCapped,
+      `s-${i}`,
+      (i + 1) * (HISTORY_COALESCE_MS + 100),
+      HISTORY_COALESCE_MS,
+      20
+    );
+  }
+  assert.equal(customCapped.past.length, 20);
+  assert.equal(customCapped.past[0], 's-5');
 });
 
 test('MemoryVaultAdapter and virtualGit unified engine work end-to-end', async () => {

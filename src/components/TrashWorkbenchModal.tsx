@@ -32,7 +32,11 @@ import {
 } from '../lib/storyConstants';
 import { previewRestoreBookRecord } from '../lib/vaultTrash';
 import { useInspirations } from '../store/InspirationContext';
-import { useNovelData, useWorkbenchUI } from '../store/NovelContext';
+import {
+  useNovelCore,
+  useNovelTrash,
+  useWorkbenchUI,
+} from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import { getInspirationKind } from '../types/inspiration';
 import type {
@@ -310,15 +314,14 @@ function matchesSearch(record: AnyTrashRecord, q: string, locale: 'zh' | 'en'): 
 export const TrashWorkbenchModal: React.FC = () => {
   const confirm = useConfirm();
   const { locale, isEn, tr } = useI18n();
+  const { repo, resolveAssetUrl } = useNovelCore();
   const {
-    repo,
-    resolveAssetUrl,
     bookTrashRecords,
     restoreBookTrashRecord,
     permanentlyDeleteBookTrashRecord,
     clearBookTrash,
     checkChapterTrashRefs,
-  } = useNovelData();
+  } = useNovelTrash();
   const {
     inspirationTrashRecords,
     restoreInspirationTrashRecord,

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { BookOpen, Sparkles, User } from 'lucide-react';
 import { getCharacterStateTimeline } from '../lib/storyAnalytics';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore } from '../store/NovelContext';
+import { useWorkbenchUIActions } from '../store/WorkbenchUIContext';
 import { useI18n } from '../store/SettingsContext';
 import type { Character, WorldEntry } from '../types/novel';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
@@ -153,7 +154,7 @@ interface HoverCardProps {
 
 const EntityHoverCard: React.FC<HoverCardProps> = ({ kind, entity, onJump }) => {
   const { tr } = useI18n();
-  const { repo, resolveAssetUrl } = useNovel();
+  const { repo, resolveAssetUrl } = useNovelCore();
   const data = repo?.data;
 
   if (kind === 'character') {
@@ -513,7 +514,8 @@ export const MentionRichText: React.FC<{
   className?: string;
   style?: React.CSSProperties;
 }> = React.memo(({ text, className = '', style }) => {
-  const { repo, setInspector } = useNovel();
+  const { repo } = useNovelCore();
+  const { setInspector } = useWorkbenchUIActions();
   const characters = repo?.data.characters;
   const worldEntries = repo?.data.worldEntries;
 
@@ -615,7 +617,8 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({
   showDetectedBar = true,
 }) => {
   const { tr } = useI18n();
-  const { repo, setInspector } = useNovel();
+  const { repo } = useNovelCore();
+  const { setInspector } = useWorkbenchUIActions();
   const characters = repo?.data.characters;
   const worldEntries = repo?.data.worldEntries;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);

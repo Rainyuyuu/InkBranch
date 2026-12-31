@@ -29,7 +29,7 @@ import {
   FORESHADOWING_KIND_MAP,
   FORESHADOWING_STATUS_MAP,
 } from '../lib/storyConstants';
-import { useNovel } from '../store/NovelContext';
+import { useNovelCore, useWorkbenchUI } from '../store/NovelContext';
 import { useI18n } from '../store/SettingsContext';
 import type {
   ForeshadowingKind,
@@ -102,12 +102,14 @@ export const ForeshadowingView: React.FC<{ embedded?: boolean }> = ({ embedded =
     addForeshadowingMilestone,
     updateForeshadowingMilestone,
     deleteForeshadowingMilestone,
+  } = useNovelCore();
+  const {
     setInspector,
     setViewMode,
     focusedItem,
     clearFocusedItem,
     notify,
-  } = useNovel();
+  } = useWorkbenchUI();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');

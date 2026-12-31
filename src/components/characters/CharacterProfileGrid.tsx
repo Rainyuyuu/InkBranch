@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -55,6 +55,11 @@ export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
 }) => {
   const { tr } = useI18n();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [visibleCount, setVisibleCount] = useState(60);
+
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [search, roleFilter]);
 
   const rowItems = useMemo(() => {
     const charMap = new Map(data.characters.map((c) => [c.id, c]));
@@ -294,7 +299,7 @@ export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
             className="paper-card rounded-xl overflow-hidden divide-y"
             style={{ borderColor: 'var(--border-ink)' }}
           >
-            {rowItems.map(
+            {rowItems.slice(0, visibleCount).map(
               ({
                 ch,
                 presence,
@@ -867,6 +872,33 @@ export const CharacterProfileGrid: React.FC<CharacterProfileGridProps> = ({
                   </div>
                 );
               }
+            )}
+            {rowItems.length > visibleCount && (
+              <div className="px-4 py-3 flex items-center justify-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 60)}
+                  className="px-3 py-1.5 rounded-lg border cursor-pointer transition hover:bg-[var(--bg-hover)] font-medium"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-ink)',
+                    color: 'var(--text-ink)',
+                  }}
+                >
+                  {tr(
+                    `加载更多角色（剩余 ${rowItems.length - visibleCount} 位）`,
+                    `Load more characters (${rowItems.length - visibleCount} remaining)`
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(rowItems.length)}
+                  className="px-2.5 py-1.5 rounded-lg cursor-pointer transition hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--accent-indigo)' }}
+                >
+                  {tr(`显示全部 ${rowItems.length} 位`, `Show all ${rowItems.length}`)}
+                </button>
+              </div>
             )}
           </div>
         )}

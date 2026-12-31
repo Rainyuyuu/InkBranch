@@ -4,6 +4,12 @@ import type { NovelData } from '../types/novel';
 export const HISTORY_MAX_ENTRIES = 60;
 export const HISTORY_COALESCE_MS = 650;
 
+export function computeAdaptiveHistoryLimit(estimatedBytes: number): number {
+  if (!Number.isFinite(estimatedBytes) || estimatedBytes < 300_000) return HISTORY_MAX_ENTRIES;
+  if (estimatedBytes < 800_000) return 35;
+  return 20;
+}
+
 export interface HistoryState<T = NovelData> {
   past: T[];
   future: T[];
@@ -86,7 +92,7 @@ export interface NovelHistoryController {
   canRedo: boolean;
   undoCount: number;
   redoCount: number;
-  pushSnapshot: (prevSnapshot: NovelData, now?: number) => void;
+  pushSnapshot: (prevSnapshot: NovelData, now?: number, maxEntries?: number) => void;
   undo: (currentData: NovelData) => NovelData | null;
   redo: (currentData: NovelData) => NovelData | null;
   clearHistory: () => void;
@@ -108,8 +114,14 @@ export function useNovelHistory(): NovelHistoryController {
   }, []);
 
   const pushSnapshot = useCallback(
-    (prevSnapshot: NovelData, now?: number) => {
-      const next = pushHistorySnapshot(historyRef.current, prevSnapshot, now);
+    (prevSnapshot: NovelData, now?: number, maxEntries?: number) => {
+      const next = pushHistorySnapshot(
+        historyRef.current,
+        prevSnapshot,
+        now,
+        HISTORY_COALESCE_MS,
+        maxEntries ?? HISTORY_MAX_ENTRIES
+      );
       historyRef.current = next;
       syncCounts(next);
     },
