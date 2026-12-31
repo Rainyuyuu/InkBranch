@@ -107,7 +107,7 @@ export const ShortcutsSettingsTab: React.FC = () => {
         style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-ink)' }}
       >
         <div className="font-serif-editorial font-bold text-sm">
-          {tr('墨枝 InkBranch v1.3', 'InkBranch v1.3')}
+          {tr('墨枝 InkBranch v1.4', 'InkBranch v1.4')}
         </div>
         <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
           {tr(
