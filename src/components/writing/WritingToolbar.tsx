@@ -202,9 +202,7 @@ export const WritingToolbar: React.FC<WritingToolbarProps> = ({
   onOpenInNativePane,
   onDownloadMarkdown,
 }) => {
-  const [dropdownActFilter, setDropdownActFilter] = useState<'all' | 'unassigned' | string>(
-    'all'
-  );
+  const [dropdownActFilter, setDropdownActFilter] = useState<string>('all');
   const [dropdownWindow, setDropdownWindow] = useState<{ start: number; end: number }>({
     start: 0,
     end: DROPDOWN_CHAPTER_PAGE_SIZE,

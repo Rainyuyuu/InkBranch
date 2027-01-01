@@ -544,12 +544,34 @@ input[type="range"].ink-slider::-webkit-slider-thumb:hover {
   background: var(--bg-canvas, var(--background-primary, transparent));
 }
 
+/* AutoResizeTextarea height & overflow states (avoids direct element.style property mutations) */
+.inkbranch-autoresize {
+  overflow-y: hidden;
+  height: var(--inkbranch-autoresize-height, auto);
+}
+
+.inkbranch-autoresize.inkbranch-autoresize-measuring {
+  height: 0;
+  overflow-y: hidden;
+}
+
+.inkbranch-autoresize.inkbranch-autoresize-scroll {
+  overflow-y: auto;
+}
+
+/* WritingView sidebar column-resize drag state */
+.inkbranch-col-resizing,
+.inkbranch-col-resizing * {
+  user-select: none;
+  cursor: col-resize;
+}
+
 /* Touch / coarse pointer devices: keep hover-revealed action buttons visible and tappable */
 @media (hover: none), (pointer: coarse) {
-  .opacity-0[class*="group-hover:opacity-100"],
-  .opacity-0[class*="group-hover/card:opacity-100"],
-  .opacity-0[class*="group-hover/sc:opacity-100"],
-  .opacity-0[class*="group-hover/cell:opacity-100"] {
-    opacity: 0.88 !important;
+  .opacity-0.opacity-0[class*="group-hover:opacity-100"],
+  .opacity-0.opacity-0[class*="group-hover/card:opacity-100"],
+  .opacity-0.opacity-0[class*="group-hover/sc:opacity-100"],
+  .opacity-0.opacity-0[class*="group-hover/cell:opacity-100"] {
+    opacity: 0.88;
   }
 }

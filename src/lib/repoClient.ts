@@ -93,7 +93,9 @@ export const repoClient = {
             : new Error('检测到本地作品目录，但读取失败，请重试或检查文件完整性。');
         }
       } else if (lastPathError) {
-        throw lastPathError instanceof Error ? lastPathError : new Error(String(lastPathError));
+        throw lastPathError instanceof Error
+          ? lastPathError
+          : new Error(typeof lastPathError === 'string' ? lastPathError : '无法打开上次的作品目录');
       }
 
       // 全新 Vault 确认无任何作品目录，交由欢迎页让作者决定新建空白作品或主动体验示例
@@ -313,7 +315,7 @@ export const repoClient = {
   async saveImageAsset(projectPath: string | null, file: File): Promise<string> {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
       reader.onerror = () => reject(new Error('读取图片失败'));
       reader.readAsDataURL(file);
     });

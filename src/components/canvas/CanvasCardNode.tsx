@@ -119,11 +119,11 @@ export const CanvasCardNode: React.FC<CanvasCardNodeProps> = React.memo(
       if (!isEditingTitle) return;
       committedRef.current = false;
       setDraftTitle(card.title);
-      const raf = requestAnimationFrame(() => {
+      const raf = window.requestAnimationFrame(() => {
         titleInputRef.current?.focus();
         titleInputRef.current?.select();
       });
-      return () => cancelAnimationFrame(raf);
+      return () => window.cancelAnimationFrame(raf);
     }, [isEditingTitle, card.title]);
 
     const commitTitle = (nextAction: 'none' | 'after' = 'none') => {

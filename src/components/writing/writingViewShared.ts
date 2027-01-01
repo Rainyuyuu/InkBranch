@@ -134,23 +134,7 @@ export async function writeTextToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to legacy textarea copy fallback
-    }
-  }
-  if (typeof document !== 'undefined') {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', 'true');
-    ta.className = 'fixed -left-[9999px] -top-[9999px] opacity-0 pointer-events-none';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    try {
-      return document.execCommand('copy');
-    } catch {
       return false;
-    } finally {
-      document.body.removeChild(ta);
     }
   }
   return false;

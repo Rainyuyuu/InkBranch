@@ -564,7 +564,7 @@ export const InspirationProvider: React.FC<{ children: React.ReactNode }> = ({ c
       try {
         const dataBase64 = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
           reader.onerror = () => reject(new Error('读取图片失败'));
           reader.readAsDataURL(file);
         });

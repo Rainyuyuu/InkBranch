@@ -905,7 +905,7 @@ export function computeObstacleAwareEdgeGeometry(
         y: 0,
         width: labelWidth,
         height: labelHeight,
-      } as NodeRect,
+      },
       cardOverlaps: 0,
       labelOverlaps: 0,
       score: Infinity,

@@ -473,17 +473,17 @@ export const DashboardView: React.FC = () => {
   useEffect(() => {
     const bridge = getManuscriptBridge();
     if (!bridge.subscribeVaultEvents) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: number | null = null;
     const unsubscribe = bridge.subscribeVaultEvents(() => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
         timer = null;
         void refreshDashboardData(false);
       }, 600);
     });
     return () => {
       unsubscribe();
-      if (timer !== null) clearTimeout(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [refreshDashboardData]);
 

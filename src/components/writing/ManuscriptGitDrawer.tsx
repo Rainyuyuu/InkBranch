@@ -167,20 +167,20 @@ export const ManuscriptGitDrawer: React.FC<ManuscriptGitDrawerProps> = ({
   // Focus branch input when inline creation form opens
   useEffect(() => {
     if (!newBranchOpen) return;
-    const raf = requestAnimationFrame(() => {
+    const raf = window.requestAnimationFrame(() => {
       newBranchInputRef.current?.focus();
     });
-    return () => cancelAnimationFrame(raf);
+    return () => window.cancelAnimationFrame(raf);
   }, [newBranchOpen, forkFromRef]);
 
   // Focus rename input when editing a branch name
   useEffect(() => {
     if (!renamingBranch) return;
-    const raf = requestAnimationFrame(() => {
+    const raf = window.requestAnimationFrame(() => {
       renameInputRef.current?.focus();
       renameInputRef.current?.select();
     });
-    return () => cancelAnimationFrame(raf);
+    return () => window.cancelAnimationFrame(raf);
   }, [renamingBranch]);
 
   const initialized = Boolean(snapshot?.initialized);

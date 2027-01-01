@@ -187,6 +187,14 @@ export function sanitizeFolderSegment(name: string): string {
   return cleaned || '未命名作品';
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function assertValidMiniBranchName(branchName: string): string {
   const safe = branchName.trim().replace(/\s+/g, '-');
   if (!safe) throw new Error('分支名称不能为空');
@@ -200,7 +208,8 @@ export function assertValidMiniBranchName(branchName: string): string {
     safe.endsWith('.lock') ||
     safe.includes('..') ||
     safe.includes('//') ||
-    /[\x00-\x1f\x7f\s:\\?*[\]@{~^]/.test(safe)
+    hasControlChar(safe) ||
+    /[\s:\\?*[\]@{~^]/.test(safe)
   ) {
     throw new Error(`无效的分支名称：${safe}`);
   }

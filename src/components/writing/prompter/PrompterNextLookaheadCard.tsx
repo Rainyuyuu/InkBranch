@@ -1,19 +1,14 @@
 import React from 'react';
 import {
-  Activity,
   ArrowRight,
   BookOpen,
   ChevronDown,
-  ChevronRight,
   Compass,
   Flag,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
-import {
-  FORESHADOWING_KIND_MAP,
-  getForeshadowingKindLabel,
-} from '../../../lib/storyConstants';
+import { FORESHADOWING_KIND_MAP } from '../../../lib/storyConstants';
 import { useI18n } from '../../../store/SettingsContext';
 import type { InspectorTarget } from '../../../types/novel';
 import { MentionRichText } from '../../MentionField';
@@ -34,7 +29,7 @@ export const PrompterNextLookaheadCard: React.FC<PrompterNextLookaheadCardProps>
   onSelectChapter,
   onSetInspector,
 }) => {
-  const { locale, tr } = useI18n();
+  const { tr } = useI18n();
   const setNextLookaheadOpen = (updater: (v: boolean) => boolean) => {
     void updater(nextLookaheadOpen);
     onToggleOpen();

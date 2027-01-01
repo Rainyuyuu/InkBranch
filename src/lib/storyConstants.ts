@@ -72,9 +72,9 @@ export const PLOT_STATUS_MAP: Record<PlotStatus, PlotStatusMeta> = {
   cut: PLOT_STATUS_LIST[0],
 };
 
-export function getPlotStatusLabel(status: PlotStatus | string, locale: Locale = 'zh'): string {
+export function getPlotStatusLabel(status: string, locale: Locale = 'zh'): string {
   const meta = PLOT_STATUS_MAP[status as PlotStatus];
-  if (!meta) return String(status);
+  if (!meta) return status;
   return locale === 'en' ? meta.en : meta.zh;
 }
 
@@ -120,11 +120,11 @@ export const FORESHADOWING_STATUS_MAP: Record<ForeshadowingStatus, Foreshadowing
 };
 
 export function getForeshadowingStatusLabel(
-  status: ForeshadowingStatus | string,
+  status: string,
   locale: Locale = 'zh'
 ): string {
   const meta = FORESHADOWING_STATUS_MAP[status as ForeshadowingStatus];
-  if (!meta) return String(status);
+  if (!meta) return status;
   return locale === 'en' ? meta.en : meta.zh;
 }
 
@@ -142,11 +142,11 @@ export const FORESHADOWING_KIND_MAP: Record<ForeshadowingKind, ForeshadowingKind
 };
 
 export function getForeshadowingKindLabel(
-  kind: ForeshadowingKind | string,
+  kind: string,
   locale: Locale = 'zh'
 ): string {
   const meta = FORESHADOWING_KIND_MAP[kind as ForeshadowingKind];
-  if (!meta) return String(kind);
+  if (!meta) return kind;
   return locale === 'en' ? meta.en : meta.zh;
 }
 

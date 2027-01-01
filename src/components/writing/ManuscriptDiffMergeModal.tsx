@@ -26,6 +26,7 @@ import type {
   PrepareManuscriptMergeResult,
 } from '../../lib/manuscriptMiniGit';
 import { countManuscriptWords } from '../../lib/storyAnalytics';
+import { writeTextToClipboard } from './writingViewShared';
 import {
   assembleMergedParagraphs,
   computeInlineTextDiff,
@@ -133,35 +134,6 @@ function formatRefLabel(
     }
   }
   return ref.length > 14 ? ref.slice(0, 7) : ref;
-}
-
-async function copyTextSafe(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
-  }
-  if (typeof document !== 'undefined') {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      ta.style.pointerEvents = 'none';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 function renderSideInlineSegments(
@@ -642,7 +614,7 @@ export const ManuscriptDiffMergeModal: React.FC<ManuscriptDiffMergeModalProps> =
   // Handlers
   const handleCopy = useCallback(
     async (text: string, key: string) => {
-      const ok = await copyTextSafe(text);
+      const ok = await writeTextToClipboard(text);
       if (ok) flashFeedback(key);
     },
     [flashFeedback]

@@ -1,19 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
   BookOpen,
   ChevronDown,
   ChevronRight,
-  Copy,
-  FileText,
   History,
   Lightbulb,
   Pin,
   Plus,
   Quote,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useInspirations } from '../../../store/InspirationContext';

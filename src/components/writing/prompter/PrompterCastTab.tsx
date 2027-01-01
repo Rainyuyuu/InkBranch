@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowUpRight,
   ChevronDown,
   ChevronRight,
   Flag,
@@ -11,7 +10,6 @@ import {
   Radar,
   Search,
   Shield,
-  UserPlus,
 } from 'lucide-react';
 import {
   FORESHADOWING_KIND_MAP,

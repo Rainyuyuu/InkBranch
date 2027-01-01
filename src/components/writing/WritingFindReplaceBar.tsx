@@ -84,7 +84,7 @@ export const WritingFindReplaceBar: React.FC<WritingFindReplaceBarProps> = ({
     }
 
     const isComposing =
-      findComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229;
+      findComposingRef.current || e.nativeEvent.isComposing || e.key === 'Process';
     if (isComposing) return;
 
     if (e.key === 'Enter') {
@@ -108,7 +108,7 @@ export const WritingFindReplaceBar: React.FC<WritingFindReplaceBarProps> = ({
     const isComposing =
       replaceComposingRef.current ||
       e.nativeEvent.isComposing ||
-      e.keyCode === 229;
+      e.key === 'Process';
     if (isComposing) return;
 
     if (e.key === 'Enter') {

@@ -196,10 +196,21 @@ const badWindowAssigns = [];
 const badDomHtmlWrites = [];
 const badDirectLocalStorage = [];
 const badNativeDialogs = [];
+const badEslintDirectives = [];
+const badStaticStyleAssigns = [];
 
 for (const full of allSourceFiles) {
   const rel = path.relative(ROOT, full).replace(/\\/g, '/');
-  const code = stripTsComments(fs.readFileSync(full, 'utf8'));
+  const rawContent = fs.readFileSync(full, 'utf8');
+  const code = stripTsComments(rawContent);
+
+  if (/\/\/\s*eslint-disable(?:-next-line|-line)?\b(?![^\n]*--)/.test(rawContent)) {
+    badEslintDirectives.push(rel);
+  }
+
+  if (/\.\s*style\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*['"`]/.test(code)) {
+    badStaticStyleAssigns.push(rel);
+  }
 
   if (
     /\bwindow\.__INKBRANCH_[A-Za-z0-9_]*\s*=|\b__INKBRANCH_[A-Za-z0-9_]*\s*=|\bwindow\.inkbranch[A-Za-z0-9_]*\s*=/.test(
@@ -253,6 +264,18 @@ if (badNativeDialogs.length > 0) {
   pass('src/ 与 obsidian/ 零原生 alert / confirm / prompt 弹窗调用');
 }
 
+if (badEslintDirectives.length > 0) {
+  fail(`存在缺少说明（-- 原因）的 eslint-disable 注释：${badEslintDirectives.join(', ')}`);
+} else {
+  pass('src/ 与 obsidian/ 零无说明 eslint-disable 指令注释');
+}
+
+if (badStaticStyleAssigns.length > 0) {
+  fail(`存在直接给 element.style.* 赋静态字符串的文件（请改用 CSS 类或 setProperty）：${badStaticStyleAssigns.join(', ')}`);
+} else {
+  pass('src/ 与 obsidian/ 零静态 element.style.* 直接赋值');
+}
+
 // 4. Audit built bundle (main.js & styles.css)
 const builtMainPath = path.join(OUT_DIR, 'main.js');
 const builtCssPath = path.join(OUT_DIR, 'styles.css');
@@ -297,6 +320,12 @@ if (!fs.existsSync(builtMainPath) || !fs.existsSync(builtCssPath) || !fs.existsS
     fail('styles.css 存在残留 @layer 声明，可能被 Obsidian 默认样式覆盖');
   } else {
     pass('styles.css 已完整展开 @layer，无层级覆盖隐患');
+  }
+
+  if (/!important\b/i.test(builtCss)) {
+    fail('styles.css 包含 !important（违反 Obsidian CSS 审查建议，请改用更高选择器权重或 CSS 变量）');
+  } else {
+    pass('styles.css 零 !important 声明');
   }
 
   // Verify every top-level CSS selector is strictly scoped (paren/bracket-aware)

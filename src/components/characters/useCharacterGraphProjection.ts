@@ -231,7 +231,7 @@ export function useCharacterGraphProjection({
         pos.y <= visibleWorldRect.maxY
       );
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally omits helper function identities; geometry inputs are tracked explicitly.
   }, [
     connectSourceId,
     dragFaction,
@@ -270,7 +270,7 @@ export function useCharacterGraphProjection({
         height: COLLAPSED_FACTION_H,
       };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally omits helper function identities; cluster layout inputs are tracked explicitly.
   }, [collapsedFactions, data.worldEntries, displayCharacters, dragFaction, dragNode, nodeSizes, showFactions]);
 
   const allFactionNames = useMemo(() => {
@@ -510,7 +510,7 @@ export function useCharacterGraphProjection({
           .filter((item): item is RenderedFactionEdge => Boolean(item));
 
     return { charEdges, factionEdges };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally omits helper function identities; edge geometry inputs are tracked explicitly.
   }, [
     charEdgeParallelIndex,
     culledCharacterIdSet,

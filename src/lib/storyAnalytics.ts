@@ -1779,15 +1779,20 @@ export interface BookDashboardStats {
   };
 }
 
+function isReadonlyWordMap(
+  value: ReadonlyMap<string, number> | Record<string, number>
+): value is ReadonlyMap<string, number> {
+  return value instanceof Map;
+}
+
 function readChapterWordCount(
   chapterWordMap: ReadonlyMap<string, number> | Record<string, number> | null | undefined,
   chapterId: string
 ): number {
   if (!chapterWordMap) return 0;
-  const raw =
-    chapterWordMap instanceof Map
-      ? chapterWordMap.get(chapterId)
-      : (chapterWordMap as Record<string, number>)[chapterId];
+  const raw = isReadonlyWordMap(chapterWordMap)
+    ? chapterWordMap.get(chapterId)
+    : chapterWordMap[chapterId];
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
   return Math.floor(raw);
 }

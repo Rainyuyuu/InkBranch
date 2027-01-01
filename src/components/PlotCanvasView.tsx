@@ -154,8 +154,8 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
 
   useEffect(() => {
     return () => {
-      if (heightFlushRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(heightFlushRafRef.current);
+      if (heightFlushRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(heightFlushRafRef.current);
       }
     };
   }, []);
@@ -187,8 +187,8 @@ export const PlotCanvasView: React.FC<PlotCanvasViewProps> = ({
       });
     };
 
-    if (typeof requestAnimationFrame !== 'undefined') {
-      heightFlushRafRef.current = requestAnimationFrame(flush);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      heightFlushRafRef.current = window.requestAnimationFrame(flush);
     } else {
       flush();
     }

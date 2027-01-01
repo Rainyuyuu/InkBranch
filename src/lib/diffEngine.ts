@@ -119,19 +119,20 @@ function diffFields<T extends object>(
   listSeparator: string
 ): FieldChange[] {
   const changes: FieldChange[] = [];
+  const formatRaw = (v: unknown): string => {
+    if (v === null || v === undefined) return '';
+    if (Array.isArray(v)) return v.map(formatRaw).join(listSeparator);
+    if (typeof v === 'string') return v;
+    if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') {
+      return String(v);
+    }
+    return JSON.stringify(v);
+  };
   for (const f of fields) {
     const bv: unknown = before[f.key];
     const av: unknown = after[f.key];
-    const bs = f.format
-      ? f.format(bv)
-      : Array.isArray(bv)
-        ? bv.join(listSeparator)
-        : String(bv ?? '');
-    const as = f.format
-      ? f.format(av)
-      : Array.isArray(av)
-        ? av.join(listSeparator)
-        : String(av ?? '');
+    const bs = f.format ? f.format(bv) : formatRaw(bv);
+    const as = f.format ? f.format(av) : formatRaw(av);
     if (bs !== as) {
       changes.push({
         field: String(f.key),

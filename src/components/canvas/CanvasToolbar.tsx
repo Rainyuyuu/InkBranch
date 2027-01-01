@@ -180,7 +180,7 @@ export const CanvasHeaderBar: React.FC<CanvasHeaderBarProps> = ({
                               className={`pr-1.5 pl-0.5 py-0.5 cursor-pointer transition ${
                                 isSoloed
                                   ? 'opacity-100'
-                                  : 'opacity-0 group-hover/track:opacity-80 hover:!opacity-100'
+                                  : 'opacity-0 group-hover/track:opacity-80 group-hover/track:hover:opacity-100'
                               }`}
                               style={{
                                 color: isSoloed ? track.color : 'var(--text-faint)',

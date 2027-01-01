@@ -847,12 +847,15 @@ export default class InkBranchObsidianPlugin extends Plugin {
         );
 
         let file = this.app.vault.getAbstractFileByPath(targetPath);
-        if (!(file instanceof TFile)) {
+        let targetFile: TFile;
+        if (file instanceof TFile) {
+          targetFile = file;
+        } else {
           const slashIdx = targetPath.lastIndexOf('/');
           if (slashIdx > 0) {
             await this.ensureVaultFolder(targetPath.slice(0, slashIdx));
           }
-          file = await this.app.vault.create(targetPath, params.initialContent || `# ${params.title}\n\n`);
+          targetFile = await this.app.vault.create(targetPath, params.initialContent || `# ${params.title}\n\n`);
           new Notice(`已创建正文笔记：${targetPath}`);
         }
 
@@ -860,7 +863,7 @@ export default class InkBranchObsidianPlugin extends Plugin {
         const leaf = isNarrow
           ? this.app.workspace.getLeaf('tab')
           : this.app.workspace.getLeaf('split', 'vertical');
-        await leaf.openFile(file as TFile);
+        await leaf.openFile(targetFile);
         return targetPath;
       },
     };

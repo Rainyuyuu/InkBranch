@@ -260,8 +260,8 @@ function loadSettings(): AppSettings {
           : DEFAULT_SETTINGS.writingHighlightEntities,
       webNovelCopyStyle:
         typeof parsed.webNovelCopyStyle === 'string' &&
-        VALID_WEB_NOVEL_COPY_STYLES.has(parsed.webNovelCopyStyle as WebNovelCopyStyle)
-          ? (parsed.webNovelCopyStyle as WebNovelCopyStyle)
+        VALID_WEB_NOVEL_COPY_STYLES.has(parsed.webNovelCopyStyle)
+          ? parsed.webNovelCopyStyle
           : DEFAULT_SETTINGS.webNovelCopyStyle,
       webNovelNormalizeQuotes:
         typeof parsed.webNovelNormalizeQuotes === 'boolean'

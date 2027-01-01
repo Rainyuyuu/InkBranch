@@ -890,9 +890,8 @@ const NovelCoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       }
 
       try {
-        const hostApi = getHostAPI() as
-          | (InkBranchHostAPI & Partial<ExternalSyncHostAPIExtension>)
-          | undefined;
+        const hostApi: (InkBranchHostAPI & Partial<ExternalSyncHostAPIExtension>) | undefined =
+          getHostAPI();
 
         if (hostApi?.resolveExternalSyncConflict && conflict.projectPath) {
           const result = await hostApi.resolveExternalSyncConflict(

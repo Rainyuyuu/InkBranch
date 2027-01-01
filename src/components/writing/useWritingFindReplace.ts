@@ -55,7 +55,7 @@ export function useWritingFindReplace({
     const matches = findAllMatches(bodyRef.current, findQuery, findCaseSensitive);
     if (matches.length > 0) {
       const first = matches[0];
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         editorRef.current?.selectRangeAndScroll(first.start, first.end);
       });
     }
@@ -108,7 +108,7 @@ export function useWritingFindReplace({
     setActiveMatchIdx(nextIdx);
     if (nextMatches[nextIdx]) {
       const targetMatch = nextMatches[nextIdx];
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         editorRef.current?.selectRangeAndScroll(targetMatch.start, targetMatch.end);
       });
     }

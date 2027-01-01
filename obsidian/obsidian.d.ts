@@ -73,13 +73,15 @@ declare module 'obsidian' {
     on(name: 'css-change', callback: () => unknown): EventRef;
   }
 
-  export interface EventRef {}
+  export interface EventRef {
+    readonly __obsidianEventRefBrand?: 'EventRef';
+  }
 
   export class App {
     vault: Vault;
     workspace: Workspace;
     loadLocalStorage(key: string): unknown;
-    saveLocalStorage(key: string, data: unknown | null): void;
+    saveLocalStorage(key: string, data: unknown): void;
   }
 
   export class Notice {

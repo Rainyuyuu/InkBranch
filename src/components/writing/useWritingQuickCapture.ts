@@ -324,7 +324,7 @@ export function useWritingQuickCapture({
 
   const closeStateCaptureDraft = useCallback(() => {
     setStateCaptureDraft(null);
-    requestAnimationFrame(() => editorRef.current?.focus());
+    window.requestAnimationFrame(() => editorRef.current?.focus());
   }, [editorRef]);
 
   const commitStateCaptureDraft = useCallback(
@@ -385,7 +385,7 @@ export function useWritingQuickCapture({
       }
 
       setStateCaptureDraft(null);
-      requestAnimationFrame(() => editorRef.current?.focus());
+      window.requestAnimationFrame(() => editorRef.current?.focus());
     },
     [
       activeChapter,

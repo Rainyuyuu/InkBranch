@@ -118,7 +118,7 @@ export function normalizeChinesePunctuation(text: string): PunctuationNormalizeR
 
     // 3. Process character-by-character for punctuation & straight double quotes per paragraph
     const chars = Array.from(working);
-    const out: string[] = new Array(chars.length);
+    const out = new Array<string>(chars.length);
     let quoteIsOpen = true;
 
     for (let i = 0; i < chars.length; i++) {

@@ -118,7 +118,7 @@ export const EditorialSelect: React.FC<EditorialSelectProps> = ({
     }
 
     if (searchable) {
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         searchInputRef.current?.focus();
       });
     }

@@ -18,8 +18,8 @@ export interface ManuscriptMentionCandidate {
   inChapter: boolean;
 }
 
-const BRACKET_TRIGGER_RE = /\[\[([^\]\[\r\n]{0,24})$/;
-const AT_TRIGGER_RE = /@([^\s@\[\]\r\n]{0,24})$/;
+const BRACKET_TRIGGER_RE = /\[\[([^\][\r\n]{0,24})$/;
+const AT_TRIGGER_RE = /@([^\s@[\]\r\n]{0,24})$/;
 const EMAIL_PREV_CHAR_RE = /^[A-Za-z0-9._-]$/;
 const ALIAS_SPLIT_RE = /[,，、/／]+/;
 const DEFAULT_CHARACTER_COLOR = '#2B4C7E';

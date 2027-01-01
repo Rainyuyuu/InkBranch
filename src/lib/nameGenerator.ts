@@ -3,9 +3,7 @@ import { splitFrontmatter } from './frontmatter';
 import { makeId } from './id';
 import {
   getNameGeneratorCorpus,
-  type CharEra,
   type CharGender,
-  type CharMood,
   type ChineseCharEntry,
   type ChineseGenreTag,
   type ForeignNameEntry,
@@ -307,8 +305,8 @@ function getCuratedCharsForSelection(
 
   for (const slot of getNameGenRuntime().CURATED_CHAR_SLOTS) {
     if (!slot.genres.includes(tag)) continue;
-    if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era as CharEra)) continue;
-    if (tag === 'wuxia' && mood !== 'any' && !slot.moods.includes(mood as CharMood)) continue;
+    if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era)) continue;
+    if (tag === 'wuxia' && mood !== 'any' && !slot.moods.includes(mood)) continue;
     if (!genderMatches(slot.g, gender)) continue;
     push(slot.chars);
   }
@@ -317,7 +315,7 @@ function getCuratedCharsForSelection(
   // 放宽 mood 限制
   for (const slot of getNameGenRuntime().CURATED_CHAR_SLOTS) {
     if (!slot.genres.includes(tag)) continue;
-    if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era as CharEra)) continue;
+    if (tag === 'modern' && era !== 'any' && !slot.eras.includes(era)) continue;
     if (!genderMatches(slot.g, gender)) continue;
     push(slot.chars);
   }
@@ -587,7 +585,7 @@ function charWeight(
 
   // 年代匹配（主要对 modern 生效）
   if (genre === 'modern' && era !== 'any') {
-    if (entry.eras.includes(era as CharEra)) {
+    if (entry.eras.includes(era)) {
       w *= 2.8;
     } else {
       w *= 0.06;
@@ -596,7 +594,7 @@ function charWeight(
 
   // 气质匹配
   if (mood !== 'any') {
-    if (entry.moods.includes(mood as CharMood)) {
+    if (entry.moods.includes(mood)) {
       w *= 3.0;
     } else {
       w *= 0.3;
@@ -2091,7 +2089,7 @@ export function loadBookNamePrefs(bookId: string): BookNameGeneratorPrefs {
   try {
     const parsed = JSON.parse(raw) as Partial<BookNameGeneratorPrefs>;
     const genres = Array.isArray(parsed.genres)
-      ? parsed.genres.filter((g): g is NameGenreId => VALID_GENRE_IDS.has(g as NameGenreId)).slice(0, 2)
+      ? parsed.genres.filter((g): g is NameGenreId => VALID_GENRE_IDS.has(g)).slice(0, 2)
       : fallback.genres;
     return {
       ...fallback,
@@ -2117,7 +2115,7 @@ export function loadSavedNamePool(bookId: string): GeneratedNameCandidate[] {
   const raw = loadVaultStorage(`${POOL_KEY_PREFIX}${bookId}`);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as GeneratedNameCandidate[]) : [];
   } catch {
     return [];

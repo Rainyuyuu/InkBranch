@@ -336,7 +336,6 @@ export function measureCaretCoords(
   ms.width = `${textarea.clientWidth}px`;
   ms.borderWidth = '0';
   ms.whiteSpace = 'pre-wrap';
-  ms.wordWrap = 'break-word';
   ms.direction = computed.direction;
   ms.fontFamily = computed.fontFamily;
   ms.fontSize = computed.fontSize;
@@ -345,7 +344,7 @@ export function measureCaretCoords(
   ms.fontWeight = computed.fontWeight;
   ms.letterSpacing = computed.letterSpacing;
   ms.lineHeight = computed.lineHeight;
-  ms.overflowWrap = computed.overflowWrap;
+  ms.overflowWrap = computed.overflowWrap || 'break-word';
   ms.paddingTop = computed.paddingTop;
   ms.paddingRight = computed.paddingRight;
   ms.paddingBottom = computed.paddingBottom;
@@ -365,12 +364,11 @@ export function measureCaretCoords(
   const caretOffset = Math.max(0, Math.min(textarea.value.length, rawOffset));
   const textBeforeCaret = textarea.value.slice(0, caretOffset);
 
-  mirror.textContent = '';
-  mirror.appendChild(document.createTextNode(textBeforeCaret));
+  const prefixEl = mirror.firstElementChild as HTMLSpanElement | null;
+  const marker = mirror.lastElementChild as HTMLSpanElement | null;
+  if (!prefixEl || !marker || prefixEl === marker) return null;
 
-  const marker = document.createElement('span');
-  marker.textContent = '\u200b';
-  mirror.appendChild(marker);
+  prefixEl.textContent = textBeforeCaret;
 
   const top = marker.offsetTop;
   const left = marker.offsetLeft;
@@ -385,8 +383,8 @@ export function measureCaretCoords(
           ? parsedFontSize * 1.85
           : 28;
 
-  // 测量后立即清空镜像节点，避免大章节文本在 DOM 中常驻冗余副本
-  mirror.textContent = '';
+  // 测量后立即清空镜像节点文本，避免大章节文本在 DOM 中常驻冗余副本
+  prefixEl.textContent = '';
 
   return { top, left, lineHeight };
 }
@@ -819,7 +817,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       const el = textareaRef.current;
       const backdrop = backdropRef.current;
       if (!el || !backdrop) return;
-      backdrop.style.width = `${el.clientWidth}px`;
+      backdrop.style.setProperty('width', `${el.clientWidth}px`);
       backdrop.scrollTop = el.scrollTop;
       backdrop.scrollLeft = el.scrollLeft;
     }, []);
@@ -896,9 +894,9 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     const scheduleTypewriterSync = useCallback(() => {
       if (!typewriterModeRef.current || composingRef.current) return;
       if (rafScrollRef.current !== null) {
-        cancelAnimationFrame(rafScrollRef.current);
+        window.cancelAnimationFrame(rafScrollRef.current);
       }
-      rafScrollRef.current = requestAnimationFrame(() => {
+      rafScrollRef.current = window.requestAnimationFrame(() => {
         rafScrollRef.current = null;
         const el = textareaRef.current;
         if (!el || !typewriterModeRef.current || composingRef.current) return;
@@ -924,7 +922,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         pendingInputSourceRef.current = null;
         onChangeRef.current(nextText, { source: 'programmatic' });
 
-        requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           const target = textareaRef.current;
           if (!target) return;
           target.focus({ preventScroll: true });
@@ -983,7 +981,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         valueRef.current = nextValue;
         onChangeRef.current(nextValue, { source: 'programmatic' });
 
-        requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           const target = textareaRef.current;
           if (!target) return;
           target.focus({ preventScroll: true });
@@ -1059,7 +1057,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
       valueRef.current = nextValue;
       onChangeRef.current(nextValue, { source: 'programmatic' });
 
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         const target = textareaRef.current;
         if (!target) return;
         target.focus({ preventScroll: true });
@@ -1228,7 +1226,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     useEffect(() => {
       return () => {
         if (rafScrollRef.current !== null) {
-          cancelAnimationFrame(rafScrollRef.current);
+          window.cancelAnimationFrame(rafScrollRef.current);
           rafScrollRef.current = null;
         }
       };
@@ -1257,7 +1255,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           valueRef.current = nextValue;
           onChangeRef.current(nextValue, { source: 'programmatic' });
 
-          requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
             const target = textareaRef.current;
             if (!target) return;
             target.focus({ preventScroll: true });
@@ -1314,7 +1312,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           valueRef.current = nextValue;
           onChangeRef.current(nextValue, { source: 'programmatic' });
 
-          requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
             const target = textareaRef.current;
             if (!target) return;
             target.focus({ preventScroll: true });
@@ -1381,7 +1379,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           valueRef.current = nextValue;
           onChangeRef.current(nextValue, { source: 'programmatic' });
 
-          requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
             const target = textareaRef.current;
             if (!target) return;
             const clampedStart = Math.min(safeStart, target.value.length);
@@ -1492,7 +1490,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
         }
 
         const isComposing =
-          composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229;
+          composingRef.current || e.nativeEvent.isComposing || e.key === 'Process';
         if (isComposing) return;
 
         if (isMentionOpenRef.current) {
@@ -1582,7 +1580,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           pendingInputSourceRef.current = null;
           onChangeRef.current(nextValue, { source: 'typing' });
 
-          requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
             const target = textareaRef.current;
             if (!target) return;
             target.setSelectionRange(nextCaret, nextCaret);
@@ -1611,7 +1609,7 @@ const ManuscriptEditorSurfaceBase = forwardRef<
     const handleKeyUp = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         const isComposing =
-          composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229;
+          composingRef.current || e.nativeEvent.isComposing || e.key === 'Process';
         if (!isComposing) {
           if (!IGNORED_KEYUP_KEYS.has(e.key)) {
             syncMentionFromTextarea(e.currentTarget);
@@ -1783,7 +1781,10 @@ const ManuscriptEditorSurfaceBase = forwardRef<
           ref={mirrorRef}
           aria-hidden="true"
           className="pointer-events-none select-none invisible absolute top-0 left-0 -z-10 overflow-hidden"
-        />
+        >
+          <span data-caret-prefix="" />
+          <span data-caret-marker="">{'\u200b'}</span>
+        </div>
 
         {selectionBarState &&
           !readOnly &&

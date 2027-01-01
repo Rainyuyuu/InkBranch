@@ -146,7 +146,7 @@ export const ForeshadowingView: React.FC<{ embedded?: boolean }> = ({ embedded =
     if (t) {
       setNewKind(t.milestones.some((m) => m.kind === 'plant') ? 'hint' : 'plant');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally resets the suggested milestone kind only when switching threads.
   }, [defaultActiveId]);
 
   const chronoScenes = useMemo(() => (data ? getChronologicalScenes(data) : []), [data]);

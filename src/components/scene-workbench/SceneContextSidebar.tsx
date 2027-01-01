@@ -90,7 +90,7 @@ export const SceneContextSidebar: React.FC<SceneContextSidebarProps> = ({
   // Sync immediately when switching cards
   useEffect(() => {
     setDebouncedText(rawCombinedText);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally syncs immediately only when the active card changes.
   }, [card.id]);
 
   const charById = useMemo(

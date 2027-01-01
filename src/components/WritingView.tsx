@@ -38,10 +38,7 @@ import { makeId } from '../lib/id';
 import type { ManuscriptRepoSnapshot } from '../lib/manuscriptMiniGit';
 import { formatBranchDisplayName } from '../lib/storyConstants';
 import { sanitizeFolderSegment } from '../lib/vaultMiniGit';
-import {
-  formatForWebNovelCopy,
-  type WebNovelCopyStyle,
-} from '../lib/webnovelFormat';
+import { formatForWebNovelCopy } from '../lib/webnovelFormat';
 import {
   detectUnmatchedQuotes,
   loadSensitiveWordBank,
@@ -92,7 +89,6 @@ import {
 import { ManuscriptGitDrawer } from './writing/ManuscriptGitDrawer';
 import { ManuscriptReadingPreview } from './writing/ManuscriptReadingPreview';
 import { MobileWritingQuickBar } from './writing/MobileWritingQuickBar';
-import type { ChapterManuscriptStat } from './writing/WritingChapterSidebar';
 import { WritingFindReplaceBar } from './writing/WritingFindReplaceBar';
 import { WritingPrompterPanel } from './writing/WritingPrompterPanel';
 import { WritingStatusBar } from './writing/WritingStatusBar';
@@ -238,6 +234,7 @@ export const WritingView: React.FC = () => {
 
   // Editor & container refs
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const downloadLinkRef = useRef<HTMLAnchorElement | null>(null);
   const editorRef = useRef<ManuscriptEditorHandle | null>(null);
   const savedEditorScrollTopRef = useRef<number | null>(null);
   const copyMenuRef = useRef<HTMLDivElement | null>(null);
@@ -437,10 +434,7 @@ export const WritingView: React.FC = () => {
       e.preventDefault();
       cleanupSidebarDrag();
 
-      const prevUserSelect = document.body.style.userSelect;
-      const prevCursor = document.body.style.cursor;
-      document.body.style.userSelect = 'none';
-      document.body.style.cursor = 'col-resize';
+      containerEl.classList.add('inkbranch-col-resizing');
 
       const startRatio = clampWritingSidebarRatio(settings.writingSidebarRatio);
       dragRatioRef.current = startRatio;
@@ -485,8 +479,7 @@ export const WritingView: React.FC = () => {
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
         window.removeEventListener('pointercancel', onPointerCancel);
-        document.body.style.userSelect = prevUserSelect;
-        document.body.style.cursor = prevCursor;
+        containerEl.classList.remove('inkbranch-col-resizing');
       };
 
       window.addEventListener('pointermove', onPointerMove);
@@ -535,8 +528,7 @@ export const WritingView: React.FC = () => {
       mq.addEventListener('change', onChange);
       return () => mq.removeEventListener('change', onChange);
     }
-    mq.addListener(onChange);
-    return () => mq.removeListener(onChange);
+    return undefined;
   }, []);
 
   // Preserve textarea scroll position across edit <-> preview CSS hidden transitions
@@ -986,7 +978,6 @@ export const WritingView: React.FC = () => {
 
   // Single-chapter Git version control state & handlers
   const {
-    gitSnapshot,
     setGitSnapshot,
     gitLoading,
     setGitLoading,
@@ -2088,12 +2079,13 @@ export const WritingView: React.FC = () => {
     const fileName = `${sanitizeFolderSegment(activeChapter.title || '未命名章节')}.md`;
     const blob = new Blob([fullContent], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const link = downloadLinkRef.current;
+    if (link) {
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      link.removeAttribute('href');
+    }
     URL.revokeObjectURL(url);
     notify(tr(`已下载：${fileName}`, `Downloaded: ${fileName}`), 'success');
   }, [activeChapter, body, notify, repo, tr]);
@@ -2366,7 +2358,7 @@ export const WritingView: React.FC = () => {
     (start: number, end: number) => {
       setCopyMenuOpen(false);
       handleChangeSurfaceMode('edit');
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         editorRef.current?.selectRangeAndScroll(start, end);
       });
     },
@@ -3235,6 +3227,8 @@ export const WritingView: React.FC = () => {
         onClose={closeStateCaptureDraft}
         onCommit={commitStateCaptureDraft}
       />
+
+      <a ref={downloadLinkRef} className="hidden" aria-hidden="true" tabIndex={-1} />
     </div>
   );
 };

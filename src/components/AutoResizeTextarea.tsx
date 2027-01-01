@@ -70,19 +70,20 @@ export function useAutoResizeTextarea(
     const savedParentScrollTop = scrollParent ? scrollParent.scrollTop : 0;
     const savedSelfScrollTop = el.scrollTop;
 
-    el.style.overflowY = 'hidden';
-    el.style.height = '0px';
+    el.classList.add('inkbranch-autoresize', 'inkbranch-autoresize-measuring');
+    el.classList.remove('inkbranch-autoresize-scroll');
 
     const contentH = Math.ceil(el.scrollHeight + borderY);
     const targetH = Math.max(minH, contentH);
 
+    el.classList.remove('inkbranch-autoresize-measuring');
     if (typeof maxHeight === 'number' && maxHeight > 0 && targetH > maxHeight) {
-      el.style.height = `${maxHeight}px`;
-      el.style.overflowY = 'auto';
+      el.style.setProperty('--inkbranch-autoresize-height', `${maxHeight}px`);
+      el.classList.add('inkbranch-autoresize-scroll');
       el.scrollTop = savedSelfScrollTop;
     } else {
-      el.style.height = `${targetH}px`;
-      el.style.overflowY = 'hidden';
+      el.style.setProperty('--inkbranch-autoresize-height', `${targetH}px`);
+      el.classList.remove('inkbranch-autoresize-scroll');
     }
 
     if (scrollParent) {
@@ -129,7 +130,7 @@ export function useAutoResizeTextarea(
 
   // Recalculate once custom webfonts finish loading, if supported
   useEffect(() => {
-    if (typeof document === 'undefined' || !document.fonts?.ready) return;
+    if (typeof document === 'undefined' || !document.fonts) return;
     let cancelled = false;
     void document.fonts.ready.then(() => {
       if (!cancelled) recalculate();

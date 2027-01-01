@@ -62,7 +62,8 @@ export const DataSettingsTab: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as NovelData;
+        const rawText = typeof reader.result === 'string' ? reader.result : '';
+        const parsed = JSON.parse(rawText) as NovelData;
         if (!parsed || !parsed.meta || !Array.isArray(parsed.plotCards)) {
           throw new Error(
             tr('文件格式不是有效的墨枝大纲 JSON', 'File is not a valid InkBranch outline JSON')

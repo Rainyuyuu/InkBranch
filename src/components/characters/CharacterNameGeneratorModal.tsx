@@ -395,7 +395,7 @@ export const CharacterNameGeneratorModal: React.FC<CharacterNameGeneratorModalPr
   useEffect(() => {
     if (!open) return;
     const container =
-      (document.querySelector('.inkbranch-obsidian-root') as HTMLElement | null) ?? document.body;
+      document.querySelector<HTMLElement>('.inkbranch-obsidian-root') ?? document.body;
     setPortalTarget(container);
 
     const loaded = loadBookNamePrefs(bookId);

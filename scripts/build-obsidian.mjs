@@ -266,7 +266,10 @@ ${scope} p {
 }
 `;
 
-  const scopedBody = processBlock(css);
+  const scopedBody = processBlock(css).replace(
+    /\[hidden\]:where\(:not\(\[hidden=['"]?until-found['"]?\]\)\)\s*\{\s*display\s*:\s*none\s*!important\s*;?\s*\}/g,
+    '[hidden]:not([hidden="until-found"]) { display: none; }'
+  );
   return scopedBody;
 }
 

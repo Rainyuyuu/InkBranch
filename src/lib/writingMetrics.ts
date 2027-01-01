@@ -643,7 +643,7 @@ function persistWritingHistoryLocal(
   return normalized;
 }
 
-let vaultSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let vaultSyncTimer: number | null = null;
 let vaultSyncUnloadRegistered = false;
 let vaultSyncInFlight: Promise<WritingDailyLogEntry[]> | null = null;
 
@@ -652,7 +652,7 @@ function ensureVaultSyncUnloadHook(): void {
   vaultSyncUnloadRegistered = true;
   registerBeforeUnloadFlush(async () => {
     if (vaultSyncTimer !== null) {
-      clearTimeout(vaultSyncTimer);
+      if (typeof window !== 'undefined') window.clearTimeout(vaultSyncTimer);
       vaultSyncTimer = null;
       await syncWritingHistoryWithVault();
     }
@@ -662,10 +662,14 @@ function ensureVaultSyncUnloadHook(): void {
 function scheduleVaultHistorySync(): void {
   if (!getWritingLogBridge()) return;
   ensureVaultSyncUnloadHook();
-  if (vaultSyncTimer !== null) {
-    clearTimeout(vaultSyncTimer);
+  if (vaultSyncTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(vaultSyncTimer);
   }
-  vaultSyncTimer = setTimeout(() => {
+  if (typeof window === 'undefined') {
+    void syncWritingHistoryWithVault();
+    return;
+  }
+  vaultSyncTimer = window.setTimeout(() => {
     vaultSyncTimer = null;
     void syncWritingHistoryWithVault();
   }, VAULT_HISTORY_SYNC_DEBOUNCE_MS);
@@ -676,7 +680,7 @@ function scheduleVaultHistorySync(): void {
  */
 export async function flushWritingHistoryVaultSync(): Promise<WritingDailyLogEntry[]> {
   if (vaultSyncTimer !== null) {
-    clearTimeout(vaultSyncTimer);
+    if (typeof window !== 'undefined') window.clearTimeout(vaultSyncTimer);
     vaultSyncTimer = null;
   }
   return syncWritingHistoryWithVault();

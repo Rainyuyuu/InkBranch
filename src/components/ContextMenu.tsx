@@ -24,7 +24,6 @@ import {
   GitCompare,
   GitFork,
   Inbox,
-  Layers,
   LayoutList,
   Moon,
   Network,

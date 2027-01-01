@@ -8,21 +8,15 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Flag,
   LayoutList,
   Pencil,
   Plus,
   Quote,
-  Search,
-  Sparkles,
   Square,
-  X,
 } from 'lucide-react';
 import {
   FORESHADOWING_KIND_MAP,
   getForeshadowingKindLabel,
-  getPlotStatusLabel,
-  PLOT_STATUS_MAP,
 } from '../../../lib/storyConstants';
 import { useI18n } from '../../../store/SettingsContext';
 import type {
